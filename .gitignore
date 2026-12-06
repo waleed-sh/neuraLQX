@@ -25,3 +25,7 @@ ENV/
 Thumbs.db
 neuralqx/_version.py
 misc/
+.hypothesis/
+.coverage
+.coverage.*
+/test-results/

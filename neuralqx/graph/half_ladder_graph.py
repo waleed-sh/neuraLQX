@@ -118,7 +118,7 @@ class HalfLadderGraph(Graph):
         if connected:
             edges_k.append((vertices_k[-1], vertices_k[0]))
         edges_mu: list[FamilyEdge] = [
-            (start, end) for start, end in zip(vertices_k, vertices_mu)
+            (start, end) for start, end in zip(vertices_k, vertices_mu, strict=True)
         ]
         edges = edges_k + edges_mu
 
@@ -127,8 +127,6 @@ class HalfLadderGraph(Graph):
             edges = relabelled
             vertices_k = [mapping[Vertex.from_like(item)] for item in vertices_k]
             vertices_mu = [mapping[Vertex.from_like(item)] for item in vertices_mu]
-            edges_k = [_map_edge(edge, mapping) for edge in edges_k]
-            edges_mu = [_map_edge(edge, mapping) for edge in edges_mu]
 
         self._vertices_k = tuple(Vertex.from_like(item) for item in vertices_k)
         self._vertices_mu = tuple(Vertex.from_like(item) for item in vertices_mu)
@@ -144,12 +142,10 @@ class HalfLadderGraph(Graph):
             plot=plot,
         )
 
-        self._edges_k = tuple(
-            self._embedded_edge(Edge.from_like(edge)) for edge in edges_k
-        )
-        self._edges_mu = tuple(
-            self._embedded_edge(Edge.from_like(edge)) for edge in edges_mu
-        )
+        # Construction orders radial links first. Read both families from the
+        # graph so their keys and endpoints include the final embedding.
+        self._edges_k = tuple(self.edges[: len(edges_k)])
+        self._edges_mu = tuple(self.edges[len(edges_k) :])
         self._vertices_k = tuple(
             self.embedding_map.get(item, item) for item in self._vertices_k
         )
@@ -253,6 +249,9 @@ class HalfLadderGraph(Graph):
     ) -> list[list[Edge | int]]:
         """Returns left and right k-edges incident to a k-vertex.
 
+        On a closed chain the predecessor of the first vertex is the last
+        vertex. On a two-vertex ring the two sides use distinct keyed links.
+
         Args:
             vertex_value: Vertex-like value expected to identify a k-chain
                 vertex.
@@ -264,14 +263,10 @@ class HalfLadderGraph(Graph):
         """
         target = Vertex.from_like(vertex_value)
         _, k_edges = self.get_edges_at_k_vertex(target, dual_rep=False)
-        left: list[Edge] = []
-        right: list[Edge] = []
-        for edge in k_edges:
-            other = edge.end if edge.start == target else edge.start
-            if self.vertices_k.index(other) < self.vertices_k.index(target):
-                left.append(edge)
-            else:
-                right.append(edge)
+        # The radial chain is oriented from predecessor to successor, including
+        # its closing link from the last vertex to the first.
+        left = [edge for edge in k_edges if edge.end == target]
+        right = [edge for edge in k_edges if edge.start == target]
         if dual_rep:
             return [
                 [self.edge_to_index(edge) for edge in left],
@@ -289,37 +284,6 @@ class HalfLadderGraph(Graph):
             n_vertices_mu=len(self.vertices_mu),
             is_connected=self.is_connected,
         )
-
-    def _embedded_edge(self, edge: Edge) -> Edge:
-        """Returns ``edge`` after applying any random embedding map.
-
-        Args:
-            edge: Canonical edge from the pre-embedding k or mu edge family.
-
-        Returns:
-            Edge with endpoints translated through :attr:`embedding_map` when
-            a random embedding is active.
-        """
-        start = self.embedding_map.get(edge.start, edge.start)
-        end = self.embedding_map.get(edge.end, edge.end)
-        return Edge(start, end, edge.key)
-
-
-def _map_edge(
-    edge: FamilyEdge, mapping: dict[Vertex, tuple[float, float, float]]
-) -> FamilyEdge:
-    """Maps an edge through deterministic non-planar vertex relabelling.
-
-    Args:
-        edge: Original family edge to relabel.
-        mapping: Vertex-to-coordinate mapping returned by
-            :func:`relabel_edges_to_nonplanar`.
-
-    Returns:
-        Relabelled family edge preserving its original orientation.
-    """
-    canonical = Edge.from_like(edge)
-    return (mapping[canonical.start], mapping[canonical.end])
 
 
 __all__ = [

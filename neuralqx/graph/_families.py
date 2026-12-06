@@ -13,6 +13,14 @@
 # limitations under the License.
 
 
+"""Shared construction helpers for named graph families.
+
+The helpers in this module keep graph-family constructors consistent. They
+validate small integer parameters, build deterministic coordinate labels,
+construct circular embeddings, and provide the common representation formatter
+used by fixed and parametric graph classes.
+"""
+
 from __future__ import annotations
 
 import math
@@ -21,10 +29,11 @@ from collections.abc import Iterable
 from neuralqx.utils.errors import NeuralqxTypeError
 from neuralqx.utils.errors import NeuralqxValueError
 from neuralqx.utils.typing import CoordinateVertex
-from neuralqx.utils.typing import Edge
 from neuralqx.utils.typing import EdgeLike
 from neuralqx.utils.typing import FamilyEdge
 from neuralqx.utils.typing import Vertex
+
+from .utils import ensure_edge_keys
 
 
 def require_int(name: str, value: int, *, minimum: int) -> None:
@@ -40,9 +49,9 @@ def require_int(name: str, value: int, *, minimum: int) -> None:
         ValueError: If ``value`` is smaller than ``minimum``.
     """
     if isinstance(value, bool) or not isinstance(value, int):
-        raise TypeError(f"{name} must be an integer, got {value!r}.")
+        raise NeuralqxTypeError(f"{name} must be an integer; got {value!r}.")
     if value < minimum:
-        raise ValueError(f"{name} must be at least {minimum}, got {value}.")
+        raise NeuralqxValueError(f"{name} must be at least {minimum}; got {value}.")
 
 
 def vertex(x: float, y: float, z: float = 0.0) -> CoordinateVertex:
@@ -90,7 +99,9 @@ def relabel_edges_to_nonplanar(
         used to produce them. Edge orientation and parallel-edge keys are
         preserved.
     """
-    canonical_edges = [Edge.from_like(edge) for edge in edges]
+    # Assign parallel keys before relabelling so reversing a physical link
+    # still resolves to the same edge in the new coordinates.
+    canonical_edges = ensure_edge_keys(edges)
     vertices: list[Vertex] = []
     seen: set[Vertex] = set()
     for edge in canonical_edges:

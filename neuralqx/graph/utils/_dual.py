@@ -74,8 +74,7 @@ def build_dual_edges(edges: GraphEdges) -> list[tuple[Edge, Edge]]:
         edges: Canonical primal edges.
 
     Returns:
-        Sorted pairs of primal edges. Each pair indicates that the two primal
-        edges meet at at least one primal vertex.
+        Sorted pairs of distinct primal edges that share at least one vertex.
     """
     incidence = build_incidence(edges)
     seen: set[frozenset[Edge]] = set()
@@ -83,6 +82,9 @@ def build_dual_edges(edges: GraphEdges) -> list[tuple[Edge, Edge]]:
 
     for vertex in incidence:
         for first, second in combinations(incidence[vertex], 2):
+            # A self-loop has two incidences but represents one dual vertex.
+            if first == second:
+                continue
             pair = frozenset((first, second))
             if pair in seen:
                 continue

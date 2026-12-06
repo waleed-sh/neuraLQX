@@ -1,0 +1,153 @@
+# Copyright (c) 2026 The neuraLQX Authors - All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#    http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  merge_group:
+    types: [checks_requested]
+  workflow_dispatch:
+    inputs:
+      accelerator:
+        description: Optional self-hosted accelerator
+        type: choice
+        options: [none, gpu, tpu]
+        default: none
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.event_name }}-${{ github.ref }}-${{ inputs.accelerator }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  MPLBACKEND: Agg
+  PYTHONDONTWRITEBYTECODE: '1'
+
+jobs:
+  cpu:
+    name: CPU / ${{ matrix.os }} / Python ${{ matrix.python }} / x64 ${{ matrix.x64 }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, python: '3.11', x64: 'false', devices: 1}
+          - {os: macos-latest, python: '3.12', x64: 'true', devices: 2}
+          - {os: ubuntu-latest, python: '3.13', x64: 'true', devices: 2}
+          - {os: ubuntu-latest, python: '3.14', x64: 'false', devices: 2}
+    env:
+      JAX_PLATFORMS: cpu
+      JAX_NUM_CPU_DEVICES: ${{ matrix.devices }}
+      NEURALQX_ENABLE_X64: ${{ matrix.x64 }}
+      JAX_ENABLE_X64: ${{ matrix.x64 }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install test dependencies
+        run: python -m pip install -e ".[dev]"
+      - name: Verify the configured runtime
+        shell: python
+        run: |
+          import os
+          import jax
+          import neuralqx
+          assert jax.default_backend() == "cpu"
+          assert jax.local_device_count() == int(os.environ["JAX_NUM_CPU_DEVICES"])
+          assert jax.config.x64_enabled == (os.environ["NEURALQX_ENABLE_X64"] == "true")
+      - name: Run scientific and execution tests
+        run: |
+          mkdir -p test-results
+          python -m pytest -n 2 -m "not distributed" --hypothesis-profile=nqx-ci \
+            --junitxml=test-results/junit.xml --cov --cov-report=term-missing \
+            --cov-report=xml:test-results/coverage.xml --cov-report=json:test-results/coverage.json
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: cpu-${{ matrix.os }}-py${{ matrix.python }}
+          path: test-results/
+      - name: Exercise the installed wheel outside the checkout
+        if: matrix.python == '3.13'
+        run: |
+          python -m pip wheel --no-deps --wheel-dir "$RUNNER_TEMP/nqx-wheels" .
+          python -m pip install --no-deps --force-reinstall "$RUNNER_TEMP"/nqx-wheels/*.whl
+          cd "$RUNNER_TEMP"
+          python -I -c "import neuralqx, sysconfig; from pathlib import Path; assert Path(neuralqx.__file__).resolve().is_relative_to(Path(sysconfig.get_path('purelib')).resolve())"
+          python -I -m pytest "$GITHUB_WORKSPACE/tests/graph/test_families.py" -q
+
+  distributed:
+    name: Two-process JAX CPU collective
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      JAX_PLATFORMS: cpu
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: python -m pip install -e ".[dev]"
+      - run: python -m pytest -m distributed --hypothesis-profile=nqx-ci --junitxml=test-results/distributed.xml
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: distributed-cpu
+          path: test-results/
+
+  merge-tests:
+    name: Merge tests
+    needs: [cpu, distributed]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every CPU matrix job and the two-process check to pass
+        env:
+          CPU_RESULT: ${{ needs.cpu.result }}
+          DISTRIBUTED_RESULT: ${{ needs.distributed.result }}
+        run: test "$CPU_RESULT" = success && test "$DISTRIBUTED_RESULT" = success
+
+  accelerator:
+    name: JAX / ${{ inputs.accelerator }}
+    if: github.event_name == 'workflow_dispatch' && inputs.accelerator != 'none'
+    runs-on: [self-hosted, linux, '${{ inputs.accelerator }}']
+    timeout-minutes: 30
+    env:
+      BACKEND: ${{ inputs.accelerator }}
+      JAX_PLATFORMS: ${{ inputs.accelerator == 'gpu' && 'cuda' || 'tpu' }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -e ".[dev,$JAX_PLATFORMS]"
+      - name: Require the selected hardware
+        run: python -c "import os, jax; assert jax.default_backend() == os.environ['BACKEND'], jax.devices()"
+      - run: python -m pytest -m "jaxjit or $BACKEND" --hypothesis-profile=nqx-ci --junitxml=test-results/accelerator.xml
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: accelerator-${{ inputs.accelerator }}
+          path: test-results/

@@ -281,8 +281,9 @@ class Graph(AbstractGraph):
     def dual_edges(self) -> list[tuple[Edge, Edge]]:
         """Edges of the line-graph dual as pairs of primal edges.
 
-        A primal edge is a dual vertex. Two dual vertices are adjacent when
-        their primal edges are incident to a common primal vertex.
+        Each primal edge becomes one dual vertex. Two distinct primal edges
+        give a dual edge when they share an endpoint, including when one of
+        them is a self-loop.
         """
         return self._dual_edges
 
@@ -381,11 +382,10 @@ class Graph(AbstractGraph):
     def minimal_loops(self) -> list[MinimalLoop]:
         """Returns all shortest primal loops.
 
-        The algorithm preserves the neuraLQX convention from the old graph
-        stack: if parallel-edge two-cycles exist, those are returned first and
-        exclusively. Otherwise all girth cycles of the underlying simple graph
-        are returned. Each loop is a ``Loop`` object exposing ``edges``,
-        ``length``, ``vertices``, and optional ``dressing``.
+        Two distinct links between the same two distinct vertices form a
+        length-two circuit. If any such circuits exist, this method returns
+        all of them. Otherwise it returns the shortest cycles of the underlying
+        simple graph. Use :meth:`all_loops` to include one-edge self-loops.
         """
         return [loop.copy() for loop in self._minimal_loops]
 

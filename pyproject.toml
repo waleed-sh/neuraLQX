@@ -59,6 +59,7 @@ dev = [
     "build>=1.2.2",
     "coverage[toml]>=7.6",
     "hatch>=1.14",
+    "hypothesis>=6.100",
     "mypy>=1.13",
     "pre-commit>=4.0",
     "pytest>=8.3",
@@ -95,6 +96,7 @@ dev = [
     "build>=1.2.2",
     "coverage[toml]>=7.6",
     "hatch>=1.14",
+    "hypothesis>=6.100",
     "mypy>=1.13",
     "pre-commit>=4.0",
     "pytest>=8.3",
@@ -145,9 +147,16 @@ addopts = [
     "--strict-config",
     "--strict-markers",
     "--tb=short",
+    "--import-mode=importlib",
+    "--ignore=OLD_TESTS",
+    "--dist=loadfile",
 ]
+xfail_strict = true
 markers = [
-    "gpu: requires an accelerator backend",
+    "gpu: requires a JAX GPU device",
+    "tpu: requires a JAX TPU device",
+    "multidevice: requires at least two local JAX devices",
+    "distributed: starts cooperating JAX processes",
     "integration: exercises multiple subsystems together",
     "jaxjit: requires JAX JIT compilation",
     "slow: long-running test",
@@ -160,16 +169,19 @@ filterwarnings = [
 
 [tool.coverage.run]
 branch = true
-source = ["neuralqx"]
+# Enrol each subpackage here when its replacement scientific suite is ready.
+source = ["neuralqx/graph"]
 parallel = true
+relative_files = true
 
 [tool.coverage.report]
+fail_under = 93
+precision = 2
 show_missing = true
 skip_covered = true
 exclude_also = [
     "if TYPE_CHECKING:",
     "if __name__ == .__main__.:",
-    "raise NotImplementedError",
 ]
 
 [tool.ruff]
@@ -178,6 +190,7 @@ line-length = 100
 src = ["neuralqx", "tests"]
 extend-exclude = [
     ".venv",
+    "OLD_TESTS",
     "build",
     "dist",
 ]

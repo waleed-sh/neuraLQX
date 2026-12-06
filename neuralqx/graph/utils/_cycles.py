@@ -267,6 +267,9 @@ def _parallel_two_cycles(edges: list[RawEdge]) -> list[list[RawEdge]]:
     """
     by_pair: dict[tuple[Any, Any], list[RawEdge]] = defaultdict(list)
     for start, end, key in edges:
+        # Two self-loops at one vertex are separate one-edge circuits.
+        if start == end:
+            continue
         by_pair[unordered_pair_key(start, end)].append((start, end, key))
 
     loops: list[list[RawEdge]] = []
