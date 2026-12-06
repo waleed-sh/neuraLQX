@@ -13,7 +13,7 @@
 # limitations under the License.
 
 
-"""Homogeneous discrete Hilbert spaces.
+"""Homogeneous graph-backed discrete Hilbert spaces.
 
 Homogeneous spaces attach the same scalar or vector local domain to every
 enabled graph entity. They are the most compact representation for models whose
@@ -238,7 +238,7 @@ class HomogeneousDiscreteHilbert(DiscreteHilbertSpace):
             shared scalar local space assigned to each enabled graph entity and
             does not evaluate any non-local constraint.
         """
-        arr = jnp.asarray(states, dtype=self.dtype)
+        arr = jnp.asarray(states)
         if arr.shape[-1] != self.size:
             raise NeuralqxValueError(
                 f"State trailing dimension {arr.shape[-1]}, expected {self.size}."

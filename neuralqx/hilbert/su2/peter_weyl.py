@@ -17,6 +17,8 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
+
 import jax.numpy as jnp
 import numpy as np
 
@@ -30,6 +32,16 @@ from neuralqx.utils.struct import field
 from .utils import validate_two_j_max
 
 
+@lru_cache(maxsize=64)
+def _block_offsets(cutoff: int) -> np.ndarray:
+    # Each spin contributes a square block of magnetic pairs. After the
+    # constructor's dimension check even the final cumulative sum fits int32.
+    widths = np.arange(cutoff + 2, dtype=np.int32)
+    offsets = np.cumsum(widths * widths, dtype=np.int32)
+    offsets.flags.writeable = False
+    return offsets
+
+
 class SU2PeterWeylHilbert(HomogeneousDiscreteHilbert):
     r"""Truncated product of L²(SU(2), Haar), before imposing Gauss law.
 
@@ -39,7 +51,7 @@ class SU2PeterWeylHilbert(HomogeneousDiscreteHilbert):
     of two. Use :meth:`encode` and :meth:`decode` for magnetic labels.
 
     This basis is different from SU2GaugeInvariantHilbert's intertwiner
-    coordinates, state arrays must never be interchanged between them.
+    coordinates; state arrays must never be interchanged between them.
     No product basis is enumerated during construction.
     """
 
@@ -95,26 +107,26 @@ class SU2PeterWeylHilbert(HomogeneousDiscreteHilbert):
             & ((m + j) % 2 == 0)
             & ((n + j) % 2 == 0)
         )
-        # int64 intermediates avoid overflow in the cubic block offset.
-        j, m, n = (a.astype(jnp.int64) for a in (j, m, n))
-        index = j * (j + 1) * (2 * j + 1) // 6 + (m + j) // 2 * (j + 1) + (n + j) // 2
+        j, m, n = (a.astype(jnp.int32) for a in (j, m, n))
+        offset = jnp.asarray(_block_offsets(self.two_j_max))[j]
+        index = offset + (m + j) // 2 * (j + 1) + (n + j) // 2
         return jnp.where(valid, index, -1).astype(jnp.int32)
 
     def decode(self, indices):
-        """Decode edge indices to (two_j, two_m, two_n), invalid inputs give -1."""
+        """Decode edge indices to (two_j, two_m, two_n); invalid inputs give -1."""
         indices = jnp.asarray(indices)
-        j = jnp.arange(self.two_j_max + 2, dtype=jnp.int64)
-        offsets = j * (j + 1) * (2 * j + 1) // 6
-        spin = jnp.searchsorted(offsets, indices, side="right") - 1
-        safe_spin = jnp.clip(spin, 0, self.two_j_max)
-        remainder = indices - offsets[safe_spin]
-        m = 2 * (remainder // (safe_spin + 1)) - safe_spin
-        n = 2 * (remainder % (safe_spin + 1)) - safe_spin
         valid = (
             (indices >= 0)
             & (indices < self.local_size)
             & (indices == jnp.floor(indices))
         )
+        indices = indices.astype(jnp.int32)
+        offsets = jnp.asarray(_block_offsets(self.two_j_max))
+        spin = jnp.searchsorted(offsets, indices, side="right") - 1
+        safe_spin = jnp.clip(spin, 0, self.two_j_max)
+        remainder = indices - offsets[safe_spin]
+        m = 2 * (remainder // (safe_spin + 1)) - safe_spin
+        n = 2 * (remainder % (safe_spin + 1)) - safe_spin
         return tuple(jnp.where(valid, x, -1).astype(jnp.int32) for x in (spin, m, n))
 
 

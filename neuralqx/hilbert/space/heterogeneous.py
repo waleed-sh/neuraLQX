@@ -13,7 +13,7 @@
 # limitations under the License.
 
 
-"""Heterogeneous discrete Hilbert spaces.
+"""Heterogeneous graph-backed discrete Hilbert spaces.
 
 Heterogeneous spaces attach site-dependent local domains to graph entities.
 They support defaults for all edges or vertices plus per-entity overrides,
@@ -269,7 +269,7 @@ class HeterogeneousDiscreteHilbert(DiscreteHilbertSpace):
             against the scalar local space assigned to that site by the
             heterogeneous graph layout.
         """
-        arr, single, _batch = ensure_2d_trailing(states, self.size)
+        arr, _, batch = ensure_2d_trailing(states, self.size)
         ok = jnp.ones(arr.shape, dtype=jnp.bool_)
         for local_space, sites in zip(
             self.unique_local_spaces, self.groups, strict=True
@@ -278,8 +278,7 @@ class HeterogeneousDiscreteHilbert(DiscreteHilbertSpace):
             ok = ok.at[:, site_idx].set(
                 local_space.contains(jnp.take(arr, site_idx, axis=-1))
             )
-        valid = jnp.all(ok, axis=-1)
-        return valid[0] if single else valid
+        return jnp.all(ok, axis=-1).reshape(batch)
 
     def view(self, states: Any) -> HilbertStateView:
         """Views flat heterogeneous states through their graph layout.

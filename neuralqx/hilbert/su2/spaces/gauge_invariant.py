@@ -13,7 +13,7 @@
 # limitations under the License.
 
 
-"""gauge invariant SU(2) spin network Hilbert space.
+"""Gauge invariant SU(2) spin network Hilbert space.
 
 This module defines the spin network Hilbert space used by the SU(2) API.
 Flat states contain doubled-spin edge labels followed by left-comb recoupling
@@ -61,7 +61,7 @@ class SU2GaugeInvariantHilbert(
     SU2SamplingMixin,
     DiscreteHilbertSpace,
 ):
-    """gauge invariant SU(2) spin network Hilbert space.
+    """Gauge invariant SU(2) spin network Hilbert space.
 
     ``SU2GaugeInvariantHilbert`` represents the spin network basis of an
     SU(2) lattice gauge theory on a graph. Edge sites store doubled-spin labels
@@ -114,7 +114,7 @@ class SU2GaugeInvariantHilbert(
         init_warmup: Optional number of attempted initialization updates per state.
         dtype_like: Dtype-like object used to resolve state dtype.
         metadata: Compiled graph incidence metadata.
-        layout: spin network flat-state layout.
+        layout: Spin network flat-state layout.
         constraint: SU(2) gauge constraint.
         _local_spaces: Local range for every flat site.
         _dtype: Common dtype used for state values.
@@ -155,8 +155,7 @@ class SU2GaugeInvariantHilbert(
     """Compiled graph incidence metadata."""
 
     layout: SpinNetworkLayout = field(pytree=False, init=False, default=None)
-    """spin network flat-state layout."""
-
+    """Spin network flat-state layout."""
     constraint: SU2GaugeConstraint = field(static=True, init=False, default=None)
     """SU(2) gauge constraint."""
 
@@ -464,7 +463,7 @@ class SU2GaugeInvariantHilbert(
         if self._exact_states is not None:
             if self._exact_states.shape[0] > max_states:
                 raise NeuralqxRuntimeError(
-                    f"Refusing to materialize {self._exact_states.shape[0]} states, "
+                    f"Refusing to materialize {self._exact_states.shape[0]} states; "
                     f"increase max_states={max_states} explicitly if intentional."
                 )
             return jnp.asarray(self._exact_states, dtype=self.dtype)
@@ -493,7 +492,7 @@ class SU2GaugeInvariantHilbert(
         """
         if self._exact_states is None:
             raise NeuralqxRuntimeError("Constrained SU(2) ranking requires exact=True.")
-        arr = jnp.asarray(states, dtype=jnp.int32)
+        arr = jnp.asarray(states)
         if validate and not bool(jnp.all(self.is_valid(arr))):
             raise NeuralqxValueError(
                 "states contain values outside the SU(2) Hilbert space."
@@ -566,13 +565,17 @@ class SU2GaugeInvariantHilbert(
             admissible channel assignment at each vertex, or ``None`` when the
             edge sector cannot be completed.
         """
-        edges = np.asarray(edge_values, dtype=np.int32).reshape(-1)
+        edges = np.asarray(edge_values).reshape(-1)
         if edges.shape[0] != self.n_edges:
             raise NeuralqxValueError(
                 f"Expected {self.n_edges} edge labels, got {edges.shape[0]}."
             )
-        if not np.all((edges >= 0) & (edges <= self.two_j_max)):
+        real = edges.real
+        if not np.all(
+            (edges == np.floor(real)) & (real >= 0) & (real <= self.two_j_max)
+        ):
             return None
+        edges = real.astype(np.int32)
         state = np.zeros(self.size, dtype=np.int32)
         state[: self.n_edges] = edges
         for vertex, edge_sites in enumerate(self.metadata.incident_edges_by_vertex):
@@ -598,12 +601,20 @@ class SU2GaugeInvariantHilbert(
             include a reason such as shape mismatch, site bounds, or vertex
             admissibility, plus the relevant site or vertex metadata.
         """
-        arr = np.asarray(jnp.asarray(state), dtype=np.int32).reshape(-1)
+        arr = np.asarray(state).reshape(-1)
         if arr.shape[0] != self.size:
             return {"valid": False, "reason": "shape", "shape": arr.shape}
         for site, (value, max_label) in enumerate(
             zip(arr, self.layout.site_max_label_tuple, strict=True)
         ):
+            if not np.isfinite(value) or value != np.floor(value.real):
+                return {
+                    "valid": False,
+                    "reason": "noninteger_label",
+                    "site": site,
+                    "value": value.item(),
+                }
+            value = int(value.real)
             if value < 0 or value > max_label:
                 return {
                     "valid": False,
@@ -613,9 +624,9 @@ class SU2GaugeInvariantHilbert(
                     "max_label": int(max_label),
                 }
         for vertex, edge_sites in enumerate(self.metadata.incident_edges_by_vertex):
-            edges = tuple(int(arr[site]) for site in edge_sites)
+            edges = tuple(int(arr[site].real) for site in edge_sites)
             channel_sites = self.layout.vertex_channel_sites[vertex]
-            channels = tuple(int(arr[site]) for site in channel_sites)
+            channels = tuple(int(arr[site].real) for site in channel_sites)
             if not left_comb_valid_py(edges, channels):
                 return {
                     "valid": False,

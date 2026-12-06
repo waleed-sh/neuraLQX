@@ -137,13 +137,14 @@ class LinearConstraint(AbstractDiscreteConstraint):
             strict=True,
         ):
             sites = jnp.asarray(site_row, dtype=jnp.int32)
-            weights = jnp.asarray(weight_row, dtype=arr.dtype)
+            # A discrete state can carry integer labels in an equation with real coefficients.
+            weights = jnp.asarray(weight_row)
             value = jnp.sum(jnp.take(arr, sites, axis=-1) * weights, axis=-1)
-            target_arr = jnp.asarray(target, dtype=arr.dtype)
+            target_arr = jnp.asarray(target)
             if self.atol == 0.0:
                 ok = ok & (value == target_arr)
             else:
-                ok = ok & jnp.isclose(value, target_arr, atol=self.atol)
+                ok = ok & jnp.isclose(value, target_arr, rtol=0.0, atol=self.atol)
         return ok
 
 

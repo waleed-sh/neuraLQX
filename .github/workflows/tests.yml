@@ -94,7 +94,7 @@ jobs:
           python -m pip install --no-deps --force-reinstall "$RUNNER_TEMP"/nqx-wheels/*.whl
           cd "$RUNNER_TEMP"
           python -I -c "import neuralqx, sysconfig; from pathlib import Path; assert Path(neuralqx.__file__).resolve().is_relative_to(Path(sysconfig.get_path('purelib')).resolve())"
-          python -I -m pytest "$GITHUB_WORKSPACE/tests/graph/test_families.py" -q
+          python -I -m pytest "$GITHUB_WORKSPACE/tests" -m installed_wheel -q
 
   distributed:
     name: Two-process JAX CPU collective

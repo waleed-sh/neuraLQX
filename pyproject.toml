@@ -159,6 +159,7 @@ markers = [
     "distributed: starts cooperating JAX processes",
     "integration: exercises multiple subsystems together",
     "jaxjit: requires JAX JIT compilation",
+    "installed_wheel: also exercise this public API against the installed wheel",
     "slow: long-running test",
 ]
 filterwarnings = [
@@ -170,7 +171,7 @@ filterwarnings = [
 [tool.coverage.run]
 branch = true
 # Enrol each subpackage here when its replacement scientific suite is ready.
-source = ["neuralqx/graph"]
+source = ["neuralqx/graph", "neuralqx/hilbert"]
 parallel = true
 relative_files = true
 

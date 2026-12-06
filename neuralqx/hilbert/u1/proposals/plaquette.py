@@ -16,7 +16,7 @@
 """Plaquette U(1) proposal kernels.
 
 Plaquette proposals choose minimal graph loops and add or subtract one charge
-step along every edge in the loop. gauge invariant spaces reconstruct slave
+step along every edge in the loop. Gauge invariant spaces reconstruct slave
 edges after each update to remain on the configured gauge-fixing slice.
 """
 
@@ -120,7 +120,8 @@ def plaquette_update(
         axis=0,
         keepdims=False,
     )
-    delta = _plaquette_delta(space, state, key_step)
+    directions = jnp.asarray(space._plaquette_directions)[loop_id]
+    deltas = _plaquette_delta(space, state, key_step) * directions
     return jax.lax.fori_loop(
         0,
         space._plaquette_lmax,
@@ -130,7 +131,7 @@ def plaquette_update(
             gauge,
             loop,
             mask,
-            delta,
+            deltas[component],
             component,
         ),
         state,

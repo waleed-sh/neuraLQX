@@ -13,7 +13,7 @@
 # limitations under the License.
 
 
-"""gauge invariant SU(2) spin network constraints.
+"""Gauge invariant SU(2) spin network constraints.
 
 The SU(2) gauge constraint checks local bounds at every flat site and left-comb
 admissibility at each graph vertex.
@@ -149,6 +149,16 @@ class SU2GaugeConstraint(AbstractDiscreteConstraint):
         del hilbert
         return self.dimension_value
 
+    def local_states_valid(self, states: Any) -> jax.Array:
+        """Check that each doubled-spin label is an integer within its site bounds."""
+        labels, _, batch = ensure_2d_trailing(states, len(self.site_max_label))
+        real = jnp.real(labels)
+        maximum = jnp.asarray(self.site_max_label, dtype=jnp.int32)
+        integral = labels == jnp.floor(real)
+        return jnp.all(integral & (real >= 0) & (real <= maximum), axis=-1).reshape(
+            batch
+        )
+
     def __call__(self, states: Any) -> jnp.ndarray:
         """Evaluates SU(2) site bounds and vertex admissibility.
 
@@ -162,9 +172,9 @@ class SU2GaugeConstraint(AbstractDiscreteConstraint):
             left-comb SU(2) admissibility rules.
         """
         arr, single, batch = ensure_2d_trailing(states, len(self.site_max_label))
-        arr = arr.astype(jnp.int32)
-        site_max = jnp.asarray(self.site_max_label, dtype=jnp.int32)
-        ok = jnp.all((arr >= 0) & (arr <= site_max[None, :]), axis=-1)
+        ok = self.local_states_valid(arr)
+        # Recoupling uses integer arithmetic after the original labels have been checked.
+        arr = jnp.real(arr).astype(jnp.int32)
 
         for edge_sites, channel_sites in zip(
             self.incident_edges_by_vertex,

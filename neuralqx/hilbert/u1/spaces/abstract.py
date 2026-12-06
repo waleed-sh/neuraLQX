@@ -23,7 +23,10 @@ unconstrained and gauge invariant U(1) Hilbert spaces.
 from __future__ import annotations
 
 import abc
+from functools import cached_property
 from typing import Any
+
+import numpy as np
 
 from neuralqx.graph import AbstractGraph
 from neuralqx.hilbert.constraint import AbstractDiscreteConstraint
@@ -163,6 +166,27 @@ class AbstractU1Hilbert(
         object.__setattr__(self, "_plaquette_lmax", plaquette_data[1])
         object.__setattr__(self, "_plaquette_idx", plaquette_data[2])
         object.__setattr__(self, "_plaquette_mask", plaquette_data[3])
+
+    @cached_property
+    def _plaquette_directions(self) -> np.ndarray:
+        """Return the traversal sign in each slot of the cached plaquette indices."""
+        by_loop = {}
+        for loop in self.graph.dressed_minimal_loops():
+            directions = {
+                self.graph.edge_to_index(edge): (
+                    1 if action["type"] == "creation" else -1
+                )
+                for edge, action in loop.dressed_edges
+            }
+            by_loop[frozenset(directions)] = directions
+        # Match physical links by index, including parallel-edge keys. A global
+        # reversal of a traversal is absorbed by the random choice of charge step.
+        signs = np.zeros((len(self._plaquettes), self._plaquette_lmax), dtype=np.int8)
+        for row, indices in enumerate(self._plaquettes):
+            directions = by_loop[frozenset(indices)]
+            signs[row, : len(indices)] = [directions[edge] for edge in indices]
+        signs.flags.writeable = False
+        return signs
 
     def __hash__(self) -> int:
         """Returns a structural hash for the U(1) Hilbert space."""

@@ -123,12 +123,16 @@ class ExplicitLocalSpace(AbstractLocalSpace):
 
         Returns:
             Boolean mask with the same shape as ``values``. A value is accepted
-            when it equals at least one entry in the stored table after dtype
-            normalization.
+            when it matches a table entry. Integer tables require an exact
+            integer value in the input.
         """
-        vals = jnp.asarray(values, dtype=self.dtype)
+        original = jnp.asarray(values)
+        vals = original.astype(self.dtype)
         table = self.all_values(dtype=self.dtype)
-        return jnp.any(vals[..., None] == table, axis=-1)
+        present = jnp.any(vals[..., None] == table, axis=-1)
+        if np.issubdtype(self.dtype, np.integer):
+            return present & (original == vals)
+        return present
 
 
 __all__ = ["ExplicitLocalSpace"]

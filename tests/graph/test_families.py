@@ -25,6 +25,8 @@ from neuralqx import graph as families
 
 from .reference import observed_circuits
 
+pytestmark = pytest.mark.installed_wheel
+
 
 def topology(graph):
     model = nx.Graph()

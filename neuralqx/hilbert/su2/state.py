@@ -89,16 +89,10 @@ class SU2StateMixin:
 
         Returns:
             Boolean mask over the leading batch axes. The result confirms only
-            that every site label is between zero and that site's maximum
-            label. Vertex coupling rules are checked by the SU(2) constraint.
+            that every site label is an integer between zero and that site's
+            maximum label. Vertex coupling rules are checked by the SU(2) constraint.
         """
-        arr, single, batch = ensure_2d_trailing(states, self.size)
-        arr = arr.astype(jnp.int32)
-        site_max = self.site_max_label[None, :]
-        valid = jnp.all((arr >= 0) & (arr <= site_max), axis=-1)
-        if single:
-            return valid[0]
-        return valid.reshape(batch)
+        return self.constraint.local_states_valid(states)
 
     def view(self, states: Any) -> SpinNetworkView:
         """Views flat SU(2) states as edge spins and vertex channels.

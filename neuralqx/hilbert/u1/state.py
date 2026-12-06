@@ -91,7 +91,7 @@ class U1StateMixin:
             the scalar charge range at each flat site. Gauge-fixing relations,
             when present, are checked by the space constraint.
         """
-        arr = jnp.asarray(states, dtype=self.dtype)
+        arr = jnp.asarray(states)
         _validate_trailing_size(arr, self.size, "State")
         return jnp.all(self.local_space.contains(arr), axis=-1)
 

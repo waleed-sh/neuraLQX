@@ -13,6 +13,14 @@
 # limitations under the License.
 
 
+"""Unconstrained discrete basis-ranking utilities.
+
+The functions in this module convert between flat discrete states and integer
+basis labels for spaces whose local dimensions are finite and unconstrained.
+JAX-backed helpers use int32 arithmetic for small spaces, while Python helpers
+support arbitrarily large products without materializing the full basis.
+"""
+
 from __future__ import annotations
 
 from typing import Any
@@ -123,7 +131,7 @@ def numbers_to_states_python(space: DiscreteHilbertSpace, numbers: Any) -> jax.A
     rows = [
         _unrank_number(int(number), space.local_sizes) for number in nums.reshape((-1,))
     ]
-    local = jnp.asarray(rows, dtype=jnp.int32)
+    local = jnp.asarray(rows, dtype=jnp.int32).reshape((nums.size, space.size))
     states = space.local_indices_to_states(local)
     return states[0] if single else states.reshape((*nums.shape, space.size))
 
@@ -179,7 +187,7 @@ def _unrank_number(number: int, local_sizes: tuple[int, ...]) -> list[int]:
         rem, digit = divmod(rem, local_sizes[idx])
         row[idx] = digit
     if rem != 0:
-        raise NeuralqxValueError("number outside the Hilbert space range.")
+        raise NeuralqxValueError("number outside the Hilbert-space range.")
     return row
 
 

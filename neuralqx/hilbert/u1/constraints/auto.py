@@ -79,8 +79,9 @@ def _incidence_matrix(graph: AbstractGraph) -> np.ndarray:
     vertex_to_index = {vertex: idx for idx, vertex in enumerate(graph.vertices)}
     incidence = np.zeros((graph.n_vertices, graph.n_edges), dtype=int)
     for edge_index, edge in enumerate(graph.edges):
-        incidence[vertex_to_index[edge.start], edge_index] = 1
-        incidence[vertex_to_index[edge.end], edge_index] = -1
+        # A self-loop is both incoming and outgoing at the same vertex.
+        incidence[vertex_to_index[edge.start], edge_index] += 1
+        incidence[vertex_to_index[edge.end], edge_index] -= 1
     return incidence
 
 

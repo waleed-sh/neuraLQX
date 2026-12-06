@@ -16,6 +16,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import numpy as np
+
 from neuralqx.graph import AbstractGraph
 from neuralqx.hilbert.constraint import AbstractDiscreteConstraint
 from neuralqx.hilbert.layout import GraphHilbertLayout
@@ -40,3 +42,5 @@ class AbstractU1Hilbert(DiscreteHilbertSpace):
     _plaquette_lmax: int
     _plaquette_idx: Any
     _plaquette_mask: Any
+    @property
+    def _plaquette_directions(self) -> np.ndarray: ...

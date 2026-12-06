@@ -55,13 +55,10 @@ class LocalRange(AbstractLocalSpace):
 
     start: int | float = field(static=True)
     """First allowed local value."""
-
     step: int | float = field(static=True)
     """Difference between adjacent allowed values."""
-
     size: int = field(static=True)
     """Number of allowed values."""
-
     dtype: np.dtype | str | Any | None = field(static=True, default=None)
     """Optional dtype used when materializing values."""
 
@@ -130,10 +127,17 @@ class LocalRange(AbstractLocalSpace):
             conversion with :meth:`contains`.
         """
         vals = jnp.asarray(values, dtype=self.dtype)
-        raw = (vals - jnp.asarray(self.start, dtype=self.dtype)) / jnp.asarray(
-            self.step,
-            dtype=self.dtype,
-        )
+        start = jnp.asarray(self.start, dtype=self.dtype)
+        if np.issubdtype(self.dtype, np.integer):
+            # The distance between two signed labels can span the full unsigned
+            # range. Integer division also preserves indices beyond float32 precision.
+            unsigned = jnp.uint64 if vals.dtype.itemsize == 8 else jnp.uint32
+            high = jnp.maximum(vals, start).astype(unsigned)
+            low = jnp.minimum(vals, start).astype(unsigned)
+            distance = (high - low) // jnp.asarray(abs(int(self.step)), dtype=unsigned)
+            forward = vals >= start if self.step > 0 else vals <= start
+            return jnp.where(forward, distance, -distance).astype(jnp.int32)
+        raw = (vals - start) / jnp.asarray(self.step, dtype=self.dtype)
         if np.issubdtype(self.dtype, np.floating):
             return jnp.rint(raw).astype(jnp.int32)
         return raw.astype(jnp.int32)
@@ -148,13 +152,14 @@ class LocalRange(AbstractLocalSpace):
             Boolean mask indicating values within bounds and on the arithmetic
             grid.
         """
-        vals = jnp.asarray(values, dtype=self.dtype)
+        original = jnp.asarray(values)
+        vals = original.astype(self.dtype)
         idx = self.values_to_indices(vals)
         in_range = (idx >= 0) & (idx < self.size)
         reconstructed = self.indices_to_values(idx, dtype=self.dtype)
         if np.issubdtype(self.dtype, np.floating):
             return in_range & jnp.isclose(vals, reconstructed)
-        return in_range & (vals == reconstructed)
+        return in_range & (original == vals) & (vals == reconstructed)
 
 
 __all__ = ["LocalRange"]
