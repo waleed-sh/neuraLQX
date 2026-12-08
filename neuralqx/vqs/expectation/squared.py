@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+
 """Memory-bounded operator-parallel gradients of sums of squared actions.
 
 This is a separate execution path. The existing serial and sample-parallel
@@ -30,6 +31,8 @@ from neuralqx.jax.sharding.operators.squared import amplitude_dtype
 from neuralqx.jax.sharding.operators.squared import execution_arguments
 from neuralqx.jax.sharding.operators.squared import parent_branch
 from neuralqx.jax.sharding.operators.squared import squared_term_plan
+from neuralqx.jax.sharding.operators.tensor_values import has_tensor_workers
+from neuralqx.jax.sharding.operators.tensor_values import tensor_term_values
 from neuralqx.jax.streaming import apply_batched
 from neuralqx.profile._instrumentation import instrument
 from neuralqx.vqs.estimators.operators import squared_operator_parents
@@ -109,6 +112,34 @@ def _squared_values_and_grad(
             samples,
             chunk_size=chunk_size,
         )
+
+    if has_tensor_workers(mesh):
+
+        def loss(params):
+            logs = source_logs(params)
+            values = tensor_term_values(
+                apply_variables,
+                merge_variables(params, model_state),
+                samples,
+                logs,
+                parents,
+                (1,) * len(parents),
+                mesh=mesh,
+                operator_axis=operator_axis,
+                sample_axis=sample_axis,
+                chunk_size=chunk_size,
+                stream=stream,
+                connection_chunk_size=connection_chunk_size,
+                squared=True,
+            )
+            # Differentiate the local squared action and the normalized sampling
+            # probability. The score term has zero primal value.
+            centered = jax.lax.stop_gradient(values - values.mean())
+            score = jnp.mean(centered * (logs.real - jax.lax.stop_gradient(logs.real)))
+            return values.mean() + machine_pow * score, values
+
+        (_, values), gradient = jax.value_and_grad(loss, has_aux=True)(parameters)
+        return values, jax.tree.map(jnp.conj, gradient)
 
     # One source forward/pullback, shared by every vertex. The targets below
     # differentiate source-feature reuse inside apply_connected independently.
