@@ -25,9 +25,8 @@ from .qr import LqxQR
 from .spherical import LqxSphericalBojowaldSwiderski
 from .spherical import LqxSphericalBoSw
 
-# TODO: finish those then release
-# from .su2 import LqxEuclideanSU2
-# from .su2 import LqxSU2
+from .su2 import LqxEuclideanSU2
+from .su2 import LqxSU2
 from .wcl import LqxWCL
 from .wcl import LqxWCL1D
 from .wcl import LqxWCL3D
@@ -35,9 +34,9 @@ from .wcl import LqxWCL4D
 
 __all__ = [
     "LQXModel",
-    # "LqxEuclideanSU2",
+    "LqxEuclideanSU2",
     "LqxQR",
-    # "LqxSU2",
+    "LqxSU2",
     "LqxSphericalBoSw",
     "LqxSphericalBojowaldSwiderski",
     "LqxWCL",
