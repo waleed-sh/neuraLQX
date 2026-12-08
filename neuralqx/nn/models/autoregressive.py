@@ -34,6 +34,35 @@ from ..utils.initialization import positive_int
 from .base import LogWavefunction
 
 
+def _alphabet_keys(states, dtype):
+    """Convert query labels without identifying distinct physical coordinates."""
+    if states.dtype == dtype:
+        return states, True
+
+    real = states.real
+    keys = real.astype(dtype)
+    exact = keys.astype(states.dtype) == states
+    source_integer = jnp.issubdtype(real.dtype, jnp.integer)
+    target_integer = jnp.issubdtype(dtype, jnp.integer)
+    if source_integer and target_integer:
+        # A signed/unsigned round trip alone can preserve the bits of a negative label.
+        exact &= (real < 0) == (keys < 0)
+    elif source_integer or (
+        target_integer and jnp.issubdtype(real.dtype, jnp.floating)
+    ):
+        floating = keys if source_integer else real
+        integer = real.dtype if source_integer else dtype
+        # Float-to-integer conversion saturates. At the positive boundary,
+        # rounding the maximum integer back to float can reproduce the first
+        # out-of-range value. The exclusive power-of-two bound is exact.
+        with np.errstate(over="ignore"):
+            upper = np.asarray(
+                float(int(np.iinfo(integer).max) + 1), dtype=floating.dtype
+            )
+        exact &= jnp.isfinite(floating) & (floating < upper)
+    return keys, exact
+
+
 class AutoregressiveRNN(LogWavefunction):
     r"""Categorical recurrent wavefunction with normalized conditional amplitudes.
 
@@ -113,7 +142,24 @@ class AutoregressiveRNN(LogWavefunction):
             raise NeuralqxValueError(
                 "Autoregressive logits and parameters must use real dtypes."
             )
-        self.local_states = nnx.Variable(jnp.asarray(np.sort(labels)))
+        # Validate the alphabet in its storage dtype before tracing the model.
+        # If two categories collapse, sampling assigns mass to the same state
+        # twice while log_value can address only one of their probabilities.
+        storage_dtype = jax.dtypes.canonicalize_dtype(labels.dtype)
+        with np.errstate(over="ignore", invalid="ignore"):
+            stored = labels.astype(storage_dtype, copy=False)
+        if (
+            not np.all(np.isfinite(stored))
+            or len(np.unique(stored)) != len(stored)
+            or (
+                np.issubdtype(labels.dtype, np.integer)
+                and not np.array_equal(stored, labels)
+            )
+        ):
+            raise NeuralqxValueError(
+                f"local_states cannot preserve distinct finite labels and integer values in {storage_dtype}."
+            )
+        self.local_states = nnx.Variable(jnp.asarray(np.sort(stored)))
         dtype = compute_dtype(dtype, param_dtype)
         self.dtype = dtype
         self.connection_policy = connection_policy or ConnectionPolicy(min_features=64)
@@ -138,8 +184,15 @@ class AutoregressiveRNN(LogWavefunction):
     def _labels(self, states):
         states = input_array(states, self.in_features, None)
         labels = self.local_states[...]
-        indices = jnp.clip(jnp.searchsorted(labels, states), 0, labels.shape[0] - 1)
-        valid = jnp.all(labels[indices] == states, axis=-1)
+        keys, exact = _alphabet_keys(states, labels.dtype)
+        # A fixed-depth binary search works inside shard_map: each chain
+        # searches its own states against the shared, sorted alphabet.
+        last = labels.shape[0] - 1
+        indices = jnp.zeros_like(states, dtype=jnp.int32)
+        for bit in reversed(range(last.bit_length())):
+            candidate = jnp.minimum(indices + (1 << bit), last)
+            indices = jnp.where(labels[candidate] <= keys, candidate, indices)
+        valid = jnp.all(exact & (labels[indices] == keys), axis=-1)
         return indices, valid
 
     def _step(self, carry, label):
@@ -214,11 +267,22 @@ class AutoregressiveRNN(LogWavefunction):
         if len(boundaries) == 1:
             return map_connections(lambda x, _: self(x), targets, owners, chunk_size)
 
+        def prefix_keys(x):
+            if sources.dtype == targets.dtype:
+                return x
+            # Valid labels are exactly representable in the alphabet dtype.
+            # Comparing the original dtypes can round distinct integer labels
+            # to the same float and reuse the wrong hidden state.
+            return x.real.astype(self.local_states[...].dtype)
+
+        source_keys = prefix_keys(sources)
         # Avoid building an entire recurrent history when no chunk can reuse
         # even half of it. This guard uses only configuration labels and stays
         # on device, including when different data shards choose differently.
         eligible = jnp.all(
-            targets[:, : boundaries[1]] == sources[owners, : boundaries[1]], axis=-1
+            prefix_keys(targets[:, : boundaries[1]])
+            == source_keys[owners, : boundaries[1]],
+            axis=-1,
         )
         size = (
             targets.shape[0]
@@ -233,7 +297,7 @@ class AutoregressiveRNN(LogWavefunction):
 
             def evaluate(x, rows):
                 labels, valid = self._labels(x)
-                dirty = x != sources[rows]
+                dirty = prefix_keys(x) != source_keys[rows]
                 earliest = jnp.min(
                     jnp.where(dirty, jnp.arange(self.in_features), self.in_features)
                 )

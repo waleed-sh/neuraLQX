@@ -98,7 +98,7 @@ jobs:
         env:
           JAX_NUM_CPU_DEVICES: '8'
         run: |
-          python -m pytest tests/sharding/operators/test_topologies.py tests/sharding/optimizers/test_gmres.py -k all_three_axes \
+          python -m pytest tests/sharding -m multidevice -k all_three_axes \
             --junitxml=test-results/three-axis.xml
       - uses: actions/upload-artifact@v7
         if: always()
