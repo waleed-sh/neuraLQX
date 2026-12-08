@@ -234,6 +234,18 @@ def _vertex_groups(space):
     )
 
 
+def _choose_family(key, probabilities, batch):
+    """Draw a proposal family for each independent chain."""
+    # Invert the six-entry CDF locally. The first cumulative mass at or
+    # above the draw preserves the seeded weighted-choice convention.
+    # The probabilities are shared while each sample shard owns its draws.
+    cumulative = jnp.cumsum(probabilities)
+    draws = cumulative[-1] * (
+        1 - jax.random.uniform(key, (batch,), dtype=cumulative.dtype)
+    )
+    return jnp.sum(cumulative[None, :] < draws[:, None], axis=-1, dtype=jnp.int32)
+
+
 def propose_metropolis(
     space,
     key,
@@ -269,7 +281,7 @@ def propose_metropolis(
     probabilities = jnp.asarray(
         (*(w * (1 - stay_probability) for w in weights), stay_probability)
     )
-    family = jax.random.choice(keys[0], 6, shape=(batch,), p=probabilities)
+    family = _choose_family(keys[0], probabilities, batch)
     edges = sigma[:, : space.n_edges]
     rows = jnp.arange(batch)
 

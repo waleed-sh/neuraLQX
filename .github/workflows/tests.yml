@@ -44,15 +44,15 @@ jobs:
   cpu:
     name: CPU / ${{ matrix.os }} / Python ${{ matrix.python }} / x64 ${{ matrix.x64 }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         include:
           - {os: ubuntu-latest, python: '3.11', x64: 'false', devices: 1}
           - {os: macos-latest, python: '3.12', x64: 'true', devices: 2}
-          - {os: ubuntu-latest, python: '3.13', x64: 'true', devices: 2}
-          - {os: ubuntu-latest, python: '3.14', x64: 'false', devices: 2}
+          - {os: ubuntu-latest, python: '3.13', x64: 'true', devices: 4}
+          - {os: ubuntu-latest, python: '3.14', x64: 'false', devices: 4}
     env:
       JAX_PLATFORMS: cpu
       JAX_NUM_CPU_DEVICES: ${{ matrix.devices }}
@@ -76,12 +76,30 @@ jobs:
           assert jax.default_backend() == "cpu"
           assert jax.local_device_count() == int(os.environ["JAX_NUM_CPU_DEVICES"])
           assert jax.config.x64_enabled == (os.environ["NEURALQX_ENABLE_X64"] == "true")
+      - name: Measure multi-device paths on the single-device compatibility lane
+        if: matrix.devices == 1
+        env:
+          JAX_NUM_CPU_DEVICES: '4'
+        run: |
+          mkdir -p test-results
+          python -m coverage run --parallel-mode -m pytest tests/sharding -m multidevice \
+            --hypothesis-profile=nqx-ci --junitxml=test-results/sharding.xml
+          python -m coverage combine
       - name: Run scientific and execution tests
+        env:
+          COVERAGE_APPEND: ${{ matrix.devices == 1 && '--cov-append' || '' }}
         run: |
           mkdir -p test-results
           python -m pytest -n 2 -m "not distributed" --hypothesis-profile=nqx-ci \
-            --junitxml=test-results/junit.xml --cov --cov-report=term-missing \
+            --junitxml=test-results/junit.xml --cov $COVERAGE_APPEND --cov-report=term-missing \
             --cov-report=xml:test-results/coverage.xml --cov-report=json:test-results/coverage.json
+      - name: Exercise simultaneous sample, operator and tensor partitioning
+        if: matrix.devices == 4
+        env:
+          JAX_NUM_CPU_DEVICES: '8'
+        run: |
+          python -m pytest tests/sharding/operators/test_topologies.py tests/sharding/optimizers/test_gmres.py -k all_three_axes \
+            --junitxml=test-results/three-axis.xml
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -97,11 +115,18 @@ jobs:
           python -I -m pytest "$GITHUB_WORKSPACE/tests" -m installed_wheel -q
 
   distributed:
-    name: Two-process JAX CPU collective
+    name: Two-process JAX CPU / x64 ${{ matrix.x64 }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        x64: ['false', 'true']
     env:
       JAX_PLATFORMS: cpu
+      COVERAGE_FILE: ${{ github.workspace }}/test-results/ranks.coverage
+      NEURALQX_ENABLE_X64: ${{ matrix.x64 }}
+      JAX_ENABLE_X64: ${{ matrix.x64 }}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
@@ -110,11 +135,16 @@ jobs:
           cache: pip
           cache-dependency-path: pyproject.toml
       - run: python -m pip install -e ".[dev]"
-      - run: python -m pytest -m distributed --hypothesis-profile=nqx-ci --junitxml=test-results/distributed.xml
+      - name: Exercise and measure both ranks
+        run: |
+          mkdir -p test-results
+          python -m coverage run --parallel-mode -m pytest -m distributed \
+            --hypothesis-profile=nqx-ci --junitxml=test-results/distributed.xml
+          python -m coverage combine
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: distributed-cpu
+          name: distributed-cpu-x64-${{ matrix.x64 }}
           path: test-results/
 
   merge-tests:
@@ -123,7 +153,7 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - name: Require every CPU matrix job and the two-process check to pass
+      - name: Require every CPU and two-process job to pass
         env:
           CPU_RESULT: ${{ needs.cpu.result }}
           DISTRIBUTED_RESULT: ${{ needs.distributed.result }}

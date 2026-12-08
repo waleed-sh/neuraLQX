@@ -116,7 +116,12 @@ def place_sample_batch(samples: Any) -> Any:
         0
     ] % partitions != 0:
         return samples
-    return place_global_array(samples, sharding)
+    placed = place_global_array(samples, sharding)
+    if isinstance(samples, jax.core.Tracer):
+        # An Auto mesh can otherwise replicate even an explicitly placed result,
+        # for example a zero-filled chain history returned by a jitted initializer.
+        return jax.lax.with_sharding_constraint(placed, sharding)
+    return placed
 
 
 def make_sample_zeros(shape: tuple[int, ...], dtype: Any) -> jax.Array:

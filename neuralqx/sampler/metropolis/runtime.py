@@ -24,6 +24,7 @@ from typing import Any
 import jax.numpy as jnp
 
 import jax
+from jax.sharding import NamedSharding
 from jax.sharding import PartitionSpec
 from neuralqx.jax.shard_map import shard_map
 from neuralqx.jax.sharding import can_shard_samples
@@ -33,10 +34,14 @@ from neuralqx.jax.sharding import sample_mesh
 from neuralqx.jax.sharding import sample_partition_count
 from neuralqx.jax.sharding import sample_partition_spec
 from neuralqx.jax.sharding import shard_sample_keys
-from neuralqx.sampler.metropolis.kernel import sample_chain
+from neuralqx.sampler.metropolis.kernel import check_finite_support
+from neuralqx.sampler.metropolis.kernel import repair_finite_support
+from neuralqx.sampler.metropolis.kernel import scan_chain
 from neuralqx.sampler.rules.exchange import ExchangeRule
 from neuralqx.sampler.rules.exchange.kernel import exchange_batch_spmd
+from neuralqx.sampler.rules.exchange.kernel import validate_exchange
 from neuralqx.sampler.state import MetropolisSamplerState
+from neuralqx.sampler.state import per_chain_rule_layouts
 from neuralqx.utils.errors import NeuralqxRuntimeError
 
 
@@ -70,17 +75,17 @@ class ShardedExchangeRuleView:
         site_j: jax.Array,
         incident_clusters: jax.Array,
         incident_valid: jax.Array,
-        probabilities: jax.Array | None,
+        probabilities: Any | None,
     ):
         self.site_i = site_i
         self.site_j = site_j
         self.incident_clusters = incident_clusters
         self.incident_valid = incident_valid
-        self.probabilities = None if probabilities.shape[0] == 0 else probabilities
+        self.probabilities = probabilities
 
     def transition(self, sampler, apply_fn, parameters, sampler_state, key, sigma):
-        del sampler, apply_fn, parameters, sampler_state
-        return exchange_batch_spmd(
+        del apply_fn, parameters, sampler_state
+        proposed, correction = exchange_batch_spmd(
             site_i=self.site_i,
             site_j=self.site_j,
             incident_clusters=self.incident_clusters,
@@ -89,11 +94,31 @@ class ShardedExchangeRuleView:
             key=key,
             sigma=sigma,
         )
+        return validate_exchange(sampler.hilbert, sigma, proposed, correction)
 
 
 def use_sample_shard_map(sampler: Any) -> bool:
     """Return whether this sampler should use explicit sample shard-map execution."""
     return can_shard_samples(int(sampler.n_chains), ndim=1)
+
+
+def _check_sharded_support(apply_fn, supported, mesh):
+    if not getattr(apply_fn, "has_projector", True):
+        return
+    # Each chain group has finished its bounded search. Reduce the flags before
+    # leaving device code so a failure on one partition is visible everywhere.
+    success = jnp.all(supported)
+    if jax.process_count() == 1:
+        check_finite_support(success)
+    else:
+        # A callback in an automatically partitioned jit runs only on rank zero.
+        # Give each rank the same verdict in a separate, fully manual shard_map.
+        jax.shard_map(
+            check_finite_support,
+            mesh=mesh,
+            in_specs=PartitionSpec(),
+            out_specs=None,
+        )(success)
 
 
 def initialize_sharded_state_arrays(sampler: Any, key: jax.Array):
@@ -105,6 +130,45 @@ def initialize_sharded_state_arrays(sampler: Any, key: jax.Array):
     accepted = make_sample_zeros((sampler.n_batches,), jnp.int32)
     rng = shard_sample_keys(key_state, partitions)
     return sigma, log_prob, accepted, rng, key_rule, key_random
+
+
+def initialize_sharded_rule_state(sampler, apply_fn, parameters, key):
+    """Initialize rule data and retain chain ownership during an outer JIT trace."""
+    initialize = partial(sampler.rule.init_state, sampler, apply_fn)
+    rule_state = initialize(parameters, key)
+    leaves, structure = jax.tree.flatten(rule_state)
+    if not any(
+        isinstance(x, jax.core.Tracer) and x.ndim and x.shape[0] == sampler.n_chains
+        for x in leaves
+    ):
+        return rule_state, ()
+    # When jit wraps initialization itself, Auto-mesh tracers hide the layout.
+    # Inspect the initializer's compiled output contract without running it or
+    # advancing the PRNG. A shared lookup table may also have n_chains rows.
+    layouts = jax.jit(initialize).lower(parameters, key).compile().output_shardings
+    leading = NamedSharding(_sample_mesh_or_error(), sample_partition_spec(1))
+    return rule_state, per_chain_rule_layouts(
+        leaves, structure.flatten_up_to(layouts), leading, sampler.n_chains
+    )
+
+
+def _place_rule_state(state, rule_state, mesh):
+    if rule_state is None or jax.tree.structure(rule_state) != jax.tree.structure(
+        state.rule_state
+    ):
+        return rule_state
+    # A reset can fill a buffer with a constant. Preserve both the independent
+    # chains and any tensor-partitioned features inside each chain's buffer.
+    return jax.tree.map(
+        lambda spec, value: (
+            jax.lax.with_sharding_constraint(value, NamedSharding(mesh, spec))
+            if spec
+            else value
+        ),
+        state.rule_state_partition_specs(),
+        rule_state,
+        is_leaf=lambda x: isinstance(x, PartitionSpec),
+    )
 
 
 def ensure_sharded_state(state: MetropolisSamplerState) -> MetropolisSamplerState:
@@ -170,7 +234,7 @@ def random_state_sharded(
             sample_partition_spec(2),
             sample_partition_spec(1),
             sample_partition_spec(1),
-            PartitionSpec(),
+            state.rule_state_partition_specs(sample_partition_spec(1)),
             PartitionSpec(),
             sample_partition_spec(1),
             PartitionSpec(),
@@ -230,7 +294,7 @@ def reset_sharded(
             sample_partition_spec(2),
             sample_partition_spec(1),
             sample_partition_spec(1),
-            PartitionSpec(),
+            state.rule_state_partition_specs(sample_partition_spec(1)),
             PartitionSpec(),
             sample_partition_spec(1),
             PartitionSpec(),
@@ -251,11 +315,12 @@ def reset_sharded(
         state.n_accepted_per_chain,
         parameters,
     )
+    rule_state = sampler.rule.reset(sampler, apply_fn, parameters, state)
     return state.replace(
         sigma=sigma,
         log_prob=log_prob,
         rng=rng,
-        rule_state=sampler.rule.reset(sampler, apply_fn, parameters, state),
+        rule_state=_place_rule_state(state, rule_state, mesh),
         n_steps=jnp.zeros_like(state.n_steps),
         n_accepted_per_chain=accepted,
     )
@@ -313,7 +378,11 @@ def _sample_chain_sharded_generic(
             n_steps=n_steps,
             n_accepted_per_chain=accepted,
         )
-        new_state, (samples, log_probabilities) = sample_chain(
+        local_state = repair_finite_support(
+            local_sampler, apply_fn, params, local_state
+        )
+        supported = jnp.all(jnp.isfinite(local_state.log_prob))[None]
+        new_state, (samples, log_probabilities) = scan_chain(
             local_sampler,
             apply_fn,
             params,
@@ -329,6 +398,7 @@ def _sample_chain_sharded_generic(
             new_state.rule_state,
             new_state.n_steps,
             new_state.n_accepted_per_chain,
+            supported,
         )
 
     mapped = shard_map(
@@ -338,7 +408,7 @@ def _sample_chain_sharded_generic(
             sample_partition_spec(2),
             sample_partition_spec(1),
             sample_partition_spec(1),
-            PartitionSpec(),
+            state.rule_state_partition_specs(sample_partition_spec(1)),
             PartitionSpec(),
             sample_partition_spec(1),
             PartitionSpec(),
@@ -349,8 +419,9 @@ def _sample_chain_sharded_generic(
             sample_partition_spec(2),
             sample_partition_spec(1),
             sample_partition_spec(1),
+            state.rule_state_partition_specs(sample_partition_spec(1)),
             PartitionSpec(),
-            PartitionSpec(),
+            sample_partition_spec(1),
             sample_partition_spec(1),
         ),
     )
@@ -363,6 +434,7 @@ def _sample_chain_sharded_generic(
         rule_state,
         n_steps,
         accepted,
+        supported,
     ) = mapped(
         state.sigma,
         state.log_prob,
@@ -372,11 +444,12 @@ def _sample_chain_sharded_generic(
         state.n_accepted_per_chain,
         parameters,
     )
+    _check_sharded_support(apply_fn, supported, mesh)
     new_state = state.replace(
         sigma=sigma,
         log_prob=log_prob,
         rng=rng,
-        rule_state=rule_state,
+        rule_state=_place_rule_state(state, rule_state, mesh),
         n_steps=n_steps,
         n_accepted_per_chain=accepted,
     )
@@ -393,7 +466,8 @@ def _sample_chain_sharded_exchange(
     *,
     mesh,
 ) -> tuple[tuple[jax.Array, jax.Array], MetropolisSamplerState]:
-    probabilities = _exchange_probabilities(sampler.rule)
+    # Static weights must retain their host exponents until the kernel converts
+    # them to relative log probabilities. A float32 transfer can erase a move.
 
     def local_sample_chain(
         sigma,
@@ -407,14 +481,13 @@ def _sample_chain_sharded_exchange(
         site_j,
         incident_clusters,
         incident_valid,
-        probabilities,
     ):
         rule = ShardedExchangeRuleView(
             site_i=site_i,
             site_j=site_j,
             incident_clusters=incident_clusters,
             incident_valid=incident_valid,
-            probabilities=probabilities,
+            probabilities=sampler.rule.probabilities,
         )
         local_sampler = LocalBatchSamplerView(sampler, sigma.shape[0], rule=rule)
         local_state = MetropolisSamplerState(
@@ -425,7 +498,11 @@ def _sample_chain_sharded_exchange(
             n_steps=n_steps,
             n_accepted_per_chain=accepted,
         )
-        new_state, (samples, log_probabilities) = sample_chain(
+        local_state = repair_finite_support(
+            local_sampler, apply_fn, params, local_state
+        )
+        supported = jnp.all(jnp.isfinite(local_state.log_prob))[None]
+        new_state, (samples, log_probabilities) = scan_chain(
             local_sampler,
             apply_fn,
             params,
@@ -441,6 +518,7 @@ def _sample_chain_sharded_exchange(
             new_state.rule_state,
             new_state.n_steps,
             new_state.n_accepted_per_chain,
+            supported,
         )
 
     mapped = shard_map(
@@ -450,10 +528,9 @@ def _sample_chain_sharded_exchange(
             sample_partition_spec(2),
             sample_partition_spec(1),
             sample_partition_spec(1),
-            PartitionSpec(),
+            state.rule_state_partition_specs(sample_partition_spec(1)),
             PartitionSpec(),
             sample_partition_spec(1),
-            PartitionSpec(),
             PartitionSpec(),
             PartitionSpec(),
             PartitionSpec(),
@@ -466,8 +543,9 @@ def _sample_chain_sharded_exchange(
             sample_partition_spec(2),
             sample_partition_spec(1),
             sample_partition_spec(1),
+            state.rule_state_partition_specs(sample_partition_spec(1)),
             PartitionSpec(),
-            PartitionSpec(),
+            sample_partition_spec(1),
             sample_partition_spec(1),
         ),
     )
@@ -480,6 +558,7 @@ def _sample_chain_sharded_exchange(
         rule_state,
         n_steps,
         accepted,
+        supported,
     ) = mapped(
         state.sigma,
         state.log_prob,
@@ -492,23 +571,17 @@ def _sample_chain_sharded_exchange(
         sampler.rule.site_j,
         sampler.rule.incident_clusters,
         sampler.rule.incident_valid,
-        probabilities,
     )
+    _check_sharded_support(apply_fn, supported, mesh)
     new_state = state.replace(
         sigma=sigma,
         log_prob=log_prob,
         rng=rng,
-        rule_state=rule_state,
+        rule_state=_place_rule_state(state, rule_state, mesh),
         n_steps=n_steps,
         n_accepted_per_chain=accepted,
     )
     return (samples, log_probabilities), new_state
-
-
-def _exchange_probabilities(rule: ExchangeRule) -> jax.Array:
-    if rule.probabilities is None:
-        return jnp.asarray([], dtype=jnp.float32)
-    return jnp.asarray(rule.probabilities, dtype=jnp.float32)
 
 
 def _sample_mesh_or_error():

@@ -21,6 +21,7 @@ from functools import partial
 from typing import Any
 
 import jax.scipy as jsp
+import numpy as np
 
 import jax
 
@@ -70,6 +71,62 @@ def _cg_solve(operator, rhs, *, x0, tol, atol, maxiter, M):
     )
 
 
+# Staging the entire solve keeps GMRES's initial device placement inside the
+# global computation. Restart sets the Krylov basis shape and solve_method
+# selects the algorithm. Matrix values, tolerances and the iteration limit
+# can all change without compiling another executable.
+_gmres_solve = jax.jit(
+    jsp.sparse.linalg.gmres, static_argnames=("restart", "solve_method"), inline=True
+)
+
+
+def _apply_operator(operator, vector):
+    return operator(vector) if callable(operator) else operator @ vector
+
+
+_trace_operator = jax.make_jaxpr(_apply_operator, return_shape=True)
+
+
+def _needs_gmres_binding(operator, rhs):
+    if operator is None or isinstance(operator, (jax.Array, np.ndarray)):
+        return False
+    if not callable(operator):
+        if not hasattr(operator, "__matmul__"):
+            raise TypeError(
+                "linear operator must be a function, an array or support matrix multiplication"
+            )
+        shape = getattr(operator, "shape", None)
+        if shape is None or len(shape) != 2 or shape[0] != shape[1]:
+            raise ValueError(
+                f"linear operator must be a square matrix, but has shape: {shape}"
+            )
+    if jax.tree.structure(operator).node_data() is None:
+        return True
+    # A registered operator normally declares its coefficients as pytree leaves.
+    # A Partial can also capture an array in its function, outside those leaves.
+    expression, _ = _trace_operator(operator, rhs)
+    return bool(expression.consts)
+
+
+def _distributed_matvec(operator, rhs):
+    def action(vector):
+        return _apply_operator(operator, vector)
+
+    closed, output = jax.make_jaxpr(action, return_shape=True)(rhs)
+
+    # A Python closure can capture a matrix whose rows are owned by different
+    # processes. Pass its coefficients as array arguments so lowering never
+    # needs a complete host copy. Only its traced operations are static.
+    expression = closed.jaxpr
+    structure = jax.tree.structure(output)
+
+    def apply(constants, vector):
+        leaves = jax.core.eval_jaxpr(expression, constants, *jax.tree.leaves(vector))
+        return structure.unflatten(leaves)
+
+    return jax.tree_util.Partial(apply, tuple(closed.consts))
+
+
 @solver_with_kwargs
 def gmres(
     operator: Any,
@@ -84,8 +141,22 @@ def gmres(
     solve_method: str = "batched",
 ):
     """GMRES solve for general matrix-free linear systems."""
-    solution, info = jsp.sparse.linalg.gmres(
-        _compiled_matvec(operator),
+    kernel = _gmres_solve
+    bind_operator = _needs_gmres_binding(operator, rhs)
+    bind_preconditioner = _needs_gmres_binding(M, rhs)
+    if bind_operator or bind_preconditioner:
+        # A Python closure or foreign operator can change coefficients without
+        # changing identity. Retain the local eager protocol for such objects.
+        if jax.process_count() == 1:
+            kernel = jsp.sparse.linalg.gmres
+            operator = _compiled_matvec(operator)
+        else:
+            if bind_operator:
+                operator = _distributed_matvec(operator, rhs)
+            if bind_preconditioner:
+                M = _distributed_matvec(M, rhs)
+    solution, info = kernel(
+        operator,
         rhs,
         x0=x0,
         tol=tol,

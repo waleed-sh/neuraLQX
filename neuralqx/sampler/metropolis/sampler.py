@@ -35,6 +35,7 @@ from neuralqx.sampler.base import AbstractSampler
 from neuralqx.sampler.metropolis.kernel import ensure_finite_support
 from neuralqx.sampler.metropolis.kernel import sample_chain
 from neuralqx.sampler.metropolis.kernel import sample_next
+from neuralqx.sampler.metropolis.runtime import initialize_sharded_rule_state
 from neuralqx.sampler.metropolis.runtime import initialize_sharded_state_arrays
 from neuralqx.sampler.metropolis.runtime import random_state_sharded
 from neuralqx.sampler.metropolis.runtime import reset_sharded
@@ -213,11 +214,15 @@ class MetropolisSampler(AbstractSampler):
                 key,
             )
         )
+        rule_state, per_chain = initialize_sharded_rule_state(
+            self, apply_fn, parameters, key_rule
+        )
         state = MetropolisSamplerState(
             sigma=sigma,
             log_prob=log_prob,
             rng=rng,
-            rule_state=self.rule.init_state(self, apply_fn, parameters, key_rule),
+            rule_state=rule_state,
+            _rule_state_layouts=per_chain,
             n_steps=jnp.zeros((), dtype=jnp.int32),
             n_accepted_per_chain=accepted,
         )
@@ -278,6 +283,11 @@ class MetropolisSampler(AbstractSampler):
         state: MetropolisSamplerState,
     ) -> tuple[MetropolisSamplerState, tuple[jax.Array, jax.Array]]:
         """Sample one stored chain point after ``sweep_size`` proposals."""
+        if use_sample_shard_map(self):
+            (samples, logs), following = sample_chain_sharded(
+                self, apply_fn, parameters, state, chain_length=1
+            )
+            return following, (samples[:, 0], logs[:, 0])
         return self._sample_next(apply_fn, parameters, state)
 
     def _sample_next(

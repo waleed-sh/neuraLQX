@@ -109,10 +109,10 @@ def exchange_batch_spmd(
     """Vectorized exchange proposals using SPMD-safe metadata gathers."""
     site_i = jnp.asarray(site_i, dtype=jnp.int32)
     site_j = jnp.asarray(site_j, dtype=jnp.int32)
+    if probabilities is not None:
+        return _weighted_exchange_batch(site_i, site_j, probabilities, key, sigma)
     incident_clusters = jnp.asarray(incident_clusters, dtype=jnp.int32)
     incident_valid = jnp.asarray(incident_valid, dtype=jnp.bool_)
-    if probabilities is not None:
-        probabilities = jnp.asarray(probabilities, dtype=jnp.float32)
     weights = cluster_weights_spmd(site_i, site_j, sigma, probabilities)
     weight_sums = jnp.sum(weights, axis=-1)
     clusters = sample_weighted_indices(key, weights, weight_sums)
@@ -266,6 +266,8 @@ def updated_weight_sum_spmd(
     right: jax.Array,
 ) -> jax.Array:
     """Update the proposal normalizer with SPMD-safe metadata gathers."""
+    if probabilities is not None:
+        return jnp.sum(cluster_weights_spmd(site_i, site_j, sigma, probabilities))
     incident = jnp.concatenate(
         (
             static_take_row(incident_clusters, left),
@@ -288,8 +290,6 @@ def updated_weight_sum_spmd(
         gather_sites(sigma, changed_j),
     )
     new_weights = changed_mask.astype(jnp.float32)
-    if probabilities is not None:
-        new_weights = new_weights * static_take(probabilities, incident)
     new_weights = jnp.where(valid, new_weights, 0.0)
     return weight_sum + jnp.sum(new_weights - old_weights)
 

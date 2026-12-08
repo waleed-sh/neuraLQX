@@ -36,53 +36,60 @@ def metropolis_sweep(
     state: MetropolisSamplerState,
 ) -> MetropolisSamplerState:
     """Run one vectorized Metropolis-Hastings proposal over all chains."""
-    rng, key_transition, key_accept = jax.random.split(state.rng, 3)
-    transition = normalize_transition_output(
-        sampler.rule.transition(
-            sampler,
-            apply_fn,
-            parameters,
-            state,
-            key_transition,
-            state.sigma,
-        ),
-        state.rule_state,
-    )
+    with jax.named_scope("sampling.random_keys"):
+        rng, key_transition, key_accept = jax.random.split(state.rng, 3)
+    with jax.named_scope("sampling.proposal"):
+        transition = normalize_transition_output(
+            sampler.rule.transition(
+                sampler,
+                apply_fn,
+                parameters,
+                state,
+                key_transition,
+                state.sigma,
+            ),
+            state.rule_state,
+        )
 
     sigma_p = jnp.asarray(transition.sigma, dtype=state.sigma.dtype)
     assert_sample_shape(sigma_p, state.sigma.shape[0], sampler.hilbert.size)
 
-    proposal_log_prob = sampler._evaluate_log_probability(
-        apply_fn,
-        parameters,
-        sigma_p,
-    )
-    log_ratio = proposal_log_prob - state.log_prob
-    if transition.log_correction is not None:
-        correction = jnp.asarray(transition.log_correction, dtype=log_ratio.dtype)
-        log_ratio = log_ratio + correction
+    with jax.named_scope("sampling.model_probability"):
+        proposal_log_prob = sampler._evaluate_log_probability(
+            apply_fn,
+            parameters,
+            sigma_p,
+        )
+    with jax.named_scope("sampling.acceptance"):
+        log_ratio = proposal_log_prob - state.log_prob
+        if transition.log_correction is not None:
+            correction = jnp.asarray(transition.log_correction, dtype=log_ratio.dtype)
+            log_ratio = log_ratio + correction
 
-    # Two zero-density states have an undefined ratio. Reject that proposal,
-    # but permit a chain initialized on a node to enter finite support.
-    accept = jnp.isfinite(proposal_log_prob) & (
-        jnp.isneginf(state.log_prob)
-        | (jax.random.uniform(key_accept, shape=log_ratio.shape) < jnp.exp(log_ratio))
-    )
-    sigma = jnp.where(accept[:, None], sigma_p, state.sigma)
-    log_prob = jnp.where(accept, proposal_log_prob, state.log_prob)
-    step_increment = jnp.asarray(
-        sampler.n_chains, dtype=jnp.asarray(state.n_steps).dtype
-    )
-    accepted = accept.astype(jnp.asarray(state.n_accepted_per_chain).dtype)
+        # Two zero-density states have an undefined ratio. Reject that proposal,
+        # but permit a chain initialized on a node to enter finite support.
+        accept = jnp.isfinite(proposal_log_prob) & (
+            jnp.isneginf(state.log_prob)
+            | (
+                jax.random.uniform(key_accept, shape=log_ratio.shape)
+                < jnp.exp(log_ratio)
+            )
+        )
+        sigma = jnp.where(accept[:, None], sigma_p, state.sigma)
+        log_prob = jnp.where(accept, proposal_log_prob, state.log_prob)
+        step_increment = jnp.asarray(
+            sampler.n_chains, dtype=jnp.asarray(state.n_steps).dtype
+        )
+        accepted = accept.astype(jnp.asarray(state.n_accepted_per_chain).dtype)
 
-    return state.replace(
-        sigma=sigma,
-        log_prob=log_prob,
-        rng=rng,
-        rule_state=transition.rule_state,
-        n_steps=state.n_steps + step_increment,
-        n_accepted_per_chain=state.n_accepted_per_chain + accepted,
-    )
+        return state.replace(
+            sigma=sigma,
+            log_prob=log_prob,
+            rng=rng,
+            rule_state=transition.rule_state,
+            n_steps=state.n_steps + step_increment,
+            n_accepted_per_chain=state.n_accepted_per_chain + accepted,
+        )
 
 
 def sample_next(
@@ -100,27 +107,39 @@ def sample_next(
     return new_state, (new_state.sigma, new_state.log_prob)
 
 
-def ensure_finite_support(sampler, apply_fn, parameters, state):
+def repair_finite_support(sampler, apply_fn, parameters, state):
     """Move zero-density initial chains into support before storing samples.
 
     The search uses the configured proposal rule entirely on device. It is
-    skipped for ordinary finite-density batches. A bounded failure raises
-    rather than returning samples from a wavefunction node. Finding support
-    does not replace the user's thermalization discard.
+    skipped for ordinary finite-density batches. Callers inspect the initial
+    log probabilities after the bounded search. In sharded execution each
+    chain group reports its own outcome before the global error check.
     """
-    if not getattr(apply_fn, "has_projector", True):
-        # Omit the search and its failure branch entirely for ordinary models.
-        return state
+    with jax.named_scope("sampling.find_support"):
+        if not getattr(apply_fn, "has_projector", True):
+            # Omit the search and its failure branch entirely for ordinary models.
+            return state
 
-    def condition(carry):
-        current, attempts = carry
-        return jnp.any(jnp.isneginf(current.log_prob)) & (attempts < 1024)
+        def condition(carry):
+            current, attempts = carry
+            return jnp.any(jnp.isneginf(current.log_prob)) & (attempts < 1024)
 
-    def advance(carry):
-        current, attempts = carry
-        return metropolis_sweep(sampler, apply_fn, parameters, current), attempts + 1
+        def advance(carry):
+            current, attempts = carry
+            return (
+                metropolis_sweep(sampler, apply_fn, parameters, current),
+                attempts + 1,
+            )
 
-    repaired, _ = jax.lax.while_loop(condition, advance, (state, jnp.int32(0)))
+        repaired, _ = jax.lax.while_loop(condition, advance, (state, jnp.int32(0)))
+
+        return repaired.replace(
+            n_steps=state.n_steps, n_accepted_per_chain=state.n_accepted_per_chain
+        )
+
+
+def check_finite_support(supported):
+    """Report a bounded support search that left a chain outside finite density."""
 
     def fail(_):
         def report():
@@ -134,11 +153,19 @@ def ensure_finite_support(sampler, apply_fn, parameters, state):
         return jnp.int32(0)
 
     jax.lax.cond(
-        jnp.any(~jnp.isfinite(repaired.log_prob)), fail, lambda _: jnp.int32(0), None
+        ~jnp.all(supported),
+        fail,
+        lambda _: jnp.int32(0),
+        None,
     )
-    return repaired.replace(
-        n_steps=state.n_steps, n_accepted_per_chain=state.n_accepted_per_chain
-    )
+
+
+def ensure_finite_support(sampler, apply_fn, parameters, state):
+    """Find and verify finite-density initial states on the local sampling path."""
+    state = repair_finite_support(sampler, apply_fn, parameters, state)
+    if getattr(apply_fn, "has_projector", True):
+        check_finite_support(jnp.isfinite(state.log_prob))
+    return state
 
 
 def sample_chain(
@@ -148,15 +175,24 @@ def sample_chain(
     state: MetropolisSamplerState,
     chain_length: int,
 ) -> tuple[MetropolisSamplerState, tuple[jax.Array, jax.Array]]:
-    """Scan ``sample_next`` for a fixed chain length."""
+    """Find support, then retain one point from each sweep."""
     state = ensure_finite_support(sampler, apply_fn, parameters, state)
-    state, (samples, log_probabilities) = jax.lax.scan(
-        lambda carry, _unused: sample_next(sampler, apply_fn, parameters, carry),
-        state,
-        xs=None,
-        length=int(chain_length),
-    )
-    return state, (jnp.swapaxes(samples, 0, 1), jnp.swapaxes(log_probabilities, 0, 1))
+    return scan_chain(sampler, apply_fn, parameters, state, chain_length)
+
+
+def scan_chain(sampler, apply_fn, parameters, state, chain_length):
+    """Scan from an already initialized batch of chains."""
+    with jax.named_scope("sampling.chain"):
+        state, (samples, log_probabilities) = jax.lax.scan(
+            lambda carry, _unused: sample_next(sampler, apply_fn, parameters, carry),
+            state,
+            xs=None,
+            length=int(chain_length),
+        )
+        return state, (
+            jnp.swapaxes(samples, 0, 1),
+            jnp.swapaxes(log_probabilities, 0, 1),
+        )
 
 
 __all__ = ["metropolis_sweep", "sample_chain", "sample_next"]
