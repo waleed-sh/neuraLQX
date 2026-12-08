@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+
 """Device dispatch for independent squared operator actions.
 
 The scheduling unit is one complete parent A in A.adjoint @ A. Its local
@@ -40,6 +41,8 @@ from neuralqx.utils.typing import DistributedPhase
 from neuralqx.utils.typing import DistributedWorkload
 
 from .dispatch import _operator_term_branch
+from .tensor_values import has_tensor_workers
+from .tensor_values import tensor_term_values
 
 
 def squared_term_plan(parents, sample_count, *, enabled):
@@ -146,6 +149,22 @@ def _squared_values(
     logpsi = apply_batched(apply_variables, variables, samples, chunk_size=chunk_size)
     dtype = amplitude_dtype(logpsi, parents)
     logpsi = logpsi.astype(dtype)
+    if has_tensor_workers(mesh):
+        return tensor_term_values(
+            apply_variables,
+            variables,
+            samples,
+            logpsi,
+            parents,
+            (1,) * len(parents),
+            mesh=mesh,
+            operator_axis=operator_axis,
+            sample_axis=sample_axis,
+            chunk_size=chunk_size,
+            stream=stream,
+            connection_chunk_size=connection_chunk_size,
+            squared=True,
+        )
 
     def local(local_variables, batch, logs, operators, slots):
         local_variables, batch, logs = varying_over(

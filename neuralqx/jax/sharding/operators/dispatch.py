@@ -31,7 +31,6 @@ from neuralqx.jax.sharding.arrays import place_global_array
 from neuralqx.jax.sharding.samples import place_sample_batch
 from neuralqx.jax.streaming import apply_batched
 from neuralqx.jax.streaming import apply_connected
-from neuralqx.jax.streaming import stream_flattened_kernel
 from neuralqx.operator import ComputationalOperator
 from neuralqx.operator._policy import resolve_streaming_policy
 from neuralqx.profile._instrumentation import instrument
@@ -39,6 +38,10 @@ from neuralqx.utils.errors import NeuralqxValueError
 from neuralqx.utils.typing import DistributedPhase
 from neuralqx.utils.typing import DistributedPlan
 from neuralqx.utils.typing import DistributedWorkload
+
+from .tensor_values import has_tensor_workers
+from .tensor_values import tensor_term_values
+from .tensor_values import term_connections
 
 
 @instrument(
@@ -58,21 +61,14 @@ def sharded_operator_term_values(
 ) -> jax.Array | None:
     """Compute local values for computational terms on the operator mesh.
 
-    When the operator mesh is active, this path moves computational term
-    dispatch and local-estimator evaluation into a single ``shard_map``. Each
-    operator-axis shard receives one or more scheduled term indices, computes
-    only those terms' connected states, evaluates the model on those connected
-    states, and returns that shard's local-value contribution.
+    Each operator worker constructs the connected states of its assigned terms.
+    Their weighted wavefunction ratios contribute to the per-sample local value.
 
-    Terms with different ``max_conn_size`` values are deliberately allowed in
-    one dispatch. Each branch reduces its connected states to a per-sample local
-    value before returning, so branch output shapes agree without padding every
-    operator to the largest connection count. The only padding added here is
-    zero-work term-slot padding that makes the term axis evenly divisible by
-    the operator mesh. Python still traces every branch on the host because JAX
-    devices cannot execute Python, but runtime connected-component and
-    model-evaluation work is distributed by the operator mesh instead of being
-    precomputed term-by-term before placement.
+    Terms with different ``max_conn_size`` can share a dispatch. Operator-only
+    workers reduce their assigned rows independently. On a tensor mesh,
+    equally wide terms are scheduled together so the network can evaluate
+    all workers' targets in one global operation. The final round of each
+    group can have zero-weight slots.
 
     profile_indices supplies original flattened term positions for compiled
     branch names after partitioning. None uses the positions in terms.
@@ -101,7 +97,6 @@ def sharded_operator_term_values(
     if plan is None:
         return None
 
-    term_indices = _place_term_indices(plan)
     common_dtype = _operator_term_bucket_dtype(terms)
     stream, resolved_chunk_size = resolve_streaming_policy(
         use_streaming=operator_streaming,
@@ -122,6 +117,25 @@ def sharded_operator_term_values(
     logpsi = _place_logpsi(logpsi.astype(common_dtype), plan)
     states = _place_states(states, plan)
 
+    if has_tensor_workers(plan.mesh):
+        return tensor_term_values(
+            apply_variables,
+            variables,
+            states,
+            logpsi,
+            tuple(term.operator for term in terms),
+            tuple(term.coefficient for term in terms),
+            mesh=plan.mesh,
+            operator_axis=plan.operator_axis,
+            sample_axis=plan.sample_axis if plan.uses_sample_axis else None,
+            chunk_size=chunk_size,
+            stream=stream,
+            connection_chunk_size=resolved_chunk_size,
+            squared=False,
+            profile_indices=profile_indices,
+        )
+
+    term_indices = _place_term_indices(plan)
     branches = tuple(
         _operator_term_branch(
             term,
@@ -237,20 +251,12 @@ def _operator_term_branch(
     """Build one same-shape operator branch for sharded term dispatch."""
     operator = term.operator
     coefficient = term.coefficient
-    max_conn_size = int(operator.max_conn_size)
 
     def branch(states_2d, logpsi, variables):
         with jax.named_scope(f"operator[{term_index}]/{type(operator).__name__}"):
-            if stream:
-                x_primes, mels = stream_flattened_kernel(
-                    lambda chunk: operator._get_conn_padded_batch_kernel(chunk),
-                    states_2d,
-                    chunk_size=chunk_size,
-                    max_conn_size=max_conn_size,
-                    matrix_element_dtype=operator.dtype,
-                )
-            else:
-                x_primes, mels = operator._get_conn_padded_batch_kernel(states_2d)
+            x_primes, mels = term_connections(
+                operator, states_2d, stream=stream, chunk_size=chunk_size
+            )
             mels = jnp.asarray(mels, dtype=matrix_element_dtype) * jnp.asarray(
                 coefficient, dtype=matrix_element_dtype
             )
