@@ -96,13 +96,9 @@ class TensorParallelFramework(AbstractModelFramework):
             return self.base.init(key, input_shape, dtype=dtype)
 
         abstract = jax.eval_shape(initialize, key)
-        parameters, state = self.split_variables(abstract)
-        plan = self.partition_plan(parameters)
-        replicated = NamedSharding(tensor_mesh(), P())
-        layouts = self.merge_variables(
-            jax.tree.map(lambda spec: NamedSharding(tensor_mesh(), spec), plan.specs),
-            jax.tree.map(lambda _: replicated, state),
-        )
+        # Compose frameworks with abstract array values first. Projectors can
+        # normalize these values, while NamedSharding leaves are layout metadata.
+        layouts = jax.tree.map(lambda x: x.sharding, self.place_variables(abstract))
         return jax.jit(initialize, out_shardings=layouts)(key)
 
     def place_variables(self, variables):
