@@ -129,14 +129,7 @@ class LocalRange(AbstractLocalSpace):
         vals = jnp.asarray(values, dtype=self.dtype)
         start = jnp.asarray(self.start, dtype=self.dtype)
         if np.issubdtype(self.dtype, np.integer):
-            # The distance between two signed labels can span the full unsigned
-            # range. Integer division also preserves indices beyond float32 precision.
-            unsigned = jnp.uint64 if vals.dtype.itemsize == 8 else jnp.uint32
-            high = jnp.maximum(vals, start).astype(unsigned)
-            low = jnp.minimum(vals, start).astype(unsigned)
-            distance = (high - low) // jnp.asarray(abs(int(self.step)), dtype=unsigned)
-            forward = vals >= start if self.step > 0 else vals <= start
-            return jnp.where(forward, distance, -distance).astype(jnp.int32)
+            return _integer_range_indices(vals, start, int(self.step))
         raw = (vals - start) / jnp.asarray(self.step, dtype=self.dtype)
         if np.issubdtype(self.dtype, np.floating):
             return jnp.rint(raw).astype(jnp.int32)
@@ -160,6 +153,24 @@ class LocalRange(AbstractLocalSpace):
         if np.issubdtype(self.dtype, np.floating):
             return in_range & jnp.isclose(vals, reconstructed)
         return in_range & (original == vals) & (vals == reconstructed)
+
+
+def _integer_range_indices(values, starts, steps):
+    """Index integer grids with scalar or per-site origins and spacings."""
+    # Opposite signed endpoints can be farther apart than the largest signed
+    # integer. Unsigned subtraction and division also keep large indices exact.
+    unsigned = jnp.uint64 if values.dtype.itemsize == 8 else jnp.uint32
+    high = jnp.maximum(values, starts).astype(unsigned)
+    low = jnp.minimum(values, starts).astype(unsigned)
+    if isinstance(steps, int):
+        magnitude = jnp.asarray(abs(steps), dtype=unsigned)
+    else:
+        magnitude = jnp.where(
+            steps > 0, steps.astype(unsigned), -steps.astype(unsigned)
+        )
+    distance = (high - low) // magnitude
+    forward = jnp.where(steps > 0, values >= starts, values <= starts)
+    return jnp.where(forward, distance, -distance).astype(jnp.int32)
 
 
 __all__ = ["LocalRange"]

@@ -84,9 +84,8 @@ def gmres(
     solve_method: str = "batched",
 ):
     """GMRES solve for general matrix-free linear systems."""
-    matvec = jax.tree_util.Partial(operator)
     solution, info = jsp.sparse.linalg.gmres(
-        matvec,
+        _compiled_matvec(operator),
         rhs,
         x0=x0,
         tol=tol,

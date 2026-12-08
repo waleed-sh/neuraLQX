@@ -25,9 +25,10 @@ import jax.numpy as jnp
 import jax
 from neuralqx.sampler.rules.base import AbstractTransitionRule
 from neuralqx.sampler.rules.local.domain import all_local_sizes_equal
-from neuralqx.sampler.rules.local.domain import homogeneous_binary_flip_parameters
+from neuralqx.sampler.rules.local.domain import binary_flip_values
 from neuralqx.sampler.rules.local.domain import local_range_parameters
 from neuralqx.sampler.rules.local.domain import local_value_table
+from neuralqx.sampler.rules.local.domain import range_indices
 from neuralqx.sampler.rules.local.domain import values_equal
 
 
@@ -68,7 +69,7 @@ class NeighborRule(AbstractTransitionRule):
             starts, steps, local_sizes = range_parameters
             current_values = sigma[rows, sites]
             if binary_range:
-                update_values = _binary_update_values(
+                update_values = binary_flip_values(
                     sampler.hilbert,
                     sigma.dtype,
                     starts,
@@ -83,9 +84,7 @@ class NeighborRule(AbstractTransitionRule):
                     proposed,
                     jnp.zeros((n_chains,), dtype=jnp.float32),
                 )
-            current = jnp.rint((current_values - starts[sites]) / steps[sites]).astype(
-                jnp.int32
-            )
+            current = range_indices(current_values, starts[sites], steps[sites])
         else:
             values_table, valid_table, local_sizes = local_value_table(
                 sampler.hilbert,
@@ -153,21 +152,6 @@ def _hastings_correction(
     new_counts = jnp.maximum(new_counts, 1).astype(jnp.float32)
     correction = jnp.log(old_counts) - jnp.log(new_counts)
     return jnp.where(has_move, correction, jnp.zeros_like(correction))
-
-
-def _binary_update_values(
-    hilbert,
-    dtype,
-    starts: jax.Array,
-    steps: jax.Array,
-    sites: jax.Array,
-    current_values: jax.Array,
-) -> jax.Array:
-    flip_parameters = homogeneous_binary_flip_parameters(hilbert, dtype)
-    if flip_parameters is None:
-        return 2 * starts[sites] + steps[sites] - current_values
-    start, step = flip_parameters
-    return 2 * start + step - current_values
 
 
 def _with_constraints(

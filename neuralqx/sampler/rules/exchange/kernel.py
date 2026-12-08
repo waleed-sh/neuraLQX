@@ -20,6 +20,8 @@ from __future__ import annotations
 from typing import Any
 
 import jax.numpy as jnp
+import numpy as np
+from jax.scipy.special import logsumexp
 
 import jax
 
@@ -37,10 +39,10 @@ def exchange_batch(
     """Vectorized exchange proposals for a local chain batch."""
     site_i = jnp.asarray(site_i, dtype=jnp.int32)
     site_j = jnp.asarray(site_j, dtype=jnp.int32)
+    if probabilities is not None:
+        return _weighted_exchange_batch(site_i, site_j, probabilities, key, sigma)
     incident_clusters = jnp.asarray(incident_clusters, dtype=jnp.int32)
     incident_valid = jnp.asarray(incident_valid, dtype=jnp.bool_)
-    if probabilities is not None:
-        probabilities = jnp.asarray(probabilities, dtype=jnp.float32)
     weights = cluster_weights(site_i, site_j, sigma, probabilities)
     weight_sums = jnp.sum(weights, axis=-1)
     clusters = sample_weighted_indices(key, weights, weight_sums)
@@ -57,6 +59,41 @@ def exchange_batch(
             cluster=row_cluster,
         )
     )(sigma, weights, weight_sums, clusters)
+
+
+def _weighted_exchange_batch(site_i, site_j, probabilities, key, sigma):
+    # Split static host weights before device conversion. A dominant cluster
+    # can be immovable in a whole sector, leaving only tiny relative weights.
+    xp = jnp if isinstance(probabilities, (jax.Array, jax.core.Tracer)) else np
+    mantissas, exponents = xp.frexp(probabilities)
+    log_mantissas = jnp.asarray(xp.log(mantissas))
+    exponents = jnp.asarray(exponents, dtype=jnp.int32)
+    log_two = jnp.log(jnp.asarray(2, dtype=log_mantissas.dtype))
+
+    def logits(states):
+        movable = cluster_mask(site_i, site_j, states)
+        active = jnp.any(movable, axis=-1)
+        pivot = jnp.max(jnp.where(movable, exponents, exponents.min()), axis=-1)
+        relative = (exponents - pivot[:, None]) * log_two + log_mantissas
+        values = jnp.where(movable, relative, -jnp.inf)
+        return jnp.where(active[:, None], values, 0), pivot, active
+
+    forward, source_pivot, active = logits(sigma)
+    # Adding a light cluster to a cumulative float32 sum can erase it.
+    # Gumbel selection works directly with the relative log probabilities.
+    cluster = jax.random.categorical(key, forward, mode="high")
+    rows = jnp.arange(len(sigma))
+    left, right = site_i[cluster], site_j[cluster]
+    proposed = sigma.at[rows, left].set(sigma[rows, right])
+    proposed = proposed.at[rows, right].set(sigma[rows, left])
+    proposed = jnp.where(active[:, None], proposed, sigma)
+    reverse, target_pivot, _ = logits(proposed)
+    # Re-evaluate the reverse mass. Subtracting a dominant deactivated weight
+    # from the forward total can round the entire remaining mass to zero.
+    correction = (source_pivot - target_pivot) * log_two + (
+        logsumexp(forward, axis=-1) - logsumexp(reverse, axis=-1)
+    )
+    return proposed, jnp.where(active, correction, 0)
 
 
 def exchange_batch_spmd(
@@ -190,6 +227,8 @@ def updated_weight_sum(
     right: jax.Array,
 ) -> jax.Array:
     """Update the proposal normalizer from incident-cluster deltas."""
+    if probabilities is not None:
+        return jnp.sum(cluster_weights(site_i, site_j, sigma, probabilities))
     incident = jnp.concatenate(
         (
             incident_clusters[left],
@@ -209,8 +248,6 @@ def updated_weight_sum(
     changed_j = site_j[incident]
     changed_mask = values_differ(sigma[changed_i], sigma[changed_j])
     new_weights = changed_mask.astype(jnp.float32)
-    if probabilities is not None:
-        new_weights = new_weights * probabilities[incident]
     new_weights = jnp.where(valid, new_weights, 0.0)
     return weight_sum + jnp.sum(new_weights - old_weights)
 
@@ -320,11 +357,18 @@ def cluster_mask_spmd(
     return values_differ(gather_sites(sigma, site_i), gather_sites(sigma, site_j))
 
 
+def validate_exchange(hilbert, sigma, proposed, correction):
+    """Return forbidden swaps to their source without resampling the cluster."""
+    domains = hilbert.local_spaces
+    if not hilbert.constrained and all(domain == domains[0] for domain in domains):
+        return proposed, correction
+    valid = hilbert.is_valid(proposed)
+    return jnp.where(valid[:, None], proposed, sigma), jnp.where(valid, correction, 0)
+
+
 def values_differ(left: jax.Array, right: jax.Array) -> jax.Array:
-    """Compare values by dtype, using tolerance for floating spaces."""
-    if jnp.issubdtype(left.dtype, jnp.integer) or jnp.issubdtype(left.dtype, jnp.bool_):
-        return left != right
-    return ~jnp.isclose(left, right)
+    """Different stored basis labels define a movable pair."""
+    return left != right
 
 
 def gather_sites(values: jax.Array, sites: jax.Array) -> jax.Array:

@@ -26,9 +26,10 @@ import jax
 from neuralqx.sampler.rules.base import AbstractTransitionRule
 
 from .domain import all_local_sizes_equal
-from .domain import homogeneous_binary_flip_parameters
+from .domain import binary_flip_values
 from .domain import local_range_parameters
 from .domain import local_value_table
+from .domain import range_indices
 from .domain import values_equal
 
 
@@ -69,7 +70,7 @@ class LocalRule(AbstractTransitionRule):
             starts, steps, local_sizes = range_parameters
             current_values = sigma[rows, sites]
             if binary_range:
-                update_values = _binary_update_values(
+                update_values = binary_flip_values(
                     sampler.hilbert,
                     sigma.dtype,
                     starts,
@@ -79,9 +80,7 @@ class LocalRule(AbstractTransitionRule):
                 )
                 proposed = sigma.at[rows, sites].set(update_values.astype(sigma.dtype))
                 return _enforce_constraints(sampler.hilbert, sigma, proposed), None
-            current = jnp.rint((current_values - starts[sites]) / steps[sites]).astype(
-                jnp.int32
-            )
+            current = range_indices(current_values, starts[sites], steps[sites])
         else:
             values_table, valid_table, local_sizes = local_value_table(
                 sampler.hilbert,
@@ -116,21 +115,6 @@ class LocalRule(AbstractTransitionRule):
 
     def __eq__(self, other: Any) -> bool:
         return type(other) is type(self)
-
-
-def _binary_update_values(
-    hilbert,
-    dtype,
-    starts: jax.Array,
-    steps: jax.Array,
-    sites: jax.Array,
-    current_values: jax.Array,
-) -> jax.Array:
-    flip_parameters = homogeneous_binary_flip_parameters(hilbert, dtype)
-    if flip_parameters is None:
-        return 2 * starts[sites] + steps[sites] - current_values
-    start, step = flip_parameters
-    return 2 * start + step - current_values
 
 
 def _enforce_constraints(hilbert, current: jax.Array, proposed: jax.Array) -> jax.Array:

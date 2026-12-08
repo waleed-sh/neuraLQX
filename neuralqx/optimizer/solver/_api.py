@@ -39,7 +39,7 @@ def solver_with_kwargs(fn: Callable[..., tuple[Any, Any]]) -> Callable[..., Any]
             def configured(op, b, **call_kwargs):
                 return fn(op, b, **(kwargs | call_kwargs))
 
-            configured._neuralqx_solver_base = fn
+            configured._neuralqx_solver_base = wrapped
             configured._neuralqx_solver_kwargs = dict(kwargs)
             return configured
         if operator is None or rhs is None:
@@ -73,7 +73,7 @@ def has_non_finite(tree: Any) -> jax.Array:
 
 
 def solver_base(solver: Any | None) -> Any | None:
-    """Return the undecorated solver identity when available."""
+    """Return the public solver behind keyword configuration or a partial."""
     if solver is None:
         return None
     if isinstance(solver, partial):
@@ -82,7 +82,9 @@ def solver_base(solver: Any | None) -> Any | None:
 
 
 def solver_config(solver: Any | None) -> dict[str, Any]:
-    """Return keyword configuration captured by ``solver_with_kwargs``."""
+    """Collect configured keywords, with an outer partial taking precedence."""
+    if isinstance(solver, partial):
+        return solver_config(solver.func) | dict(solver.keywords or {})
     return dict(getattr(solver, "_neuralqx_solver_kwargs", {}) or {})
 
 

@@ -37,6 +37,7 @@ from neuralqx.utils.frameworks import AbstractModelFramework
 from neuralqx.utils.struct import field
 from neuralqx.vqs.estimators.utils import flatten_samples
 
+from ._qgt_solve import _RealCoordinateQGT
 from .linear_operator import LinearOperator
 
 
@@ -85,7 +86,7 @@ class QGTOnTheFly(LinearOperator):
             expected = jnp.asarray(self.samples).shape[:-1]
             if jnp.asarray(self.sample_weights).shape != expected:
                 raise NeuralqxValueError(
-                    "sample_weights must match samples.shape[:-1], "
+                    "sample_weights must match samples.shape[:-1]; "
                     f"got {jnp.asarray(self.sample_weights).shape} and expected {expected}."
                 )
             if not bool(jnp.all(jnp.isfinite(jnp.asarray(self.sample_weights)))):
@@ -229,7 +230,7 @@ class QGTOnTheFly(LinearOperator):
         return operator.solve(solve_fn, rhs, x0=x0, **kwargs)
 
 
-class _LinearizedQGT(LinearOperator):
+class _LinearizedQGT(_RealCoordinateQGT):
     linear_map: Any
     parameters: Any
     weights: Any
@@ -283,142 +284,150 @@ class _LinearizedQGT(LinearOperator):
 def _linearized_coordinate_matvec(
     linear_map, vector, weights, shift, *, n_samples, mode
 ):
-    values = linear_map(vector)
-    if weights is None:
-        cotangent = (values - jnp.mean(values, axis=0, keepdims=True)) / n_samples
-    else:
-        w = weights.reshape((weights.shape[0],) + (1,) * (values.ndim - 1))
-        cotangent = w * (values - jnp.sum(w * values, axis=0, keepdims=True))
-    transpose = jax.linear_transpose(linear_map, vector)
-    cotangent = cotangent.astype(values.dtype)
-    if mode == "holomorphic":
-        result = jax.tree_util.tree_map(
-            jnp.conjugate, transpose(jnp.conjugate(cotangent))[0]
-        )
-    else:
-        result = transpose(cotangent)[0]
-    return tree_axpy(shift, vector, result)
+    with jax.named_scope("qgt.linearized_matvec"):
+        values = linear_map(vector)
+        if weights is None:
+            cotangent = (values - jnp.mean(values, axis=0, keepdims=True)) / n_samples
+        else:
+            w = weights.reshape((weights.shape[0],) + (1,) * (values.ndim - 1))
+            cotangent = w * (values - jnp.sum(w * values, axis=0, keepdims=True))
+        transpose = jax.linear_transpose(linear_map, vector)
+        cotangent = cotangent.astype(values.dtype)
+        if mode == "holomorphic":
+            result = jax.tree_util.tree_map(
+                jnp.conjugate, transpose(jnp.conjugate(cotangent))[0]
+            )
+        else:
+            result = transpose(cotangent)[0]
+        return tree_axpy(shift, vector, result)
 
 
 @jax.jit
 def _linearize_qgt(qgt):
-    parameters, reassemble = _coordinate_parameters(qgt.parameters, qgt.mode)
-    samples, _ = flatten_samples(qgt.samples, qgt.hilbert_size)
+    with jax.named_scope("qgt.linearize"):
+        parameters, reassemble = _coordinate_parameters(qgt.parameters, qgt.mode)
+        samples, _ = flatten_samples(qgt.samples, qgt.hilbert_size)
 
-    def logpsi(coordinates):
-        variables = qgt.framework.merge_variables(
-            reassemble(coordinates), qgt.model_state
-        )
-
-        def apply(variables, states):
-            return qgt.framework.apply_variables(
-                variables, states, training_kwargs=dict(qgt.training_kwargs)
+        def logpsi(coordinates):
+            variables = qgt.framework.merge_variables(
+                reassemble(coordinates), qgt.model_state
             )
 
-        values = apply_batched(apply, variables, samples, chunk_size=qgt.chunk_size)
-        if qgt.mode == "real":
-            return jnp.real(values)
-        if qgt.mode == "complex":
-            return jnp.stack((jnp.real(values), jnp.imag(values)), axis=-1)
-        return values
+            def apply(variables, states):
+                return qgt.framework.apply_variables(
+                    variables, states, training_kwargs=dict(qgt.training_kwargs)
+                )
 
-    return jax.linearize(logpsi, parameters)[1]
+            values = apply_batched(apply, variables, samples, chunk_size=qgt.chunk_size)
+            if qgt.mode == "real":
+                return jnp.real(values)
+            if qgt.mode == "complex":
+                return jnp.stack((jnp.real(values), jnp.imag(values)), axis=-1)
+            return values
+
+        return jax.linearize(logpsi, parameters)[1]
 
 
 @jax.jit
 def _qgt_matvec_tree(qgt: QGTOnTheFly, vector: Any) -> Any:
-    if qgt.mode != "holomorphic":
-        coordinate_vector, reassemble = _vector_to_coordinates(vector, qgt.parameters)
-        result = _qgt_matvec_coordinates(qgt, coordinate_vector)
-        return reassemble(result)
+    with jax.named_scope("qgt.matvec"):
+        if qgt.mode != "holomorphic":
+            coordinate_vector, reassemble = _vector_to_coordinates(
+                vector, qgt.parameters
+            )
+            result = _qgt_matvec_coordinates(qgt, coordinate_vector)
+            return reassemble(result)
 
-    vector = tree_cast_like(vector, qgt.parameters)
-    flat_samples, _ = flatten_samples(qgt.samples, qgt.hilbert_size)
-    flat_weights = _flatten_weights(qgt)
+        vector = tree_cast_like(vector, qgt.parameters)
+        flat_samples, _ = flatten_samples(qgt.samples, qgt.hilbert_size)
+        flat_weights = _flatten_weights(qgt)
 
-    def logpsi(parameters: Any) -> jax.Array:
-        variables = qgt.framework.merge_variables(parameters, qgt.model_state)
+        def logpsi(parameters: Any) -> jax.Array:
+            variables = qgt.framework.merge_variables(parameters, qgt.model_state)
 
-        def apply_variables(variables: Any, states: Any) -> jax.Array:
-            return qgt.framework.apply_variables(
+            def apply_variables(variables: Any, states: Any) -> jax.Array:
+                return qgt.framework.apply_variables(
+                    variables,
+                    states,
+                    training_kwargs=dict(qgt.training_kwargs),
+                )
+
+            return apply_batched(
+                apply_variables,
                 variables,
-                states,
-                training_kwargs=dict(qgt.training_kwargs),
+                flat_samples,
+                chunk_size=qgt.chunk_size,
             )
 
-        return apply_batched(
-            apply_variables,
-            variables,
-            flat_samples,
-            chunk_size=qgt.chunk_size,
+        _values, jvp_values = jax.jvp(logpsi, (qgt.parameters,), (vector,))
+        if flat_weights is None:
+            centered = jvp_values - jnp.mean(jvp_values)
+            cotangent = centered / jvp_values.size
+        else:
+            mean = jnp.sum(flat_weights * jvp_values)
+            cotangent = flat_weights * (jvp_values - mean)
+
+        _primal, pullback = jax.vjp(logpsi, qgt.parameters)
+        cotangent = cotangent.astype(_primal.dtype)
+        result = jax.tree_util.tree_map(
+            jnp.conjugate,
+            pullback(jnp.conjugate(cotangent))[0],
         )
-
-    _values, jvp_values = jax.jvp(logpsi, (qgt.parameters,), (vector,))
-    if flat_weights is None:
-        centered = jvp_values - jnp.mean(jvp_values)
-        cotangent = centered / jvp_values.size
-    else:
-        mean = jnp.sum(flat_weights * jvp_values)
-        cotangent = flat_weights * (jvp_values - mean)
-
-    _primal, pullback = jax.vjp(logpsi, qgt.parameters)
-    cotangent = cotangent.astype(_primal.dtype)
-    result = jax.tree_util.tree_map(
-        jnp.conjugate,
-        pullback(jnp.conjugate(cotangent))[0],
-    )
-    return tree_axpy(qgt.diag_shift, vector, result)
+        return tree_axpy(qgt.diag_shift, vector, result)
 
 
 @jax.jit
 def _qgt_matvec_coordinates(qgt: QGTOnTheFly, coordinate_vector: Any) -> Any:
-    coordinate_parameters, reassemble = _coordinate_parameters(qgt.parameters, qgt.mode)
-    coordinate_vector = tree_cast_like(coordinate_vector, coordinate_parameters)
-    flat_samples, _ = flatten_samples(qgt.samples, qgt.hilbert_size)
-    flat_weights = _flatten_weights(qgt)
-
-    def logpsi_coordinates(parameters: Any) -> jax.Array:
-        variables = qgt.framework.merge_variables(
-            reassemble(parameters), qgt.model_state
+    with jax.named_scope("qgt.coordinate_matvec"):
+        coordinate_parameters, reassemble = _coordinate_parameters(
+            qgt.parameters, qgt.mode
         )
+        coordinate_vector = tree_cast_like(coordinate_vector, coordinate_parameters)
+        flat_samples, _ = flatten_samples(qgt.samples, qgt.hilbert_size)
+        flat_weights = _flatten_weights(qgt)
 
-        def apply_variables(variables: Any, states: Any) -> jax.Array:
-            return qgt.framework.apply_variables(
-                variables,
-                states,
-                training_kwargs=dict(qgt.training_kwargs),
+        def logpsi_coordinates(parameters: Any) -> jax.Array:
+            variables = qgt.framework.merge_variables(
+                reassemble(parameters), qgt.model_state
             )
 
-        values = apply_batched(
-            apply_variables,
-            variables,
-            flat_samples,
-            chunk_size=qgt.chunk_size,
+            def apply_variables(variables: Any, states: Any) -> jax.Array:
+                return qgt.framework.apply_variables(
+                    variables,
+                    states,
+                    training_kwargs=dict(qgt.training_kwargs),
+                )
+
+            values = apply_batched(
+                apply_variables,
+                variables,
+                flat_samples,
+                chunk_size=qgt.chunk_size,
+            )
+            if qgt.mode == "real":
+                return jnp.real(values)
+            if qgt.mode == "complex":
+                return jnp.stack((jnp.real(values), jnp.imag(values)), axis=-1)
+            return values
+
+        _values, jvp_values = jax.jvp(
+            logpsi_coordinates,
+            (coordinate_parameters,),
+            (coordinate_vector,),
         )
-        if qgt.mode == "real":
-            return jnp.real(values)
-        if qgt.mode == "complex":
-            return jnp.stack((jnp.real(values), jnp.imag(values)), axis=-1)
-        return values
+        if flat_weights is None:
+            centered = jvp_values - jnp.mean(jvp_values, axis=0, keepdims=True)
+            cotangent = centered / flat_samples.shape[0]
+        else:
+            weight_shape = (flat_weights.shape[0],) + (1,) * (jvp_values.ndim - 1)
+            weights = flat_weights.reshape(weight_shape)
+            mean = jnp.sum(weights * jvp_values, axis=0, keepdims=True)
+            cotangent = weights * (jvp_values - mean)
 
-    _values, jvp_values = jax.jvp(
-        logpsi_coordinates,
-        (coordinate_parameters,),
-        (coordinate_vector,),
-    )
-    if flat_weights is None:
-        centered = jvp_values - jnp.mean(jvp_values, axis=0, keepdims=True)
-        cotangent = centered / flat_samples.shape[0]
-    else:
-        weight_shape = (flat_weights.shape[0],) + (1,) * (jvp_values.ndim - 1)
-        weights = flat_weights.reshape(weight_shape)
-        mean = jnp.sum(weights * jvp_values, axis=0, keepdims=True)
-        cotangent = weights * (jvp_values - mean)
-
-    _primal, pullback = jax.vjp(logpsi_coordinates, coordinate_parameters)
-    cotangent = cotangent.astype(_primal.dtype)
-    result = pullback(cotangent)[0]
-    return tree_axpy(qgt.diag_shift, coordinate_vector, result)
+        _primal, pullback = jax.vjp(logpsi_coordinates, coordinate_parameters)
+        cotangent = cotangent.astype(_primal.dtype)
+        result = pullback(cotangent)[0]
+        return tree_axpy(qgt.diag_shift, coordinate_vector, result)
 
 
 def _coordinate_parameters(parameters: Any, mode: str):

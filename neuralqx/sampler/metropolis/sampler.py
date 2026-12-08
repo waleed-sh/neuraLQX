@@ -141,6 +141,17 @@ class MetropolisSampler(AbstractSampler):
         object.__setattr__(self, "n_chains", n_chains)
         object.__setattr__(self, "n_chains_per_device", n_chains_per_device)
 
+    def replace(self, **updates: Any) -> MetropolisSampler:
+        """Copy the sampler, accepting either chain-count convention."""
+        # Both counts are stored after initialization, but the constructor
+        # accepts only one. Preserve the total unless the caller selects the
+        # per-device convention, and let validation reject conflicting updates.
+        if "n_chains_per_device" in updates:
+            updates.setdefault("n_chains", None)
+        else:
+            updates["n_chains_per_device"] = None
+        return super().replace(**updates)
+
     @property
     def n_batches(self) -> int:
         return resolve_n_batches(

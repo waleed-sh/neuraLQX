@@ -32,6 +32,7 @@ from ..base import AbstractTransitionRule
 from .graph import clusters_from_graph
 from .incidence import incident_cluster_table
 from .kernel import exchange_batch
+from .kernel import validate_exchange
 
 
 class ExchangeRule(AbstractTransitionRule):
@@ -76,8 +77,8 @@ class ExchangeRule(AbstractTransitionRule):
         key: jax.Array,
         sigma: jax.Array,
     ) -> tuple[jax.Array, jax.Array]:
-        del sampler, apply_fn, parameters, sampler_state
-        return exchange_batch(
+        del apply_fn, parameters, sampler_state
+        proposed, correction = exchange_batch(
             site_i=self.site_i,
             site_j=self.site_j,
             incident_clusters=self.incident_clusters,
@@ -86,6 +87,7 @@ class ExchangeRule(AbstractTransitionRule):
             key=key,
             sigma=sigma,
         )
+        return validate_exchange(sampler.hilbert, sigma, proposed, correction)
 
     def __hash__(self) -> int:
         return hash((type(self), self.d_max, self.entity, self.graph))
@@ -130,8 +132,8 @@ def _validate_probabilities(
         raise NeuralqxValueError(
             "probabilities must have one entry per exchange cluster."
         )
-    if bool(np.any(out <= 0)):
-        raise NeuralqxValueError("probabilities must be positive.")
+    if np.iscomplexobj(out) or not np.all(np.isfinite(out)) or np.any(out <= 0):
+        raise NeuralqxValueError("probabilities must be finite and positive.")
     return out
 
 

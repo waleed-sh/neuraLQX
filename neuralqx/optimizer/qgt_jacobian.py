@@ -27,16 +27,16 @@ import jax
 from neuralqx.jax.differentiation import resolve_differentiation_mode
 from neuralqx.jax.differentiation import split_tree_to_real
 from neuralqx.jax.streaming import apply_batched
-from neuralqx.jax.tree import tree_any_complex
 from neuralqx.utils.errors import NeuralqxNotImplementedError
 from neuralqx.utils.errors import NeuralqxValueError
 from neuralqx.utils.struct import field
 from neuralqx.vqs.estimators.utils import flatten_samples
 
-from .linear_operator import LinearOperator
+from ._qgt_solve import _RealCoordinateQGT
+from ._qgt_solve import _vector_to_coordinates
 
 
-class QGTJacobianDense(LinearOperator):
+class QGTJacobianDense(_RealCoordinateQGT):
     """Dense parameter-space QGT backed by a centered sample Jacobian.
 
     ``QGTOnTheFly`` is the scalable default for matrix-free iterative solves.
@@ -153,37 +153,6 @@ class QGTJacobianDense(LinearOperator):
         """Materialise ``JᴴJ + λI``."""
         return _dense_jacobian_matrix(self.jacobian, self.diag_shift, self.mode)
 
-    def _solve(
-        self,
-        solve_fn: Any,
-        rhs: Any,
-        *,
-        x0: Any | None = None,
-        **kwargs: Any,
-    ) -> Any:
-        if self.mode == "holomorphic" or not tree_any_complex(self.parameters):
-            return super()._solve(solve_fn, rhs, x0=x0, **kwargs)
-        if not _is_dense_solver(self, solve_fn, kwargs):
-            return super()._solve(solve_fn, rhs, x0=x0, **kwargs)
-
-        rhs_coordinates, reassemble = _vector_to_coordinates(
-            rhs,
-            self.parameters,
-            self.mode,
-        )
-        if x0 is not None:
-            x0, _ = _vector_to_coordinates(x0, self.parameters, self.mode)
-        result = solve_fn(
-            self.to_dense(),
-            rhs_coordinates,
-            x0=x0,
-            **kwargs,
-        )
-        if isinstance(result, tuple) and len(result) == 2:
-            solution, info = result
-            return reassemble(solution), info
-        return reassemble(result)
-
     def __repr__(self) -> str:
         return (
             f"QGTJacobianDense(n_parameters={self.n_parameters}, "
@@ -284,40 +253,6 @@ def _dense_jacobian_matvec(
     if mode != "holomorphic":
         result = jnp.real(result).astype(jnp.asarray(vector).dtype)
     return result + jnp.asarray(diag_shift, dtype=result.dtype) * vector
-
-
-def _vector_to_coordinates(vector: Any, parameters: Any, mode: str):
-    if mode == "holomorphic" or not tree_any_complex(parameters):
-        flat, unravel = ravel_pytree(vector)
-        return flat, unravel
-    coordinates, reassemble_coordinates = split_tree_to_real(vector)
-    flat, unravel_coordinates = ravel_pytree(coordinates)
-
-    def reassemble(flat_value: jax.Array) -> Any:
-        return reassemble_coordinates(unravel_coordinates(flat_value))
-
-    return flat, reassemble
-
-
-def _is_dense_solver(
-    operator: QGTJacobianDense, solve_fn: Any, kwargs: dict[str, Any]
-) -> bool:
-    from .solver import auto as auto_solver
-    from .solver import cholesky
-    from .solver import pinv
-    from .solver import pinv_smooth
-    from .solver import solve
-    from .solver._api import solver_base
-    from .solver._api import solver_config
-
-    base = solver_base(solve_fn)
-    if base in {solve, cholesky, pinv, pinv_smooth}:
-        return True
-    if base is not auto_solver:
-        return False
-    merged = solver_config(solve_fn) | dict(kwargs)
-    dense_threshold = int(merged.get("dense_threshold", 2048))
-    return operator.n_parameters <= dense_threshold
 
 
 def _flatten_weights(sample_weights: Any | None, samples: Any) -> jax.Array | None:

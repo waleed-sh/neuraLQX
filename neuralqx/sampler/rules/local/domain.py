@@ -21,6 +21,7 @@ import jax.numpy as jnp
 import numpy as np
 
 import jax
+from neuralqx.hilbert.local.range import _integer_range_indices
 
 
 def local_range_parameters(
@@ -74,6 +75,13 @@ def homogeneous_binary_flip_parameters(
     )
 
 
+def binary_flip_values(hilbert, dtype, starts, steps, sites, current_values):
+    """Select the other stored endpoint without forming their rounded sum."""
+    endpoints = homogeneous_binary_flip_parameters(hilbert, dtype)
+    start, step = (starts[sites], steps[sites]) if endpoints is None else endpoints
+    return jnp.where(current_values == start, start + step, start)
+
+
 def local_value_table(hilbert, dtype) -> tuple[jax.Array, jax.Array, jax.Array]:
     """Build padded local-value and validity tables for heterogeneous spaces."""
     local_sizes = tuple(int(size) for size in hilbert.local_sizes)
@@ -105,17 +113,24 @@ def local_space_values_numpy(local_space, dtype: np.dtype) -> np.ndarray:
             np.asarray(local_space.start, dtype=dtype)
             + indices.astype(dtype) * np.asarray(local_space.step, dtype=dtype)
         ).astype(dtype)
-    values = jax.device_get(local_space.all_values(dtype=dtype))
-    return np.asarray(values, dtype=dtype)
+    # The domain is static even when its user-defined table is built with JAX
+    # arithmetic inside a compiled transition.
+    with jax.ensure_compile_time_eval():
+        return np.asarray(
+            jax.device_get(local_space.all_values(dtype=dtype)), dtype=dtype
+        )
+
+
+def range_indices(values: jax.Array, starts: jax.Array, steps: jax.Array) -> jax.Array:
+    """Recover the current grid index before choosing a different label."""
+    if jnp.issubdtype(values.dtype, jnp.integer):
+        return _integer_range_indices(values, starts, steps)
+    return jnp.rint((values - starts) / steps).astype(jnp.int32)
 
 
 def values_equal(values: jax.Array, candidates: jax.Array) -> jax.Array:
-    """Compare selected values against candidate local values by dtype."""
-    if jnp.issubdtype(values.dtype, jnp.integer) or jnp.issubdtype(
-        values.dtype, jnp.bool_
-    ):
-        return candidates == values[:, None]
-    return jnp.isclose(candidates, values[:, None])
+    """Compare discrete basis labels in their stored dtype."""
+    return candidates == values[:, None]
 
 
 __all__ = [
