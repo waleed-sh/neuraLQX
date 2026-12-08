@@ -155,6 +155,54 @@ def test_matrix_free_pytree_with_exact_left_preconditioner(method):
         np.testing.assert_allclose(result, expected, rtol=3e-6)
 
 
+@pytest.mark.parametrize("form", ["matmul", "callable", "mixed-partial"])
+def test_gmres_reads_the_current_coefficients_of_an_opaque_python_operator(form):
+    class Matrix:
+        shape = (3, 3)
+
+        def __matmul__(self, vector):
+            return self.values @ vector
+
+    operator = Matrix()
+    b = jnp.array([0.5, 1.0, -2.0])
+    apply = {
+        "matmul": operator,
+        "callable": lambda x: operator @ x,
+        "mixed-partial": jax.tree_util.Partial(
+            lambda factor, x: factor * (operator @ x), 1.0
+        ),
+    }[form]
+    for diag in ([1.0, 2.0, 4.0], [2.0, 8.0, 1.0]):
+        operator.values = jnp.diag(jnp.asarray(diag))
+        x, info = solver.gmres(apply, b, x0=b, restart=3)
+        np.testing.assert_allclose(x, np.asarray(b) / diag, atol=3e-6)
+        assert int(info["info"]) == 0
+
+
+@pytest.mark.parametrize("role", ["operator", "preconditioner"])
+@pytest.mark.parametrize("form", ["array", "matmul", "unsupported"])
+def test_gmres_validates_linear_maps_before_iterating(role, form):
+    class Rectangular:
+        shape = (2, 3)
+
+        def __matmul__(self, vector):
+            raise AssertionError("a rectangular map cannot define this linear system")
+
+    invalid = {
+        "array": jnp.ones((2, 3)),
+        "matmul": Rectangular(),
+        "unsupported": object(),
+    }[form]
+    error, message = (
+        (TypeError, "linear operator")
+        if form == "unsupported"
+        else (ValueError, "square")
+    )
+    op, m = (invalid, None) if role == "operator" else (jnp.eye(3), invalid)
+    with pytest.raises(error, match=message):
+        solver.gmres(op, jnp.ones(3), M=m)
+
+
 @pytest.mark.parametrize(
     "method",
     [

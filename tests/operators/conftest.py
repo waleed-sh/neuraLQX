@@ -15,21 +15,4 @@
 
 """Run operator kernels and estimators on one device, including on multi-device CI hosts."""
 
-import pytest
-
-import jax
-from neuralqx.config import config
-
-
-@pytest.fixture(scope="module", autouse=True)
-def serial_operators():
-    placement = {
-        "operator_sharding_enabled": False,
-        "sample_sharding_enabled": False,
-        "network_sharding_enabled": False,
-    }
-    with config.patch(placement), jax.default_device(jax.local_devices()[0]):
-        yield
-    # Hundreds of traced kernels exercise different static shapes and compiler
-    # plans. Release each module's executables before compiling the next family.
-    jax.clear_caches()
+from tests.infrastructure.serial import serial_execution as serial_execution

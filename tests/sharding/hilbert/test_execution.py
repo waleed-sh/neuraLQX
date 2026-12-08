@@ -22,16 +22,20 @@ import jax
 from jax.sharding import Mesh
 from jax.sharding import NamedSharding
 from jax.sharding import PartitionSpec
+from neuralqx.graph import Graph
 from neuralqx.hilbert import SU2GaugeInvariantHilbert
+from tests.hilbert.reference import dipole_basis
+from tests.hilbert.reference import product_states
 
-from ..distributed import run_cpu_cluster
-from .reference import dipole_basis
-from .reference import product_states
+from ..cluster import run_cpu_cluster
 
 
 @pytest.mark.jaxjit
 @pytest.mark.multidevice
-def test_each_local_shard_gets_the_correct_spin_network_membership(dipole):
+@pytest.mark.installed_wheel
+def test_each_local_shard_gets_the_correct_spin_network_membership():
+    a, b = (0, 0, 0), (2, 0, 0)
+    dipole = Graph([(a, b), (b, a), (a, b), (a, b)], is_planar=True)
     space = SU2GaugeInvariantHilbert(dipole, 1)
     physical = set(map(tuple, dipole_basis(1)))
     grid = product_states(*[(0, 1)] * 4, range(3), range(3)).astype(np.int32)
@@ -48,5 +52,12 @@ def test_each_local_shard_gets_the_correct_spin_network_membership(dipole):
 
 
 @pytest.mark.distributed
-def test_two_processes_recover_full_spin_sector_multiplicities(tmp_path):
-    run_cpu_cluster("tests.hilbert._distributed_worker", tmp_path)
+@pytest.mark.parametrize(
+    "local_devices", [1, 2], ids=["one-device-per-rank", "two-devices-per-rank"]
+)
+def test_two_processes_recover_full_spin_sector_multiplicities(tmp_path, local_devices):
+    run_cpu_cluster(
+        "tests.sharding.hilbert._distributed_worker",
+        tmp_path,
+        local_devices=local_devices,
+    )

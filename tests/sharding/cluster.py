@@ -32,7 +32,7 @@ def initialize_cpu_rank(address, rank, count):
         coordinator_bind_address=address,
         process_id=rank,
         num_processes=count,
-        local_device_ids=[0],
+        local_device_ids=list(range(int(os.environ["JAX_NUM_CPU_DEVICES"]))),
         initialization_timeout=40,
         heartbeat_timeout_seconds=25,
     )
@@ -58,8 +58,15 @@ def initialize_cpu_rank(address, rank, count):
         backend.register_backend_factory("cpu", loopback_client)
 
 
-def run_cpu_cluster(module, tmp_path, *, processes=2, timeout=100):
+def run_cpu_cluster(module, tmp_path, *, processes=2, local_devices=1, timeout=100):
     """Run all ranks concurrently and retain each rank's output on failure."""
+    from coverage import Coverage
+
+    # Each rank is a fresh interpreter. Record the instructions run by the
+    # owners of the global arrays when the parent is collecting coverage.
+    launcher = [sys.executable, "-B"]
+    if Coverage.current() is not None:
+        launcher.extend(["-m", "coverage", "run", "--parallel-mode"])
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         coordinator = f"127.0.0.1:{sock.getsockname()[1]}"
@@ -72,9 +79,10 @@ def run_cpu_cluster(module, tmp_path, *, processes=2, timeout=100):
             env = dict(
                 os.environ,
                 JAX_PLATFORMS="cpu",
-                JAX_NUM_CPU_DEVICES="1",
+                JAX_NUM_CPU_DEVICES=str(local_devices),
                 PYTHONHASHSEED=str(17 + rank),
                 OMP_NUM_THREADS="1",
+                NEURALQX_TEST_CLUSTER_DIR=str(tmp_path),
             )
             path = tmp_path / f"rank-{rank}.log"
             logs.append(path)
@@ -82,15 +90,14 @@ def run_cpu_cluster(module, tmp_path, *, processes=2, timeout=100):
                 workers.append(
                     subprocess.Popen(
                         [
-                            sys.executable,
-                            "-B",
+                            *launcher,
                             "-m",
                             module,
                             coordinator,
                             str(rank),
                             str(processes),
                         ],
-                        cwd=Path(__file__).resolve().parents[1],
+                        cwd=Path(__file__).resolve().parents[2],
                         env=env,
                         stdout=stream,
                         stderr=subprocess.STDOUT,
@@ -116,3 +123,18 @@ def run_cpu_cluster(module, tmp_path, *, processes=2, timeout=100):
     raise AssertionError(
         f"Ranks exited or timed out with statuses {statuses}\n{diagnostics}"
     )
+
+
+def run_worker(check):
+    """Discover the backend only after initialization and always shut down the rank."""
+    import jax
+
+    address, rank, count = sys.argv[1:]
+    initialize_cpu_rank(address, int(rank), int(count))
+    try:
+        assert jax.process_count() == int(count) and jax.process_index() == int(rank)
+        assert jax.local_device_count() == int(os.environ["JAX_NUM_CPU_DEVICES"])
+        assert jax.device_count() == jax.process_count() * jax.local_device_count()
+        check()
+    finally:
+        jax.distributed.shutdown()

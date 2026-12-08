@@ -52,3 +52,23 @@ def observed_circuits(loops):
         assert links not in result, f"repeated traversal of {links}"
         result.add(links)
     return result
+
+
+def oriented_flux_sector():
+    """Enumerate the two independent ternary fluxes of an oriented dipole."""
+    from itertools import product
+
+    import numpy as np
+
+    from neuralqx.graph import Graph
+    from neuralqx.hilbert import U1GaugeInvariantHilbert
+
+    # Three parallel physical links with orientations +, -, + from a to b.
+    a, b = (0, 0, 0), (2, 0, 0)
+    graph = Graph([(a, b), (b, a), (a, b)])
+    space = U1GaugeInvariantHilbert(
+        graph, cutoff=1, gauge_dimensions=1, auto_constraint=True
+    )
+    states = np.array(list(product((-1, 0, 1), repeat=3)), dtype=np.int32)
+    allowed = (states[:, 0] - states[:, 1] + states[:, 2]) % 3 == 0
+    return space, states, allowed
