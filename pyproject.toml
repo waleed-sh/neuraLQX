@@ -171,7 +171,7 @@ filterwarnings = [
 [tool.coverage.run]
 branch = true
 # Enrol each subpackage here when its replacement scientific suite is ready.
-source = ["neuralqx/graph", "neuralqx/hilbert"]
+source = ["neuralqx/graph", "neuralqx/hilbert", "neuralqx/operator"]
 parallel = true
 relative_files = true
 

@@ -29,28 +29,41 @@ from ._utils import validate_wrapped_operator
 
 
 def _wrapped_hilbert(wrapper: WrappedOperator) -> AbstractHilbertSpace:
+    """Derive the wrapper Hilbert space from its parent operator."""
+    validate_wrapped_operator(wrapper.operator)
     return wrapper.operator.hilbert
 
 
 def _computational_wrapped_hilbert(
     wrapper: ComputationalWrappedOperator,
 ) -> AbstractHilbertSpace:
+    """Derive the computational wrapper Hilbert space from its parent."""
+    validate_computational_operator(wrapper.operator)
     return wrapper.operator.hilbert
 
 
 class WrappedOperator(AbstractOperator, metaclass=abc.ABCMeta):
-    """Base class for lazy wrappers around a single operator."""
+    r"""Base class for a lazy object built from one operator.
+
+    The Hilbert space is derived from `operator`, so the wrapper cannot be
+    assigned an unrelated basis. This base supports semantic objects such as
+    $A^\dagger A$ and expectation penalties. It does not require a connectivity
+    kernel. Use `ComputationalWrappedOperator` when the wrapper itself must
+    produce discrete matrix rows.
+
+    Attributes:
+        operator (AbstractOperator): Parent operator from which this wrapper is constructed.
+    """
 
     hilbert: AbstractHilbertSpace = field(
         static=True,
         init=False,
         derived=_wrapped_hilbert,
     )
-    operator: AbstractOperator
+    """Hilbert space defining the operator basis."""
 
-    def __post_init__(self) -> None:
-        validate_wrapped_operator(self.operator)
-        super().__post_init__()
+    operator: AbstractOperator
+    """Parent operator from which this wrapper is constructed."""
 
     @property
     def parent(self) -> AbstractOperator:
@@ -59,18 +72,25 @@ class WrappedOperator(AbstractOperator, metaclass=abc.ABCMeta):
 
 
 class ComputationalWrappedOperator(ComputationalOperator, metaclass=abc.ABCMeta):
-    """Base class for computable wrappers around one computational operator."""
+    """Base class for a wrapper that evaluates rows of one computational operator.
+
+    The wrapped operator supplies the Hilbert space. Subclasses implement their
+    own row transformation while retaining the standard batching, streaming,
+    and algebra interfaces. `parent` is an alias for the wrapped operator.
+
+    Attributes:
+        operator (ComputationalOperator): Parent operator from which this wrapper is constructed.
+    """
 
     hilbert: AbstractHilbertSpace = field(
         static=True,
         init=False,
         derived=_computational_wrapped_hilbert,
     )
-    operator: ComputationalOperator
+    """Hilbert space defining the operator basis."""
 
-    def __post_init__(self) -> None:
-        validate_computational_operator(self.operator)
-        super().__post_init__()
+    operator: ComputationalOperator
+    """Parent operator from which this wrapper is constructed."""
 
     @property
     def parent(self) -> ComputationalOperator:

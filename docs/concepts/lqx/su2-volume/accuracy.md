@@ -77,7 +77,8 @@ connected, elements, residuals = volume.row_with_diagnostics(
 
 print(residuals.shape)
 print(bool(jnp.all(jnp.isfinite(elements))))
-print(bool(jnp.max(residuals) < 1e-9))
+limit = max(100 * volume.solve_rtol, 1e-9, 32 * jnp.finfo(residuals.dtype).eps)
+print(bool(jnp.max(residuals) <= limit))
 ```
 
 ```text
@@ -86,11 +87,11 @@ True
 True
 ```
 
-There are $2\times128+1$ residuals. Inspect their maximum when deciding whether the solves are sufficiently converged. The final comparison above checks the implementation's usual failure threshold for this tolerance. It does not establish an error target for the volume.
+There are $2\times128+1$ residuals, one for each shift. The last line checks whether every shifted system meets the acceptance threshold at the working precision. To assess the volume itself, also compare the action as you refine the quadrature.
 
 With `method="spectral"` the residual array is empty. **The `method="auto"` row interface also returns an empty residual array, even when its internal policy selects SRQ.** An empty array from automatic evaluation therefore says nothing about which branch was used or its accuracy. Construct an explicit SRQ operator for this diagnostic.
 
-Runtime SRQ rows reject solves whose largest relative residual exceeds $\max(100\,\texttt{solve\_rtol},10^{-9})$, or whose residual is nonfinite, by producing nonfinite amplitudes. A failed SRQ solve during Hamiltonian table construction raises an error instead. These checks catch numerical failures. They do not replace a convergence study. In particular, the public [`VertexVolumeAction.apply`](../../../api/public/neuralqx/operator/prebuilt/su2/index.md#neuralqx.operator.prebuilt.su2.VertexVolumeAction) returns its residuals for you to check and does not apply this rejection threshold itself.
+Runtime SRQ rows return nonfinite amplitudes if any relative residual is nonfinite or exceeds $\max(100\,\texttt{solve\_rtol},10^{-9},32\,\varepsilon_{\mathrm{mach}})$. Here $\varepsilon_{\mathrm{mach}}$ is the machine epsilon of the residual dtype. At the default tolerance the limit is $10^{-9}$ in float64 and approximately $3.8\times10^{-6}$ in float32. Hamiltonian table construction raises an error for a failed solve. With [`VertexVolumeAction.apply`](../../../api/public/neuralqx/operator/prebuilt/su2/index.md#neuralqx.operator.prebuilt.su2.VertexVolumeAction), the caller receives the residuals and chooses an acceptance criterion.
 
 ## Compare with a fixed-sector dense reference
 

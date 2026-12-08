@@ -150,6 +150,6 @@ The same controls appear at three levels. [`LqxSU2`](../../../api/public/neuralq
 | Maximum CG iterations 256 | `srq_maxiter` | `solve_maxiter` | `maxiter` |
 | Evaluation policy | `volume_method` | `method` | `method` |
 
-The model and volume operator default to `"auto"`, while a fixed-sector action defaults to `"srq"`. `spectral_max_dimension` has the same name at all three levels and defaults to 64. All scales and tolerances must be positive, and orders and iteration limits must be positive integers. The product $Kh$ must not exceed 650 because the shifts are computed exponentially. That limit prevents overflow and is not an accuracy recommendation.
+The model and volume operator default to `"auto"`, while a fixed-sector action defaults to `"srq"`. `spectral_max_dimension` has the same name at all three levels and defaults to 64. All scales and tolerances must be positive, and orders and iteration limits must be positive integers. The supported range is $Kh\leq 650$. For a shift $t$, the solver works with the bounded coefficients $1/(1+t)$ and $t/(1+t)$, computed from $\log t$. This also permits float32 calculations on grids where the largest $t$ would overflow.
 
 The public fixed-sector action runs a fixed iteration loop with inactive updates once convergence is reached. Runtime volume rows can terminate the shared loop early. Both paths recompute shifted residuals afterwards. The next page explains [what those residuals establish](accuracy.md#what-the-shifted-residuals-measure) and how to check the quadrature error separately.
