@@ -67,3 +67,50 @@ def check_coverage(report, roots, minimum, *, project):
             )
             passed &= 100 * hits >= minimum * count
     return passed
+
+
+def check_job_coverage(artifacts, output, *, jobs, project):
+    """Pair each CPU job with its two-process run at the same JAX precision."""
+    from coverage import Coverage
+    from coverage import CoverageData
+
+    cpu_jobs = sorted(artifacts.glob("cpu-*"))
+    if jobs < 1 or len(cpu_jobs) != jobs:
+        raise ValueError(f"Expected {jobs} CPU artifacts, found {len(cpu_jobs)}")
+    output.mkdir(parents=True, exist_ok=True)
+    passed = True
+    with TemporaryDirectory() as temporary:
+        for job in cpu_jobs:
+            candidates = list(job.glob("x64-*.coverage"))
+            if len(candidates) != 1 or candidates[0].stem not in {
+                "x64-true",
+                "x64-false",
+            }:
+                raise ValueError(f"Missing or ambiguous CPU precision in {job.name}")
+            cpu = candidates[0]
+            ranks = artifacts / f"distributed-cpu-{cpu.stem}" / "ranks.coverage"
+            for path in (cpu, ranks):
+                if not path.is_file():
+                    raise ValueError(f"Missing coverage artifact: {path}")
+                data = CoverageData(basename=str(path))
+                data.read()
+                if not data.has_arcs() or not any(
+                    data.arcs(name) for name in data.measured_files()
+                ):
+                    raise ValueError(f"Expected measured branch data in {path}")
+            coverage = Coverage(
+                data_file=str(Path(temporary) / job.name),
+                config_file=str(project / "pyproject.toml"),
+            )
+            coverage.combine(data_paths=[str(cpu), str(ranks)], strict=True, keep=True)
+            report = output / f"{job.name}.json"
+            coverage.json_report(outfile=str(report))
+            print(f"\n{job.name} with {ranks.parent.name}")
+            passed &= check_coverage(
+                json.loads(report.read_text(encoding="utf-8")),
+                coverage.get_option("report:include")
+                or coverage.get_option("run:source"),
+                coverage.get_option("report:fail_under"),
+                project=project,
+            )
+    return passed

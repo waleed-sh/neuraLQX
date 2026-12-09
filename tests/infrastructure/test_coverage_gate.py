@@ -149,3 +149,96 @@ def test_pytest_fails_when_total_coverage_passes_but_branch_coverage_fails(tmp_p
     assert run.returncode == pytest.ExitCode.TESTS_FAILED, run.stdout
     assert "example statements 4/4 (100.00%" in run.stdout, run.stdout
     assert "example branches 1/2 (50.00%" in run.stdout, run.stdout
+
+
+def test_cpu_jobs_only_receive_their_own_precision_rank_measurements(tmp_path):
+    import json
+    import shutil
+
+    from coverage import CoverageData
+
+    (tmp_path / "pyproject.toml").write_text(
+        '[tool.coverage.run]\nsource = ["."]\nbranch = true\nrelative_files = true\n'
+        '[tool.coverage.report]\ninclude = ["magnitude.py"]\nfail_under = 100\n'
+    )
+    (tmp_path / "magnitude.py").write_text(
+        "def magnitude(x):\n    if x < 0:\n        return -x\n    return x\n"
+    )
+    (tmp_path / "exercise.py").write_text(
+        "import sys\nfrom magnitude import magnitude\nassert magnitude(int(sys.argv[1])) == 1\n"
+    )
+    artifacts = tmp_path / "artifacts"
+    report = tmp_path / "reports"
+    cpu_true = artifacts / "cpu-a" / "x64-true.coverage"
+    cpu_false = artifacts / "cpu-b" / "x64-false.coverage"
+    rank_true = artifacts / "distributed-cpu-x64-true" / "ranks.coverage"
+    rank_false = artifacts / "distributed-cpu-x64-false" / "ranks.coverage"
+    for path in (cpu_true, cpu_false, rank_true, rank_false):
+        path.parent.mkdir(parents=True)
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith(("COV_CORE_", "COVERAGE_"))
+    }
+    for destination, example in ((cpu_true, "1"), (rank_true, "-1")):
+        subprocess.run(
+            [sys.executable, "-m", "coverage", "run", "exercise.py", example],
+            env={**env, "COVERAGE_FILE": str(destination)},
+            cwd=tmp_path,
+            check=True,
+            timeout=30,
+        )
+
+    # Coverage owns process-wide path normalization. Exercise the CI gate in a
+    # fresh interpreter so this temporary project cannot change the parent's measurements.
+    def gate(jobs=2):
+        return subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "import sys\n"
+                "from pathlib import Path\n"
+                "from tests.infrastructure import check_job_coverage\n"
+                "passed = check_job_coverage(Path('artifacts'), Path('reports'), "
+                "jobs=int(sys.argv[1]), project=Path.cwd())\n"
+                "raise SystemExit(0 if passed else 1)",
+                str(jobs),
+            ],
+            env={**env, "PYTHONPATH": str(Path(__file__).resolve().parents[2])},
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+
+    shutil.copyfile(cpu_true, cpu_false)
+    shutil.copyfile(cpu_true, rank_false)
+    failed = gate()
+    assert failed.returncode == 1 and not failed.stderr, failed
+    assert (
+        json.loads((report / "cpu-a.json").read_text())["totals"]["covered_branches"]
+        == 2
+    )
+    assert (
+        json.loads((report / "cpu-b.json").read_text())["totals"]["covered_branches"]
+        == 1
+    )
+    shutil.copyfile(rank_true, rank_false)
+    complete = gate()
+    assert complete.returncode == 0, complete
+    assert "Expected 3 CPU artifacts" in gate(jobs=3).stderr
+
+    rank_false.unlink()
+    assert "Missing coverage artifact" in gate().stderr
+    lines = CoverageData(basename=str(rank_false))
+    lines.add_lines({"magnitude.py": {1, 2, 4}})
+    lines.write()
+    assert "branch data" in gate().stderr
+
+    rank_false.unlink()
+    empty = CoverageData(basename=str(rank_false))
+    empty.add_arcs({"magnitude.py": []})
+    empty.touch_file("magnitude.py")
+    empty.write()
+    assert "branch data" in gate().stderr
