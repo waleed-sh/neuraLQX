@@ -17,8 +17,11 @@
 
 from __future__ import annotations
 
-import jax
 import jax.numpy as jnp
+
+import jax
+
+from .shape import _moment_dtype
 
 
 def split_r_hat(matrix: jax.Array, variance: jax.Array) -> jax.Array:
@@ -37,8 +40,11 @@ def split_r_hat(matrix: jax.Array, variance: jax.Array) -> jax.Array:
 
     split_length = chain_length // 2
     even_length = 2 * split_length
-    split = matrix[:, :even_length].reshape((2 * n_chains, split_length))
-    split_mean_variance = chain_mean_variance(split)
+    # Keep the chain axis intact when chains and draws occupy different mesh axes.
+    dtype = _moment_dtype(matrix)
+    first = jnp.mean(matrix[:, :split_length], axis=1, dtype=dtype)
+    second = jnp.mean(matrix[:, split_length:even_length], axis=1, dtype=dtype)
+    split_mean_variance = jnp.var(jnp.stack((first, second)))
     return r_hat_from_mean_variance(
         split_mean_variance,
         variance,
@@ -73,7 +79,7 @@ def chain_mean_variance(
     matrix: jax.Array, *, valid: jax.Array | None = None
 ) -> jax.Array:
     """Return the population variance of chain means."""
-    means = jnp.mean(matrix, axis=1)
+    means = jnp.mean(matrix, axis=1, dtype=_moment_dtype(matrix))
     if valid is None:
         centered = means - jnp.mean(means)
         return jnp.mean(jnp.abs(centered) ** 2).real

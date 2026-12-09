@@ -66,7 +66,9 @@ class LoggerList(AbstractLogger):
 
     def __init__(self, loggers: Iterable[Any]) -> None:
         self.loggers = tuple(
-            logger for logger in (as_logger(item) for item in loggers) if logger is not None
+            logger
+            for logger in (as_logger(item) for item in loggers)
+            if logger is not None
         )
 
     def __bool__(self) -> bool:
@@ -123,7 +125,10 @@ def _call_layout(fn: LoggerCallable) -> tuple[tuple[int, ...], bool]:
     positional_driver = False
     keyword_driver = False
     for parameter in parameters:
-        if parameter.kind in (parameter.POSITIONAL_ONLY, parameter.POSITIONAL_OR_KEYWORD):
+        if parameter.kind in (
+            parameter.POSITIONAL_ONLY,
+            parameter.POSITIONAL_OR_KEYWORD,
+        ):
             if parameter.name == "driver":
                 if parameter.kind is parameter.POSITIONAL_OR_KEYWORD:
                     keyword_driver = True

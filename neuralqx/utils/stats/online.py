@@ -27,6 +27,7 @@ from neuralqx.utils.struct import Struct
 
 from .core import Stats
 from .rhat import r_hat_from_mean_variance
+from .shape import _moment_dtype
 from .shape import as_chain_matrix
 
 
@@ -53,10 +54,10 @@ class OnlineStats(Struct):
         if n_chains <= 0:
             raise NeuralqxValueError("n_chains must be positive.")
         return cls(
-            chain_count=jnp.zeros((n_chains,), dtype=jnp.float64),
-            chain_mean=jnp.zeros((n_chains,), dtype=dtype),
-            chain_m2=jnp.zeros((n_chains,), dtype=jnp.float64),
-            n_samples=jnp.asarray(0, dtype=jnp.int64),
+            chain_count=jnp.zeros((n_chains,), dtype=int),
+            chain_mean=jnp.zeros((n_chains,), dtype=_moment_dtype(dtype)),
+            chain_m2=jnp.zeros((n_chains,), dtype=float),
+            n_samples=jnp.asarray(0, dtype=int),
         )
 
     @classmethod
@@ -75,9 +76,10 @@ class OnlineStats(Struct):
         matrix = as_chain_matrix(values, chain_axis=chain_axis)
         if matrix.shape[0] != self.n_chains:
             raise NeuralqxValueError(
-                f"Number of chains changed: expected {self.n_chains}, "
-                f"got {matrix.shape[0]}."
+                f"Number of chains changed: expected {self.n_chains}, got {matrix.shape[0]}."
             )
+        if matrix.shape[1] == 0:
+            return self
         return _online_update(self, matrix)
 
     def to_stats(self) -> Stats:
@@ -91,27 +93,26 @@ class OnlineStats(Struct):
 @jax.jit
 def _online_update(accumulator: OnlineStats, matrix: jax.Array) -> OnlineStats:
     n_batch = matrix.shape[1]
-    batch_count = jnp.full_like(
-        accumulator.chain_count,
-        n_batch,
-        dtype=accumulator.chain_count.dtype,
-    )
-    batch_mean = jnp.mean(matrix, axis=1)
+    # Fractional occupancies and complex observables both need an inexact mean.
+    mean_dtype = _moment_dtype(accumulator.chain_mean, matrix)
+    batch_mean = jnp.mean(matrix, axis=1, dtype=mean_dtype)
     batch_m2 = jnp.sum(jnp.abs(matrix - batch_mean[:, None]) ** 2, axis=1).real
 
-    old_count = accumulator.chain_count
-    new_count = old_count + batch_count
+    # Counts in older persisted accumulators are floating point. Resume them
+    # in integer coordinates so a single draw still increments a large count.
+    old_count = accumulator.chain_count.astype(accumulator.n_samples.dtype)
+    new_count = old_count + n_batch
     safe_count = jnp.maximum(new_count, 1.0)
     delta = batch_mean - accumulator.chain_mean
-    chain_mean = accumulator.chain_mean + delta * (batch_count / safe_count)
+    chain_mean = accumulator.chain_mean + delta * (n_batch / safe_count)
     chain_m2 = (
         accumulator.chain_m2
         + batch_m2
-        + jnp.abs(delta) ** 2 * (old_count * batch_count / safe_count)
+        + jnp.abs(delta) ** 2 * ((old_count / safe_count) * n_batch)
     )
     return accumulator.replace(
         chain_count=new_count,
-        chain_mean=chain_mean.astype(accumulator.chain_mean.dtype),
+        chain_mean=chain_mean.astype(mean_dtype),
         chain_m2=chain_m2,
         n_samples=accumulator.n_samples + matrix.size,
     )

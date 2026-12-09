@@ -17,12 +17,18 @@
 
 from __future__ import annotations
 
+from math import prod
 from typing import Any
 
 import jax.numpy as jnp
 
 import jax
 from neuralqx.utils.errors import NeuralqxValueError
+
+
+def _moment_dtype(*values):
+    """Use at least float32 for sums while retaining higher and complex precision."""
+    return jnp.promote_types(jnp.result_type(*values, 0.0), jnp.float32)
 
 
 def as_chain_matrix(values: Any, *, chain_axis: int | None = 0) -> jax.Array:
@@ -45,7 +51,7 @@ def as_chain_matrix(values: Any, *, chain_axis: int | None = 0) -> jax.Array:
             f"chain_axis={chain_axis} is invalid for shape {arr.shape}."
         )
     arr = jnp.moveaxis(arr, axis, 0)
-    return arr.reshape((arr.shape[0], -1))
+    return arr.reshape((arr.shape[0], prod(arr.shape[1:])))
 
 
 def flattened_sample_count(values: Any) -> int:
