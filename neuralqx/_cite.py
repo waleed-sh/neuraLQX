@@ -14,8 +14,7 @@
 
 from __future__ import annotations
 
-from typing import Dict
-from typing import FrozenSet
+from typing import ClassVar
 
 from neuralqx.utils.errors import NeuralqxAttributeError
 
@@ -32,14 +31,9 @@ class _Citation:
         (or any combination of the above)
     """
 
-    __slots__ = (
-        "netket",
-        "jax",
-        "flax",
-        "_keys",
-    )
+    __slots__ = ("_keys",)
 
-    _ENTRIES: Dict[str, str] = {
+    _ENTRIES: ClassVar[dict[str, str]] = {
         "neuralqx": r"""
 @software{neuralqx2026github,
   author = {Sherif, Waleed},
@@ -87,24 +81,28 @@ class _Citation:
 """.strip(),
     }
 
-    _GROUPS: Dict[str, FrozenSet[str]] = {
+    _GROUPS: ClassVar[dict[str, frozenset[str]]] = {
         "netket": frozenset({"netket2", "netket3"}),
         "jax": frozenset({"jax"}),
         "flax": frozenset({"flax"}),
-        "all": frozenset({"neuralqx", "netket2", "netket3", "mpi", "jax", "flax"}),
+        "all": frozenset(_ENTRIES),
     }
 
-    def __init__(self, keys: FrozenSet[str] | None = None):
+    def __init__(self, keys: frozenset[str] | None = None):
         # always include neuraLQX by default
-        self._keys: FrozenSet[str] = keys or frozenset({"neuralqx"})
+        self._keys: frozenset[str] = keys or frozenset({"neuralqx"})
 
-    def __getattr__(self, name: str) -> "_Citation":
+    def __getattr__(self, name: str) -> _Citation:
         """Attribute chaining adds citation groups."""
         if name not in self._GROUPS:
             raise NeuralqxAttributeError(f"No such citation group: '{name}'")
 
         new_keys = self._keys | self._GROUPS[name]
         return _Citation(new_keys)
+
+    def __dir__(self) -> list[str]:
+        """Include selectable groups in interactive completion."""
+        return sorted(set(super().__dir__()) | self._GROUPS.keys())
 
     def __repr__(self) -> str:
         """Render BibTeX entries in a stable, deterministic order."""
