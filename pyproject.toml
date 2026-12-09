@@ -170,21 +170,26 @@ filterwarnings = [
 
 [tool.coverage.run]
 branch = true
-# Enrol each subpackage here when its replacement scientific suite is ready.
-source = [
-    "neuralqx/graph",
-    "neuralqx/hilbert",
-    "neuralqx/operator",
-    "neuralqx/sampler",
-    "neuralqx/optimizer",
-    "neuralqx/nn",
-    "neuralqx/lqx",
-    "neuralqx/callbacks",
-]
+source = ["neuralqx"]
 parallel = true
 relative_files = true
 
 [tool.coverage.report]
+# One pattern per enrolled package or standalone module. Measuring the source
+# directory also discovers unexecuted files without importing neuralqx at startup.
+include = [
+    "neuralqx/graph/*",
+    "neuralqx/hilbert/*",
+    "neuralqx/operator/*",
+    "neuralqx/sampler/*",
+    "neuralqx/optimizer/*",
+    "neuralqx/nn/*",
+    "neuralqx/lqx/*",
+    "neuralqx/callbacks/*",
+    "neuralqx/jax/*",
+    "neuralqx/driver/*",
+    "neuralqx/_cite.py",
+]
 fail_under = 93
 precision = 2
 show_missing = true
