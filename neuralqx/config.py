@@ -58,6 +58,7 @@ class ReadOnlyDict(dict[str, Any]):
 
     __setitem__ = _readonly
     __delitem__ = _readonly
+    __ior__ = _readonly
     clear = _readonly
     pop = _readonly
     popitem = _readonly
@@ -242,14 +243,18 @@ def parse_int(value: Any) -> int:
         Parsed integer.
 
     Raises:
-        ConfigValidationError: If conversion fails or value is a boolean.
+        ConfigValidationError: If the value is boolean, nonintegral or cannot
+            be converted to an integer.
     """
     if isinstance(value, bool):
         raise ConfigValidationError("Boolean values are not valid integers here.")
     try:
-        return int(value)
-    except (TypeError, ValueError) as exc:
+        parsed = int(value)
+    except (TypeError, ValueError, OverflowError) as exc:
         raise ConfigValidationError(f"Cannot parse int from value {value!r}.") from exc
+    if not isinstance(value, (str, bytes, bytearray)) and parsed != value:
+        raise ConfigValidationError(f"Expected an integral value, got {value!r}.")
+    return parsed
 
 
 def parse_float(value: Any) -> float:
@@ -697,7 +702,7 @@ class ConfigManager:
                     f"Option '{option.name}' is already registered."
                 )
             canonical_default = option.parse(option.default)
-            if canonical_default != option.default:
+            if canonical_default is not option.default:
                 option = replace(option, default=canonical_default)
 
             state: _OptionState[Any] = _OptionState(spec=option)
