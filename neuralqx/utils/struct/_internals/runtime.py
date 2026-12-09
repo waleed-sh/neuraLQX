@@ -186,6 +186,9 @@ def call_configured_callable(
     value: Any = MISSING,
 ) -> Any:
     """Call converter/validator/derive hooks supporting ergonomic signatures."""
+    if isinstance(fn, np.ufunc) and fn.nin == 1:
+        # A ufunc's optional second positional argument is an output buffer.
+        return fn(obj if value is MISSING else value)
     try:
         sig = inspect.signature(fn)
     except (TypeError, ValueError):
@@ -239,6 +242,13 @@ def run_validators(spec: FieldSpec, obj: Any, value: Any) -> None:
     """Run validators for one field value."""
     for validator in spec.validators:
         result = call_configured_callable(validator, obj=obj, value=value)
+        if (
+            isinstance(result, (np.bool_, np.ndarray, jax.Array))
+            and not isinstance(result, jax.core.Tracer)
+            and result.shape == ()
+            and result.dtype == np.bool_
+        ):
+            result = bool(result)
         if result is False:
             raise ValidationError(f"Validation failed for field {spec.name!r}.")
 
@@ -482,41 +492,28 @@ def tree_flatten_factory(
         name for name, spec in specs.items() if spec.kind is FieldKind.OPAQUE
     )
 
+    def auxiliary(obj: Any) -> tuple:
+        # Unflatten recomputes derived fields. Preserve a deferred marker while
+        # staging an output instead of forcing a host calculation on a tracer.
+        def value(name: str) -> Any:
+            if specs[name].is_derived:
+                return object.__getattribute__(obj, name)
+            return getattr(obj, name)
+
+        static_vals = tuple(value(name) for name in static_names)
+        for name, item in zip(static_names, static_vals, strict=True):
+            ensure_valid_static_value(name, item)
+        opaque_vals = tuple(OpaqueRef(value(name)) for name in opaque_names)
+        return node_names, static_names, opaque_names, static_vals, opaque_vals
+
     def flatten_with_keys(obj: Any) -> tuple[list[tuple[Any, Any]], Any]:
         nodes = [
             (jax.tree_util.GetAttrKey(name), getattr(obj, name)) for name in node_names
         ]
-        static_vals = []
-        for name in static_names:
-            value = getattr(obj, name)
-            ensure_valid_static_value(name, value)
-            static_vals.append(value)
-        opaque_vals = [OpaqueRef(getattr(obj, name)) for name in opaque_names]
-        aux = (
-            node_names,
-            static_names,
-            opaque_names,
-            tuple(static_vals),
-            tuple(opaque_vals),
-        )
-        return nodes, aux
+        return nodes, auxiliary(obj)
 
     def flatten(obj: Any) -> tuple[list[Any], Any]:
-        nodes = [getattr(obj, name) for name in node_names]
-        static_vals = []
-        for name in static_names:
-            value = getattr(obj, name)
-            ensure_valid_static_value(name, value)
-            static_vals.append(value)
-        opaque_vals = [OpaqueRef(getattr(obj, name)) for name in opaque_names]
-        aux = (
-            node_names,
-            static_names,
-            opaque_names,
-            tuple(static_vals),
-            tuple(opaque_vals),
-        )
-        return nodes, aux
+        return [getattr(obj, name) for name in node_names], auxiliary(obj)
 
     def unflatten(aux: Any, nodes: list[Any]) -> Any:
         node_names_, static_names_, opaque_names_, static_vals, opaque_vals = aux

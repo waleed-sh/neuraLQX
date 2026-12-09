@@ -273,6 +273,16 @@ class ArrayStore:
             ) from exc
         if not (jax.dtypes.issubdtype(dtype, np.number) or dtype == np.dtype(bool)):
             raise SerializationError(f"Cannot store non-numeric array dtype {dtype}.")
+        if (
+            self.materialize
+            and isinstance(arr, jax.Array)
+            and not arr.is_fully_addressable
+            and not arr.is_fully_replicated
+        ):
+            raise SerializationError(
+                "A local state dict cannot read shards on other processes. "
+                "Call export on every process to save this array."
+            )
         self.arrays[name] = np.asarray(arr) if self.materialize else arr
         return {
             "__kind__": "array",
@@ -329,7 +339,11 @@ def encode_value(value: Any, store: ArrayStore) -> Any:
         return {
             "__kind__": "numpy-scalar",
             "dtype": str(value.dtype),
-            "value": value.item(),
+            # NumPy parses its round-trippable complex scalar text in the
+            # recorded dtype. This also keeps version-one manifests JSON-safe.
+            "value": (
+                str(value) if isinstance(value, np.complexfloating) else value.item()
+            ),
         }
     if value is None or isinstance(value, (bool, int, float, str)):
         return value
