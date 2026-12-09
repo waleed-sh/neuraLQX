@@ -45,6 +45,8 @@ jobs:
     name: CPU / ${{ matrix.os }} / Python ${{ matrix.python }} / x64 ${{ matrix.x64 }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
+    outputs:
+      configurations: ${{ steps.measure.outputs.configurations }}
     strategy:
       fail-fast: false
       matrix:
@@ -105,11 +107,14 @@ jobs:
           python -m coverage run --parallel-mode -m pytest tests/sharding -m multidevice \
             -k all_three_axes --hypothesis-profile=nqx-ci --junitxml=test-results/three-axis.xml
       - name: Run scientific and execution tests
+        id: measure
         run: |
           python -m coverage combine
           python -m pytest -n 2 -m "not distributed" --hypothesis-profile=nqx-ci \
-            --junitxml=test-results/junit.xml --cov --cov-append --cov-report=term-missing \
+            --junitxml=test-results/junit.xml --cov=neuralqx --cov-append --cov-report=term-missing \
             --cov-report=xml:test-results/coverage.xml --cov-report=json:test-results/coverage.json
+          cp .coverage "test-results/x64-${{ matrix.x64 }}.coverage"
+          echo "configurations=${{ strategy.job-total }}" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -168,6 +173,34 @@ jobs:
           CPU_RESULT: ${{ needs.cpu.result }}
           DISTRIBUTED_RESULT: ${{ needs.distributed.result }}
         run: test "$CPU_RESULT" = success && test "$DISTRIBUTED_RESULT" = success
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install 'coverage[toml]>=7.6'
+      - uses: actions/download-artifact@v8
+        with:
+          path: test-results/jobs
+      - name: Check both coverage floors for each CPU configuration and its ranks
+        env:
+          CPU_CONFIGURATIONS: ${{ needs.cpu.outputs.configurations }}
+          PYTHONPATH: ${{ github.workspace }}
+        shell: python
+        run: |
+          import os
+          from pathlib import Path
+          from tests.infrastructure import check_job_coverage
+
+          passed = check_job_coverage(
+              Path("test-results/jobs"), Path("test-results/combined"),
+              jobs=int(os.environ["CPU_CONFIGURATIONS"]), project=Path.cwd(),
+          )
+          raise SystemExit(0 if passed else 1)
+      - uses: actions/upload-artifact@v7
+        if: always() && hashFiles('test-results/combined/*.json') != ''
+        with:
+          name: combined-coverage
+          path: test-results/combined/
 
   accelerator:
     name: JAX / ${{ inputs.accelerator }}
