@@ -29,6 +29,8 @@ def as_prng_key(key: Key | None = None) -> jax.Array:
     if key is None:
         return jax.random.key(0)
     if isinstance(key, jax.Array):
+        if key.ndim == 0 and not jax.dtypes.issubdtype(key.dtype, jax.dtypes.prng_key):
+            return jax.random.key(key)
         return key
     if isinstance(key, np.ndarray):
         if key.shape == ():

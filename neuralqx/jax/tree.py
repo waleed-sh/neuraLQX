@@ -19,8 +19,9 @@ from __future__ import annotations
 
 from typing import Any
 
-import jax
 import jax.numpy as jnp
+
+import jax
 
 
 def tree_conj(tree: Any) -> Any:
@@ -32,7 +33,7 @@ def tree_axpy(a: Any, x: Any, y: Any) -> Any:
     """Return ``a * x + y`` leafwise."""
 
     def axpy_leaf(x_leaf: Any, y_leaf: Any) -> Any:
-        dtype = jnp.result_type(jnp.asarray(x_leaf), jnp.asarray(y_leaf))
+        dtype = jnp.result_type(a, x_leaf, y_leaf)
         return jnp.asarray(a, dtype=dtype) * x_leaf + y_leaf
 
     return jax.tree_util.tree_map(axpy_leaf, x, y)
