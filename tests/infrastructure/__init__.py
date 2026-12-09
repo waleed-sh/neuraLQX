@@ -41,10 +41,10 @@ def check_coverage(report, roots, minimum, *, project):
         raise ValueError("A branch coverage report is required")
     passed = True
     for root in roots:
-        paths = sorted(
-            path.relative_to(project).as_posix()
-            for path in (project / root).rglob("*.py")
-        )
+        root = root.removesuffix("/*")
+        source = project / root
+        sources = [source] if source.is_file() else source.rglob("*.py")
+        paths = sorted(path.relative_to(project).as_posix() for path in sources)
         missing = set(paths).difference(report["files"])
         if not paths or missing:
             raise ValueError(

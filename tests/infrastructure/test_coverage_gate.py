@@ -72,6 +72,21 @@ def test_new_source_file_missing_from_measurement_fails_the_gate(tmp_path):
         check_coverage(report, ["graph"], 93, project=tmp_path)
 
 
+def test_standalone_module_and_package_each_have_an_independent_floor(tmp_path):
+    files = measured_file(tmp_path, "driver", statements=(100, 100), branches=(50, 50))
+    (tmp_path / "cite.py").touch()
+    files["cite.py"] = {
+        "summary": dict(
+            covered_lines=2, num_statements=2, covered_branches=1, num_branches=2
+        )
+    }
+    report = {"meta": {"branch_coverage": True}, "files": files}
+    assert not check_coverage(report, ["driver/*", "cite.py"], 93, project=tmp_path)
+    del files["cite.py"]
+    with pytest.raises(ValueError, match=r"cite\.py"):
+        check_coverage(report, ["cite.py"], 93, project=tmp_path)
+
+
 def test_gate_rejects_line_only_reports(tmp_path):
     with pytest.raises(ValueError, match="branch coverage"):
         check_coverage(

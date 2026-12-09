@@ -28,7 +28,7 @@ from .infrastructure import measured_report
 os.environ.setdefault("MPLBACKEND", "Agg")
 settings.register_profile("nqx-ci", derandomize=True, max_examples=300, deadline=None)
 settings.register_profile(
-    "nqx-extended", max_examples=1000, deadline=None, print_blob=True
+    "nqx-extended", derandomize=False, max_examples=1000, deadline=None, print_blob=True
 )
 
 
@@ -82,7 +82,7 @@ def pytest_sessionfinish(session, exitstatus):
             minimum = coverage.get_option("report:fail_under")
         passed = check_coverage(
             measured_report(coverage, config.getoption("--cov-report")),
-            coverage.get_option("run:source"),
+            coverage.get_option("report:include") or coverage.get_option("run:source"),
             minimum,
             project=config.rootpath,
         )
