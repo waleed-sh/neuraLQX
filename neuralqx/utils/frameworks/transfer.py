@@ -97,9 +97,8 @@ def _place_like(value, template):
     sharding = getattr(template, "sharding", None)
     if sharding is not None:
         if sharding.is_fully_addressable and not value.is_fully_addressable:
-            from jax.experimental import multihost_utils
-
             from jax.sharding import Mesh
+            from jax.sharding import NamedSharding
             from jax.sharding import PartitionSpec
 
             mesh = getattr(value.sharding, "mesh", None)
@@ -109,9 +108,11 @@ def _place_like(value, template):
                     key=lambda device: (device.process_index, device.id),
                 )
                 mesh = Mesh(np.asarray(devices), ("weight_transfer",))
-            value = multihost_utils.global_array_to_host_local_array(
-                value, mesh, PartitionSpec()
-            )
+            # A tensor group may interleave processes. Replicate on the donor
+            # mesh before selecting a complete, locally addressable buffer.
+            if not value.is_fully_replicated:
+                value = place_global_array(value, NamedSharding(mesh, PartitionSpec()))
+            value = value.addressable_shards[0].data
         value = place_global_array(value, sharding)
     weak_type = getattr(template, "weak_type", None)
     if weak_type is None:
