@@ -44,7 +44,8 @@ def normalize_log_value(value: Any) -> Any:
     if _is_jax_array(value):
         return _array_to_host_value(jax.device_get(value))
     if isinstance(value, np.ndarray):
-        return _array_to_host_value(value)
+        # A caller may reuse a measurement buffer at the next driver step.
+        return value.item() if value.ndim == 0 else value.copy()
     if hasattr(value, "tolist"):
         try:
             listed = value.tolist()

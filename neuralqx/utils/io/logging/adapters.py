@@ -39,8 +39,7 @@ class CallableLogger(AbstractLogger):
     ) -> None:
         self.fn = fn
         self.log_on_all_processes = bool(log_on_all_processes)
-        self._passes_driver = _accepts_driver_keyword(fn)
-        self._n_positional = _accepted_positional_count(fn)
+        self._positions, self._passes_driver = _call_layout(fn)
 
     def __call__(
         self,
@@ -52,7 +51,8 @@ class CallableLogger(AbstractLogger):
     ) -> None:
         if not self.is_active_process:
             return
-        args = (step, item, variational_state)[: self._n_positional]
+        values = (step, item, variational_state, driver)
+        args = tuple(values[index] for index in self._positions)
         if self._passes_driver:
             self.fn(*args, driver=driver)
         else:
@@ -66,9 +66,7 @@ class LoggerList(AbstractLogger):
 
     def __init__(self, loggers: Iterable[Any]) -> None:
         self.loggers = tuple(
-            logger
-            for logger in (as_logger(item) for item in loggers)
-            if logger is not None
+            logger for logger in (as_logger(item) for item in loggers) if logger is not None
         )
 
     def __bool__(self) -> bool:
@@ -113,33 +111,32 @@ def as_logger(logger: Any) -> AbstractLogger | None:
     raise NeuralqxTypeError(f"Invalid logger object {logger!r}.")
 
 
-def _accepts_driver_keyword(fn: LoggerCallable) -> bool:
+def _call_layout(fn: LoggerCallable) -> tuple[tuple[int, ...], bool]:
+    """Bind step, record, state and driver once, including positional-only callbacks."""
     try:
-        signature = inspect.signature(fn)
+        parameters = inspect.signature(fn).parameters.values()
     except (TypeError, ValueError):
-        return False
-    parameters = signature.parameters
-    return any(
-        parameter.kind is inspect.Parameter.VAR_KEYWORD or name == "driver"
-        for name, parameter in parameters.items()
-    )
+        return (0, 1, 2), False
 
-
-def _accepted_positional_count(fn: LoggerCallable) -> int:
-    try:
-        signature = inspect.signature(fn)
-    except (TypeError, ValueError):
-        return 3
-    positional = 0
-    for parameter in signature.parameters.values():
-        if parameter.kind is inspect.Parameter.VAR_POSITIONAL:
-            return 3
-        if parameter.kind in (
-            inspect.Parameter.POSITIONAL_ONLY,
-            inspect.Parameter.POSITIONAL_OR_KEYWORD,
-        ):
-            positional += 1
-    return max(2, min(3, positional))
+    ordinary = iter((0, 1, 2))
+    positions = []
+    positional_driver = False
+    keyword_driver = False
+    for parameter in parameters:
+        if parameter.kind in (parameter.POSITIONAL_ONLY, parameter.POSITIONAL_OR_KEYWORD):
+            if parameter.name == "driver":
+                if parameter.kind is parameter.POSITIONAL_OR_KEYWORD:
+                    keyword_driver = True
+                    break
+                positions.append(3)
+                positional_driver = True
+            elif (index := next(ordinary, None)) is not None:
+                positions.append(index)
+        elif parameter.kind is parameter.VAR_POSITIONAL:
+            positions.extend(ordinary)
+        elif parameter.kind is parameter.VAR_KEYWORD or parameter.name == "driver":
+            keyword_driver = True
+    return tuple(positions), keyword_driver and not positional_driver
 
 
 __all__ = ["CallableLogger", "LoggerCallable", "LoggerList", "as_logger"]
