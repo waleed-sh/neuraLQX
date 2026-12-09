@@ -69,7 +69,7 @@ def resolve_differentiation_mode(
         if params_are_complex and holomorphic is None and warn:
             warnings.warn(
                 "Complex-output model with complex parameters was not declared "
-                "holomorphic, using non-holomorphic real-coordinate mode. Pass "
+                "holomorphic; using non-holomorphic real-coordinate mode. Pass "
                 "holomorphic=True to use holomorphic calculus, or mode='complex' "
                 "to silence this warning.",
                 HolomorphicUndeclaredWarning,
@@ -80,7 +80,8 @@ def resolve_differentiation_mode(
 
 
 def _validate_holomorphic(parameters: Any, apply: Callable[[Any], Any]) -> None:
-    if not tree_any_complex(parameters):
+    leaves = jax.tree_util.tree_leaves(parameters)
+    if not leaves or not all(jnp.iscomplexobj(leaf) for leaf in leaves):
         raise NeuralqxValueError(
             "holomorphic=True/mode='holomorphic' requires complex parameters."
         )

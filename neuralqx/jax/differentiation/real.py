@@ -53,9 +53,14 @@ def split_tree_to_real(tree: Any) -> tuple[Any, Callable[[Any], Any]]:
             real_leaves.append(leaf)
 
     real_tree = tuple(real_leaves)
+    coordinate_count = len(real_leaves)
 
     def reassemble(real_value: Any) -> Any:
         values = list(jax.tree_util.tree_leaves(real_value))
+        if len(values) != coordinate_count:
+            raise NeuralqxValueError(
+                "Real-coordinate pytree has incompatible structure."
+            )
         rebuilt: list[Any] = []
         index = 0
         for spec in specs:
@@ -65,10 +70,6 @@ def split_tree_to_real(tree: Any) -> tuple[Any, Callable[[Any], Any]]:
             else:
                 rebuilt.append(values[index])
                 index += 1
-        if index != len(values):
-            raise NeuralqxValueError(
-                "Real-coordinate pytree has incompatible structure."
-            )
         return jax.tree_util.tree_unflatten(treedef, rebuilt)
 
     return real_tree, reassemble
