@@ -55,10 +55,10 @@ def _apply_batched_chunked(
     padded_size = n_chunks * chunk_size
     pad = padded_size - n_states
     if pad:
-        fill = jnp.broadcast_to(states[-1:, :], (pad, states.shape[1]))
+        fill = jnp.broadcast_to(states[-1:], (pad, *states.shape[1:]))
         states = jnp.concatenate((states, fill), axis=0)
 
-    chunks = states.reshape((n_chunks, chunk_size, states.shape[1]))
+    chunks = states.reshape((n_chunks, chunk_size, *states.shape[1:]))
     # Chunking the forward call alone does not bound reverse-mode memory:
     # without rematerialization, map's VJP retains every chunk's activations.
     # Recompute one chunk during its pullback instead of retaining the network
