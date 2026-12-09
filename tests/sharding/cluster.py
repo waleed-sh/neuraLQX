@@ -36,6 +36,11 @@ def initialize_cpu_rank(address, rank, count):
         initialization_timeout=40,
         heartbeat_timeout_seconds=25,
     )
+    configure_cpu_collectives()
+
+
+def configure_cpu_collectives():
+    """Use loopback for Gloo when the local hostname has no network address."""
     try:
         socket.getaddrinfo(
             socket.gethostname(), None, socket.AF_INET, socket.SOCK_STREAM
