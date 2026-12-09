@@ -30,6 +30,7 @@ from neuralqx.operator.wrappers import PenaltyCost
 from neuralqx.operator.wrappers import penalty_local_value_coefficients
 from neuralqx.profile._instrumentation import instrument
 from neuralqx.profile._instrumentation import operator_region
+from neuralqx.sampler.importance.measure import WeightedLocalEstimators
 from neuralqx.utils.errors import NeuralqxNotImplementedError
 from neuralqx.utils.typing import EstimatorRule
 
@@ -58,7 +59,7 @@ def local_estimators(
     operator_streaming_chunk_size: int | None = None,
     operator_chunk_size: int | None = None,
     connection_deduplication: bool | None = None,
-) -> LocalEstimators:
+) -> LocalEstimators | WeightedLocalEstimators:
     """Compute per-sample local estimators for ``operator`` on ``vstate``."""
     if samples is None:
         samples = vstate.samples
@@ -216,7 +217,7 @@ def _penalty_local_estimator_kernel(
     penalty: PenaltyCost,
     samples: Any,
     options: LocalEstimatorOptions,
-) -> LocalEstimators:
+) -> LocalEstimators | WeightedLocalEstimators:
     parent = local_estimators(
         vstate,
         penalty.cost_operator,
@@ -225,8 +226,6 @@ def _penalty_local_estimator_kernel(
     )
     parent_stats = parent.to_stats()
     scale, shift = penalty_local_value_coefficients(penalty, parent_stats.mean)
-    from neuralqx.sampler.importance import WeightedLocalEstimators
-
     if isinstance(parent, WeightedLocalEstimators):
         return WeightedLocalEstimators(
             jnp.asarray(scale) * parent.numerator

@@ -31,6 +31,7 @@ from neuralqx.operator import DiscreteOperator
 from neuralqx.operator import Squared
 from neuralqx.operator.embedding import contains_residual
 from neuralqx.operator.wrappers import PenaltyCost
+from neuralqx.profile._instrumentation import instrument
 from neuralqx.utils.errors import NeuralqxTypeError
 from neuralqx.utils.errors import NeuralqxValueError
 from neuralqx.vqs.estimators import LocalEstimatorOptions
@@ -47,6 +48,7 @@ from neuralqx.vqs.estimators.utils import validate_operator_hilbert
 from .penalties import penalty_expect_and_forces
 
 
+@instrument("gradient.covariance", detail="detailed", category="neuralqx.gradient")
 def expect_and_forces(
     vstate: Any,
     operator: Any,
@@ -216,6 +218,9 @@ def _expect_and_forces_from_connections_kernel(
     return stats, forces
 
 
+@instrument(
+    "gradient.centered_pullback", detail="detailed", category="neuralqx.gradient"
+)
 def forces_from_local_values(
     vstate: Any,
     samples: Any,
@@ -243,6 +248,7 @@ def forces_from_local_values(
     )
 
 
+@instrument("gradient.pullback", detail="detailed", category="neuralqx.gradient")
 def forces_from_cotangent(
     vstate: Any,
     samples: Any,
@@ -278,18 +284,19 @@ def _forces_from_local_values_kernel(
     mean: Any,
     chunk_size: int | None,
 ) -> Any:
-    centered = flat_values - mean
-    n_samples = jnp.asarray(flat_values.shape[0], dtype=jnp.result_type(centered))
-    cotangent = jnp.conjugate(centered) / n_samples
-    return _forces_from_cotangent_kernel(
-        apply_variables,
-        merge_variables,
-        parameters,
-        model_state,
-        flat_samples,
-        cotangent,
-        chunk_size,
-    )
+    with jax.named_scope("gradient.center_cotangent"):
+        centered = flat_values - mean
+        n_samples = jnp.asarray(flat_values.shape[0], dtype=jnp.result_type(centered))
+        cotangent = jnp.conjugate(centered) / n_samples
+        return _forces_from_cotangent_kernel(
+            apply_variables,
+            merge_variables,
+            parameters,
+            model_state,
+            flat_samples,
+            cotangent,
+            chunk_size,
+        )
 
 
 @partial(
@@ -308,15 +315,37 @@ def _forces_from_cotangent_kernel(
 
     def logpsi_params(params):
         variables = merge_variables(params, model_state)
-        return apply_batched(
+        logs = apply_batched(
             apply_variables,
             variables,
             flat_samples,
             chunk_size=chunk_size,
         )
+        # A real wavefunction can have complex local energies. Embed its logs
+        # in the complex output space before taking the pullback. This keeps
+        # the two real parameter coordinates independent on complex leaves.
+        if jnp.iscomplexobj(cotangent) and not jnp.iscomplexobj(logs):
+            return logs.astype(jnp.result_type(logs, cotangent))
+        return logs
 
-    _logpsi, pullback = neuralqx_vjp(logpsi_params, parameters, conjugate=True)
-    return pullback(cotangent)[0]
+    with jax.named_scope("gradient.forward_linearize"):
+        logpsi, pullback = neuralqx_vjp(logpsi_params, parameters, conjugate=True)
+    with jax.named_scope("gradient.backward_pullback"):
+        force = pullback(cotangent)[0]
+        kinds = {jnp.iscomplexobj(p) for p in jax.tree.leaves(parameters)}
+        if jnp.iscomplexobj(logpsi) and kinds == {False, True}:
+            # JAX projects cotangents of real inputs onto the real axis. On a
+            # mixed tree the complex leaves already have both coordinates.
+            # Recover Im(conj(c J)) on each real leaf from Re(i c J).
+            quadrature = pullback(1j * cotangent)[0]
+
+            def complete_leaf(param, projected, imaginary):
+                if jnp.issubdtype(jnp.asarray(param).dtype, jnp.floating):
+                    return projected + 1j * imaginary
+                return projected
+
+            force = jax.tree.map(complete_leaf, parameters, force, quadrature)
+        return force
 
 
 @jax.jit
@@ -329,15 +358,17 @@ def force_to_grad(forces: Any, parameters: Any, *, machine_pow: Any = 2.0) -> An
     to select the full derivative when those conditions do not hold.
     """
 
-    def convert(force_leaf: Any, param_leaf: Any) -> Any:
-        force_arr = jnp.asarray(force_leaf)
-        param_arr = jnp.asarray(param_leaf)
-        scale = jnp.asarray(machine_pow, dtype=force_arr.dtype)
-        if jnp.iscomplexobj(param_arr):
-            return (scale * force_arr).astype(param_arr.dtype)
-        return jnp.real(scale * force_arr).astype(param_arr.dtype)
+    with jax.named_scope("gradient.convert_parameters"):
 
-    return jax.tree_util.tree_map(convert, forces, parameters)
+        def convert(force_leaf: Any, param_leaf: Any) -> Any:
+            force_arr = jnp.asarray(force_leaf)
+            param_arr = jnp.asarray(param_leaf)
+            scale = jnp.asarray(machine_pow, dtype=force_arr.dtype)
+            if jnp.iscomplexobj(param_arr):
+                return (scale * force_arr).astype(param_arr.dtype)
+            return jnp.real(scale * force_arr).astype(param_arr.dtype)
+
+        return jax.tree_util.tree_map(convert, forces, parameters)
 
 
 def can_use_covariance(operator: Any, *, machine_pow: Any = 2.0) -> bool:
