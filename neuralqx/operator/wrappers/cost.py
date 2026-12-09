@@ -86,14 +86,13 @@ class PenaltyCost(WrappedOperator):
 
     def expectation_value(self, parent_expectation: Any) -> jnp.ndarray:
         """Map ``<operator>`` to the penalty objective contribution."""
-        return (
-            jnp.asarray(self.factor, dtype=jnp.result_type(parent_expectation))
-            * parent_expectation
-        )
+        return jnp.asarray(self.factor) * parent_expectation
 
     def expectation_gradient(self, parent_expectation: Any) -> jnp.ndarray:
         """Return derivative with respect to the parent expectation."""
-        return jnp.asarray(self.factor, dtype=jnp.result_type(parent_expectation))
+        return jnp.asarray(
+            self.factor, dtype=jnp.result_type(self.factor, parent_expectation)
+        )
 
     def local_value_coefficients(
         self,
