@@ -18,6 +18,8 @@
 from __future__ import annotations
 
 from functools import partial
+from math import lcm
+from math import prod
 from typing import Any
 
 import jax.numpy as jnp
@@ -56,6 +58,10 @@ class MultiVMCDriver(AbstractVariationalDriver):
         if not states:
             raise NeuralqxValueError(
                 "MultiVMCDriver requires at least one variational state."
+            )
+        if len({id(state) for state in states}) != len(states):
+            raise NeuralqxValueError(
+                "MultiVMCDriver requires distinct variational state objects."
             )
         for state in states:
             validate_operator_hilbert(state, hamiltonian)
@@ -149,6 +155,7 @@ class MultiVMCDriver(AbstractVariationalDriver):
     def update_parameters(self, update: Any) -> None:
         """Apply each optimizer update while retaining state-indexed trace regions."""
         new_optimizer_states = []
+        new_parameters = []
         for idx, (state, state_update) in enumerate(
             zip(self.states, update, strict=True)
         ):
@@ -160,6 +167,10 @@ class MultiVMCDriver(AbstractVariationalDriver):
                     state_update,
                 )
             new_optimizer_states.append(opt_state)
+            new_parameters.append(parameters)
+        # A later state's optimizer can reject an update. Compute all proposals
+        # before committing the parameters and momentum histories together.
+        for state, parameters in zip(self.states, new_parameters, strict=True):
             state.parameters = parameters
         self.optimizer_states = new_optimizer_states
 
@@ -222,7 +233,10 @@ def fidelity_expect_and_grad_joint(state_i: Any, state_j: Any) -> tuple[Stats, A
     Returns:
         A pair containing overlap statistics and a gradient dictionary with
         keys ``i`` and ``j``. Error bars describe the ratio estimator's
-        influence values. Self-normalization introduces the usual finite-batch
+        influence values, grouped at joint chain boundaries. With unequal
+        chain lengths the final partial group contributes to the error bar,
+        and split R-hat is unavailable for that ragged layout.
+        Self-normalization introduces the usual finite-batch
         ratio bias for nonconstant weights. Ordinary Born batches recover the
         unweighted paired estimator and its gradient.
 
@@ -290,8 +304,8 @@ def _fidelity_expect_and_grad_joint_kernel(
     log_density_i: Any | None = None,
     log_density_j: Any | None = None,
 ) -> tuple[Stats, Any]:
-    flat_i, _shape_i = flatten_samples(sigma_i, hilbert_size)
-    flat_j, _shape_j = flatten_samples(sigma_j, hilbert_size)
+    flat_i, shape_i = flatten_samples(sigma_i, hilbert_size)
+    flat_j, shape_j = flatten_samples(sigma_j, hilbert_size)
     n_samples = min(flat_i.shape[0], flat_j.shape[0])
     if n_samples == 0:
         raise NeuralqxValueError(
@@ -346,6 +360,21 @@ def _fidelity_expect_and_grad_joint_kernel(
         objective_for_params, parameters, conjugate=True, has_aux=True
     )
     gradient = pullback(jnp.ones_like(objective))[0]
+    # Paired draws on either side of a boundary are independent only when
+    # both states begin a new chain there. The model still sees flat rows.
+    if len(shape_i) > 1 and len(shape_j) > 1:
+        group_size = lcm(prod(shape_i[1:]), prod(shape_j[1:]))
+        groups, tail = divmod(n_samples, group_size)
+        if not tail:
+            numerator = numerator.reshape((groups, group_size))
+            denominator = denominator.reshape((groups, group_size))
+        elif groups:
+            stats = WeightedLocalEstimators(numerator, denominator).to_stats()
+            centered = numerator - stats.mean * denominator
+            whole = centered[:-tail].reshape((groups, group_size)).sum(axis=1)
+            # Weight each independent group's influence by its actual draw count.
+            error = jnp.sqrt(jnp.sum(whole**2) + centered[-tail:].sum() ** 2)
+            return stats.replace(error_of_mean=error / denominator.sum()), gradient
     return WeightedLocalEstimators(numerator, denominator).to_stats(), gradient
 
 
