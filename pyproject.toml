@@ -192,6 +192,8 @@ include = [
     "neuralqx/vqs/*",
     "neuralqx/config.py",
     "neuralqx/_profile_config.py",
+    "neuralqx/profile/*",
+    "neuralqx/utils/*",
 ]
 fail_under = 93
 precision = 2
