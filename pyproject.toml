@@ -189,6 +189,9 @@ include = [
     "neuralqx/jax/*",
     "neuralqx/driver/*",
     "neuralqx/_cite.py",
+    "neuralqx/vqs/*",
+    "neuralqx/config.py",
+    "neuralqx/_profile_config.py",
 ]
 fail_under = 93
 precision = 2
