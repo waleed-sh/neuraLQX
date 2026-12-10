@@ -22,13 +22,13 @@ The [`Update`](../../../../api/public/neuralqx/operator/symbolic/index.md#neural
 | [`swap(i, j)`](../../../../api/public/neuralqx/operator/symbolic/index.md#neuralqx.operator.symbolic.swap) | Exchange two current labels | [Rearrangements](writes.md#exchange-and-cyclically-permute-values) |
 | [`permute(i, j, ...)`](../../../../api/public/neuralqx/operator/symbolic/index.md#neuralqx.operator.symbolic.permute) | Rotate labels through the listed coordinates | [Rearrangements](writes.md#exchange-and-cyclically-permute-values) |
 | [`affine(i, scale=..., bias=...)`](../../../../api/public/neuralqx/operator/symbolic/index.md#neuralqx.operator.symbolic.affine) | Multiply a current label and add an offset | [Affine updates](writes.md#affine-changes) |
-| [`scatter(indices, values)`](../../../../api/public/neuralqx/operator/symbolic/index.md#neuralqx.operator.symbolic.scatter) | Write expressions at fixed flat indices | [Multiple writes](writes.md#write-several-fixed-coordinates) |
+| [`scatter(indices, values)`](../../../../api/public/neuralqx/operator/symbolic/index.md#neuralqx.operator.symbolic.scatter) | Write expressions at fixed sites | [Multiple writes](writes.md#write-several-fixed-coordinates) |
 | [`Update.cond(...)`](../../../../api/public/neuralqx/operator/symbolic/index.md#neuralqx.operator.symbolic.Update.cond) | Choose between two update programs | [Conditional updates](chaining.md#choose-an-update-with-a-condition) |
 | [`update.invalidate(...)`](../../../../api/public/neuralqx/operator/symbolic/index.md#neuralqx.operator.symbolic.Update.invalidate) | Mark the emission as inactive | [Invalidation](chaining.md#omit-a-connection) |
 
 ## Specify a destination coordinate
 
-An update site reference can be an iterator label such as `"i"`, a selector such as `site("i")`, or an integer flat index such as `0`. An `AmplitudeExpr` can also compute an index, although state-dependent destination indices make analysis and generic adjoints more expensive. The expression must evaluate to a valid coordinate index, not a physical label.
+Pass graph edges and vertices directly as update destinations, for example `hop(left_edge, right_edge)` or `scatter([left_edge, right_edge], [0, 1])`. Use `site(edge, component=g)` for a particular scalar component. Iterator labels, selectors and integer flat indices are also accepted by the single-site and rearrangement updates. An `AmplitudeExpr` can also compute an index, although state-dependent destination indices make analysis and generic adjoints more expensive. The expression must evaluate to a valid coordinate index, not a physical label.
 
 For example, `shift("i", 1)` changes the coordinate bound to `i`. `shift(site("i").value, 1)` instead treats the stored value as a destination index. These are different operations. Prefer labels or fixed indices unless dynamic addressing is genuinely part of the model.
 

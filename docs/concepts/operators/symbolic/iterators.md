@@ -30,11 +30,11 @@ The methods below belong to [`SymbolicOperatorBuilder`](../../../api/public/neur
 
 The triplet and plaquette methods require explicit rows. Their names do not make the compiler search a graph for triangles or plaquettes. The general `for_each` supports any fixed tuple length, including one.
 
-## Use the Hilbert layout's indices
+## Use graph edges and vertices
 
-In neuraLQX, graph vertices and configuration sites are not interchangeable. For a scalar U(1) edge layout, the sites label edges. For a vector layout, one edge contributes several coordinates. An SU(2) spin network also stores intertwiner channels. Passing a list of graph endpoint pairs directly to an iterator is therefore usually incorrect.
+A single label binds one scalar site. Pass `graph.edges`, `graph.vertices`, or an incidence query such as `graph.edges_to(vertex)` directly to [`for_each`](../../../api/public/neuralqx/operator/symbolic/index.md#neuralqx.operator.symbolic.SymbolicDiscreteJaxOperator.for_each). The builder locates each entity in the operator's [Hilbert space layout](spaces.md). An edge or vertex with several components defaults to component zero. To iterate over another component, supply `site(edge, component=g)` for each edge in the domain.
 
-The following diagonal interaction couples consecutive edge coordinates along a two-edge path. Its single tuple `(0, 1)` refers to those coordinates, not the path's three vertices.
+For example, the signed flux at a vertex is the sum of incoming fluxes minus the sum of outgoing fluxes. A source has an empty incoming sum and a sink has an empty outgoing sum. The same definition covers both.
 
 ```python
 import jax.numpy as jnp
@@ -47,23 +47,26 @@ graph = nqx.graph.Graph(
     is_planar=True,
 )
 hilbert = nqx.hilbert.U1Hilbert(graph, cutoff=1)
-pairs = [(0, 1)]
 
-interaction = (
-    s.SymbolicOperatorBuilder(hilbert, "edge_correlation", hermitian=True)
-    .for_each(("left", "right"), over=pairs)
-    .emit(
-        matrix_element=s.site("left").value * s.site("right").value
+def gauss(vertex):
+    return (
+        s.SymbolicOperatorBuilder(hilbert, "Gauss", hermitian=True)
+        .for_each("incoming", over=graph.edges_to(vertex))
+        .emit(matrix_element=s.site("incoming").value)
+        .for_each("outgoing", over=graph.edges_from(vertex))
+        .emit(matrix_element=-s.site("outgoing").value)
+        .compile()
     )
-    .compile()
-)
-_, coefficients = interaction.get_conn_padded(
-    jnp.array([1, -1], dtype=hilbert.dtype)
-)
-np.testing.assert_allclose(coefficients, [-1])
+
+source = jnp.array([1, -1], dtype=hilbert.dtype)
+for vertex, expected in zip(graph.vertices, [-1, 2, -1], strict=True):
+    _, coefficients = gauss(vertex).get_conn_padded(source)
+    np.testing.assert_allclose(coefficients.sum(), expected)
 ```
 
-The row list is consumed during construction. Each row must contain one valid integer index for every label. Changing the geometry or layout requires constructing the corresponding new domain. For physical edge identifiers, use the space's [edge-to-site mapping](spaces.md), then form the tuples from those indices.
+With two labels, `for_each(("start", "end"), over=graph.edges)` binds the stored start and end vertices. This requires vertex degrees of freedom. To couple two edge degrees of freedom instead, supply rows of two edges, such as `[(first_edge, second_edge)]`.
+
+A graph loop supplies its edges in traversal order. Pass a triangle to `for_each_triplet`, a four-edge loop to `for_each_plaquette`, or a collection of equal-length loops to either method. A reversed traversal addresses the same keyed link. Supply the orientation sign explicitly when the physical operator distinguishes raising flux along a link from lowering flux against it. Integer rows remain available for operators defined directly on flat sites.
 
 ## Ordered pairs and repeated rows
 
@@ -80,13 +83,13 @@ Repeated rows are retained. Supplying `[(0, 1), (0, 1)]` adds the same interacti
 
 ## Global terms
 
-A global term has one visit and no bound site names. Use static indices in its updates and [`source_index`](../../../api/public/neuralqx/operator/symbolic/index.md#neuralqx.operator.symbolic.source_index) in its coefficient.
+A global term has one visit and no bound site names. Use fixed graph sites or flat indices in its updates and [`source_index`](../../../api/public/neuralqx/operator/symbolic/index.md#neuralqx.operator.symbolic.source_index) in its coefficient.
 
 ```python
 exchange = (
     s.SymbolicOperatorBuilder(hilbert, "exchange", hermitian=True)
     .globally()
-    .emit(s.swap(0, 1), matrix_element=1)
+    .emit(s.swap(*graph.edges), matrix_element=1)
     .compile()
 )
 targets, coefficients = exchange.get_conn_padded(

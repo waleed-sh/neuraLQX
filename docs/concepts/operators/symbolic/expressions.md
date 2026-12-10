@@ -50,7 +50,9 @@ np.testing.assert_allclose(coefficients, [3])
 
 This row has $q=1$, $q'=2$, and coefficient $q+q'=3$. A target selector belongs in the matrix element. It is not available as a way to inspect an intermediate update or to decide a source-based `where` condition. [Update chains](updates/chaining.md) explain how repeated changes to the same coordinate are evaluated.
 
-For a term without iterator labels, [`source_index(k)`](../../../api/public/neuralqx/operator/symbolic/index.md#neuralqx.operator.symbolic.source_index) reads the fixed flat coordinate $k$. [`target_index(k)`](../../../api/public/neuralqx/operator/symbolic/index.md#neuralqx.operator.symbolic.target_index) reads that coordinate in the completed target. These indices are part of the definition and must satisfy $0\le k<\texttt{hilbert.size}$.
+A fixed site can also be given directly. For example, `site(edge).value` reads the stored edge label and `emitted(edge, component=1).value` reads the second component after the update. The same references work inside predicates and coefficient callables.
+
+For a term without iterator labels, [`source_index(k)`](../../../api/public/neuralqx/operator/symbolic/index.md#neuralqx.operator.symbolic.source_index) reads the fixed flat coordinate $k$. [`target_index(k)`](../../../api/public/neuralqx/operator/symbolic/index.md#neuralqx.operator.symbolic.target_index) reads that coordinate in the completed target. Both functions also accept a graph edge, vertex or scalar layout coordinate. Integer indices must satisfy $0\le k<\texttt{hilbert.size}$.
 
 ## Arithmetic and mathematical functions
 
@@ -133,4 +135,4 @@ np.testing.assert_allclose(coefficients, [1])
 
 The context also provides `conj`, `abs_`, `neg`, `source_index`, `target_index`, and explicit comparison helpers. Its `sq_norm(*components)` computes $\sum_a c_a^2$, and `norm2` computes the square root of that sum. These are Euclidean norms for real components. For complex components, form $\sum_a c_a^*c_a$ or use absolute values explicitly.
 
-The `edge_value`, `emitted_edge_value`, `edge_components`, `edge_sq_norm`, and `edge_norm` helpers use the fixed indexing formula $gE+e$ for gauge copy $g$ and edge $e$. They are appropriate when the chosen layout has those consecutive gauge blocks. They do not inspect an arbitrary layout to discover where a physical quantity is stored. The [Hilbert space examples](spaces.md) show how to select coordinates using the actual space instead.
+The `edge_value`, `emitted_edge_value`, `edge_components`, `edge_sq_norm`, and `edge_norm` helpers take graph edges directly. Inside a builder callback, `ctx.edge_components(edge)` reads all components declared for that edge. When preparing an expression separately, use `ExpressionContext(hilbert)` or give an explicit component count. A graph site used directly as a coefficient or update value reads the source configuration, so `write(a, b)` copies the value at site `b` to site `a`. With an integer edge index, pass `n_edges_per_copy` for the regular gauge-block formula $gE+e$. The [Hilbert space examples](spaces.md) show how components enter a physical observable.

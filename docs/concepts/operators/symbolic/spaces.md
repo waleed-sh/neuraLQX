@@ -18,7 +18,7 @@ Use `hilbert.local_spaces[i]` for a coordinate's local domain and the layout met
 
 ## Select components through the layout
 
-The following observable measures the squared three-component charge on the first edge of a U(1)$^3$ space. It uses the layout to locate the components rather than assuming adjacent entries.
+The following observable measures the squared three-component charge on the first edge of a U(1)$^3$ space. Each fixed edge selector names the gauge component to read.
 
 ```python
 import jax.numpy as jnp
@@ -31,8 +31,8 @@ graph = nqx.graph.Graph(
     is_planar=True,
 )
 hilbert = nqx.hilbert.U1Hilbert(graph, cutoff=1, gauge_dimensions=3)
-sites = [hilbert.layout.edge_site(0, component=g) for g in range(3)]
-components = [s.source_index(i) for i in sites]
+edge = graph.edges[0]
+components = [s.site(edge, component=g).value for g in range(3)]
 ctx = s.ExpressionContext()
 
 charge_norm_squared = (
@@ -41,8 +41,7 @@ charge_norm_squared = (
     .emit(matrix_element=ctx.sq_norm(*components))
     .compile()
 )
-source = jnp.zeros(hilbert.size, dtype=hilbert.dtype)
-source = source.at[jnp.array(sites)].set(jnp.array([1, -1, 1]))
+source = hilbert.layout.flatten(edges=jnp.array([[1, -1, 1], [0, 0, 0]], dtype=hilbert.dtype))
 _, values = charge_norm_squared.get_conn_padded(source)
 np.testing.assert_allclose(values, [3])
 ```
@@ -51,17 +50,16 @@ Here the observable is $q_{0,0}^2+q_{0,1}^2+q_{0,2}^2$. [`ExpressionContext.sq_n
 
 ## SU(2) spins and intertwiner labels
 
-On a gauge invariant spin network, restrict an edge-spin observable to the edge sites. Do not include the trailing intertwiner channel coordinates simply because they are also integers.
+On a gauge invariant spin network, iterate over the graph edges to select their doubled spins. A vertex selector addresses a recoupling channel, for example `site(vertex, component=0)` for the first channel at a four-valent vertex. Do not include the trailing intertwiner channel coordinates simply because they are also integers.
 
 ```python
 from neuralqx.operator.prebuilt.su2 import AreaOperator
 
 spin_space = nqx.hilbert.SU2Hilbert(nqx.graph.K5Graph(), two_j_max=1)
-edge_rows = [(spin_space.layout.edge_site(e),) for e in range(spin_space.n_edges)]
 j = s.site("edge").value / 2
 area = (
     s.SymbolicOperatorBuilder(spin_space, "edge_area", hermitian=True)
-    .for_each(("edge",), over=edge_rows)
+    .for_each("edge", over=spin_space.graph.edges)
     .emit(matrix_element=(j * (j + 1)).sqrt())
     .compile()
 )
