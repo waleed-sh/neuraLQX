@@ -303,9 +303,6 @@ def test_builder_validation_errors_and_aliases():
     with pytest.raises(ValueError, match="has no emissions"):
         nkdsl.SymbolicDiscreteJaxOperator(hi, "e").for_each_site("i").build()
 
-    with pytest.raises(ValueError, match="over= must not be empty"):
-        nkdsl.SymbolicDiscreteJaxOperator(hi, "e").for_each(("i",), over=())
-
     with pytest.raises(ValueError, match="must have length"):
         nkdsl.SymbolicDiscreteJaxOperator(hi, "e").for_each(("i", "j"), over=((0,),))
 

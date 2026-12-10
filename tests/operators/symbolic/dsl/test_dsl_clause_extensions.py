@@ -256,10 +256,14 @@ def test_iterator_clause_return_validation_errors():
             return ("i",), ()
 
     register_iterator_clause(EmptyRowsIteratorClause, replace=True)
-    with pytest.raises(ValueError, match="at least one index tuple"):
-        nkdsl.SymbolicDiscreteJaxOperator(
-            _small_hi(), "x"
-        ).empty_rows_iterator_clause_test()
+    empty = (
+        nkdsl.SymbolicDiscreteJaxOperator(_small_hi(), "x")
+        .empty_rows_iterator_clause_test()
+        .emit(matrix_element=1)
+        .compile()
+    )
+    _, mels = empty.get_conn_padded(jnp.zeros(_small_hi().size, dtype=jnp.int32))
+    np.testing.assert_array_equal(mels, 0)
 
     class WrongArityIteratorClause(AbstractIteratorClause):
         clause_name = "wrong_arity_iterator_clause_test"

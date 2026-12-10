@@ -67,12 +67,13 @@ def test_local_connectivity_reconstructs_each_global_matrix_row(kind, axis, reve
             matrix = np.diag(2 * np.sqrt(spin * (spin + 1)))
     elif kind.startswith("symbolic"):
         h = fock_space(3)
-        n = s.source_index(0)
+        link = h.graph.edges[0]
+        n = s.source_index(link)
         op = (
             s.SymbolicOperatorBuilder(h, "lower")
             .globally()
             .where(n < 3)
-            .emit(s.shift(0, 1), matrix_element=(n + 1).sqrt())
+            .emit(s.shift(link, 1), matrix_element=(n + 1).sqrt())
             .compile()
         )
         matrix = np.diag(np.sqrt(np.arange(1, 4)), 1)
