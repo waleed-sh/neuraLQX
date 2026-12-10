@@ -66,7 +66,7 @@ class KBodyIteratorSpec:
 
     def _format_iterate_line(self, max_shown: int = 3) -> str:
         """Returns a compact readable description of the iteration domain."""
-        if not self.labels:
+        if not self.labels and self.index_sets == ((),):
             return "globally"
         n = len(self.index_sets)
         if len(self.labels) == 1:

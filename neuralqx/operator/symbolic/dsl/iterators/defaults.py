@@ -24,9 +24,10 @@ from typing import Any
 from neuralqx.hilbert import DiscreteHilbertSpace
 from neuralqx.operator.symbolic.dsl.iterators.abstractions import AbstractIteratorClause
 from neuralqx.operator.symbolic.dsl.iterators.registry import register_iterator_clause
+from neuralqx.operator.symbolic.dsl.iterators.types import IteratorDomain
+from neuralqx.operator.symbolic.dsl.iterators.types import coerce_iterator_spec
 from neuralqx.operator.symbolic.ir.term import KBodyIteratorSpec
 from neuralqx.utils.errors import NeuralqxTypeError
-from neuralqx.utils.errors import NeuralqxValueError
 
 
 class GloballyIteratorClause(AbstractIteratorClause):
@@ -143,37 +144,12 @@ class ForEachIteratorClause(AbstractIteratorClause):
     def build_iterator(
         self,
         hilbert: DiscreteHilbertSpace,
-        labels: Sequence[str],
+        labels: str | Sequence[str],
         *,
-        over: Sequence[Sequence[int]],
+        over: IteratorDomain,
     ) -> Any:
-        """
-        Builds an iterator from user-provided labels and static index rows.
-
-        Args:
-            hilbert: Builder Hilbert space (unused by this generic iterator).
-            labels: Iterator label sequence.
-            over: Static sequence of index rows.
-
-        Returns:
-            KBodyIteratorSpec: Iterator specification with normalized labels/rows.
-
-        Raises:
-            ValueError: If *over* is empty or row arity does not match labels.
-        """
-        del hilbert
-        labels_t = tuple(str(label) for label in labels)
-        k_arity = len(labels_t)
-        index_sets = tuple(tuple(int(idx) for idx in row) for row in over)
-        if not index_sets:
-            raise NeuralqxValueError("for_each: over= must not be empty.")
-        for row in index_sets:
-            if len(row) != k_arity:
-                raise NeuralqxValueError(
-                    f"for_each: each tuple in over= must have length {k_arity} "
-                    f"(one index per label); got length {len(row)}."
-                )
-        return KBodyIteratorSpec(labels=labels_t, index_sets=index_sets)
+        """Bind graph sites and flat indices to an ordered static domain."""
+        return coerce_iterator_spec((labels, over), hilbert=hilbert)
 
 
 class ForEachTripletIteratorClause(AbstractIteratorClause):
@@ -189,7 +165,7 @@ class ForEachTripletIteratorClause(AbstractIteratorClause):
         label_b: str,
         label_c: str,
         *,
-        over: Sequence[tuple[int, int, int]],
+        over: IteratorDomain,
     ) -> Any:
         """
         Builds a static triplet iterator by delegating to :class:`ForEachIteratorClause`.
@@ -225,7 +201,7 @@ class ForEachPlaquetteIteratorClause(AbstractIteratorClause):
         label_c: str,
         label_d: str,
         *,
-        over: Sequence[tuple[int, int, int, int]],
+        over: IteratorDomain,
     ) -> Any:
         """
         Builds a static plaquette iterator by delegating to :class:`ForEachIteratorClause`.

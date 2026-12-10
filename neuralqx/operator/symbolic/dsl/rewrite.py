@@ -78,16 +78,20 @@ raw per-branch output when needed.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any
 
+from neuralqx.operator.symbolic._sites import StaticSite
+from neuralqx.operator.symbolic._sites import static_address
 from neuralqx.operator.symbolic.dsl.selectors import SiteSelector
+from neuralqx.operator.symbolic.dsl.selectors import _fixed_address
 from neuralqx.operator.symbolic.ir.expressions import AmplitudeExpr
 from neuralqx.operator.symbolic.ir.expressions import coerce_amplitude_expr
 from neuralqx.operator.symbolic.ir.predicates import coerce_predicate_expr
 from neuralqx.operator.symbolic.ir.update import UpdateOp
 from neuralqx.operator.symbolic.ir.update import UpdateProgram
-from neuralqx.utils.errors import NeuralqxTypeError
 from neuralqx.utils.errors import NeuralqxValueError
+from neuralqx.utils.typing import Loop
 
 #
 #
@@ -95,27 +99,14 @@ from neuralqx.utils.errors import NeuralqxValueError
 
 
 def _site_ref_to_expr(ref: Any) -> AmplitudeExpr:
-    """
-    Converts a site reference to an AmplitudeExpr for the site *index*.
-
-    Accepts:
-        - ``str`` label  -> ``symbol("site:<label>:index")``
-        - :class:`SiteSelector` -> ``selector.index``
-        - ``int``         -> ``constant(float(idx))``
-        - :class:`AmplitudeExpr` -> used as-is
-    """
+    """Build the index operand for a fixed site, a label or a computed destination."""
     if isinstance(ref, str):
         return AmplitudeExpr.symbol(f"site:{ref}:index")
     if isinstance(ref, SiteSelector):
         return ref.as_site_ref()
-    if isinstance(ref, int):
-        return AmplitudeExpr.constant(float(ref))
     if isinstance(ref, AmplitudeExpr):
         return ref
-    raise NeuralqxTypeError(
-        f"site reference must be str, SiteSelector, int, or AmplitudeExpr; "
-        f"got {type(ref).__name__!r}."
-    )
+    return AmplitudeExpr(op="const", args=(static_address(ref, allow_negative=True),))
 
 
 #
@@ -156,7 +147,7 @@ class Update:
 
     def shift(
         self,
-        site_ref: str | SiteSelector | int | AmplitudeExpr,
+        site_ref: str | SiteSelector | StaticSite | AmplitudeExpr,
         delta: Any,
     ) -> Update:
         """
@@ -181,7 +172,7 @@ class Update:
 
     def shift_mod(
         self,
-        site_ref: str | SiteSelector | int | AmplitudeExpr,
+        site_ref: str | SiteSelector | StaticSite | AmplitudeExpr,
         delta: Any,
     ) -> Update:
         """
@@ -207,8 +198,8 @@ class Update:
 
     def hop(
         self,
-        src: str | SiteSelector | int | AmplitudeExpr,
-        dst: str | SiteSelector | int | AmplitudeExpr,
+        src: str | SiteSelector | StaticSite | AmplitudeExpr,
+        dst: str | SiteSelector | StaticSite | AmplitudeExpr,
         *,
         amount: Any = 1,
     ) -> Update:
@@ -232,7 +223,7 @@ class Update:
 
     def write(
         self,
-        site_ref: str | SiteSelector | int | AmplitudeExpr,
+        site_ref: str | SiteSelector | StaticSite | AmplitudeExpr,
         value: Any,
     ) -> Update:
         """
@@ -257,8 +248,8 @@ class Update:
 
     def swap(
         self,
-        site_a: str | SiteSelector | int | AmplitudeExpr,
-        site_b: str | SiteSelector | int | AmplitudeExpr,
+        site_a: str | SiteSelector | StaticSite | AmplitudeExpr,
+        site_b: str | SiteSelector | StaticSite | AmplitudeExpr,
     ) -> Update:
         """
         Appends ``x'[a], x'[b] = x[b], x[a]``.
@@ -282,7 +273,7 @@ class Update:
 
     def permute(
         self,
-        *site_refs: str | SiteSelector | int | AmplitudeExpr,
+        *site_refs: str | SiteSelector | StaticSite | AmplitudeExpr | Loop,
     ) -> Update:
         """
         Appends a **cyclic rotation** over K sites.
@@ -295,7 +286,7 @@ class Update:
         *before* any writes are applied, so the rotation is atomic.
 
         Args:
-            *site_refs: Two or more site references in rotation order.
+            *site_refs: Two or more sites in rotation order, or a graph loop.
 
         Returns:
             New ``Update`` with this operation appended.
@@ -303,6 +294,8 @@ class Update:
         Raises:
             ValueError: If fewer than 2 site references are provided.
         """
+        if len(site_refs) == 1 and isinstance(site_refs[0], Loop):
+            site_refs = site_refs[0].edges
         if len(site_refs) < 2:
             raise NeuralqxValueError("permute requires at least 2 site references.")
         exprs = tuple(_site_ref_to_expr(s) for s in site_refs)
@@ -315,7 +308,7 @@ class Update:
 
     def affine(
         self,
-        site_ref: str | SiteSelector | int | AmplitudeExpr,
+        site_ref: str | SiteSelector | StaticSite | AmplitudeExpr,
         *,
         scale: Any,
         bias: Any = 0,
@@ -344,21 +337,21 @@ class Update:
 
     def scatter(
         self,
-        flat_indices: list[int] | tuple[int, ...],
-        values: list[Any] | tuple[Any, ...],
+        flat_indices: Iterable[StaticSite | SiteSelector],
+        values: Iterable[Any],
     ) -> Update:
         """
-        Appends bulk writes to static flat site indices.
+        Appends writes to a fixed sequence of graph sites or flat indices.
 
         For each ``(flat_index, value)`` pair::
 
             x'[flat_index] = value
 
-        Indices must be compile-time-constant integers (baked into the IR).
+        Each destination is a fixed index, graph entity or layout coordinate.
         Values may be arbitrary amplitude expressions.
 
         Args:
-            flat_indices: Sequence of static integer site indices.
+            flat_indices: Fixed flat indices, graph entities, layout coordinates or fixed site selectors.
             values: Sequence of amplitude expressions (or coercible values).
 
         Returns:
@@ -367,7 +360,9 @@ class Update:
         Raises:
             ValueError: If *flat_indices* and *values* have different lengths.
         """
-        flat_indices = tuple(int(i) for i in flat_indices)
+        flat_indices = tuple(
+            _fixed_address(ref, allow_negative=True) for ref in flat_indices
+        )
         values = tuple(coerce_amplitude_expr(v) for v in values)
         if len(flat_indices) != len(values):
             raise NeuralqxValueError(
@@ -468,7 +463,7 @@ _IDENTITY = Update()
 
 
 def shift(
-    site_ref: str | SiteSelector | int | AmplitudeExpr,
+    site_ref: str | SiteSelector | StaticSite | AmplitudeExpr,
     delta: Any,
 ) -> Update:
     """
@@ -484,7 +479,7 @@ def shift(
 
 
 def shift_mod(
-    site_ref: str | SiteSelector | int | AmplitudeExpr,
+    site_ref: str | SiteSelector | StaticSite | AmplitudeExpr,
     delta: Any,
 ) -> Update:
     """
@@ -499,8 +494,8 @@ def shift_mod(
 
 
 def hop(
-    src: str | SiteSelector | int | AmplitudeExpr,
-    dst: str | SiteSelector | int | AmplitudeExpr,
+    src: str | SiteSelector | StaticSite | AmplitudeExpr,
+    dst: str | SiteSelector | StaticSite | AmplitudeExpr,
     *,
     amount: Any = 1,
 ) -> Update:
@@ -519,7 +514,7 @@ def hop(
 
 
 def write(
-    site_ref: str | SiteSelector | int | AmplitudeExpr,
+    site_ref: str | SiteSelector | StaticSite | AmplitudeExpr,
     value: Any,
 ) -> Update:
     """
@@ -534,8 +529,8 @@ def write(
 
 
 def swap(
-    site_a: str | SiteSelector | int | AmplitudeExpr,
-    site_b: str | SiteSelector | int | AmplitudeExpr,
+    site_a: str | SiteSelector | StaticSite | AmplitudeExpr,
+    site_b: str | SiteSelector | StaticSite | AmplitudeExpr,
 ) -> Update:
     """
     Returns an ``Update`` that swaps sites *site_a* and *site_b*.
@@ -549,7 +544,7 @@ def swap(
 
 
 def permute(
-    *site_refs: str | SiteSelector | int | AmplitudeExpr,
+    *site_refs: str | SiteSelector | StaticSite | AmplitudeExpr | Loop,
 ) -> Update:
     """
     Returns an ``Update`` performing a cyclic rotation over K sites.
@@ -563,7 +558,7 @@ def permute(
 
 
 def affine(
-    site_ref: str | SiteSelector | int | AmplitudeExpr,
+    site_ref: str | SiteSelector | StaticSite | AmplitudeExpr,
     *,
     scale: Any,
     bias: Any = 0,
@@ -580,11 +575,11 @@ def affine(
 
 
 def scatter(
-    flat_indices: list[int] | tuple[int, ...],
-    values: list[Any] | tuple[Any, ...],
+    flat_indices: Iterable[StaticSite | SiteSelector],
+    values: Iterable[Any],
 ) -> Update:
     """
-    Returns an ``Update`` performing bulk writes to static flat indices.
+    Returns an ``Update`` writing the given expressions at fixed graph sites or flat indices.
 
     Example::
 

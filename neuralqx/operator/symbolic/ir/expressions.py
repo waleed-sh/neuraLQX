@@ -28,6 +28,10 @@ from typing import Any
 
 import numpy as np
 
+from neuralqx.operator.symbolic._sites import NativeSite
+from neuralqx.operator.symbolic._sites import StaticSite
+from neuralqx.operator.symbolic._sites import graph_entity
+from neuralqx.operator.symbolic._sites import static_address
 from neuralqx.utils.errors import NeuralqxTypeError
 from neuralqx.utils.errors import NeuralqxValueError
 
@@ -296,40 +300,20 @@ class AmplitudeExpr:
         return AmplitudeExpr(op="abs_", args=(coerce_amplitude_expr(self),))
 
     @classmethod
-    def static_index(cls, flat_index: int) -> AmplitudeExpr:
-        """
-        Builds a static-index read node (reads x[flat_index] at eval time).
-
-        Unlike :meth:`symbol`, which is bound to a site-iterator label, a
-        static-index node reads the full input configuration ``x`` at a
-        compile-time-constant integer offset.  This is the primary mechanism
-        for accessing *structured* Hilbert space layouts (e.g. U(1)^G gauge
-        theories where ``x[g * n_edges + e]`` holds the charge for gauge copy
-        ``g`` at edge ``e``).
-
-        The flat index is stored as a plain ``int`` in ``args[0]``.  The
-        JAX lowerer resolves it by reading ``env["__x__"][flat_index]``.
-
-        Args:
-            flat_index: Non-negative integer flat index into the configuration
-                array ``x``.
-        """
-        idx = int(flat_index)
-        if idx < 0:
-            raise NeuralqxValueError(
-                f"static_index requires a non-negative integer; got {flat_index!r}."
-            )
-        return cls(op="static_index", args=(idx,))
+    def static_index(
+        cls, flat_index: StaticSite, *, component: int = 0
+    ) -> AmplitudeExpr:
+        """Read a fixed source site by flat index, graph entity or layout coordinate."""
+        return cls(op="static_index", args=(static_address(flat_index, component),))
 
     @classmethod
-    def static_emitted_index(cls, flat_index: int) -> AmplitudeExpr:
-        """Builds a static-index read node for the emitted/connected state x'[flat_index]."""
-        idx = int(flat_index)
-        if idx < 0:
-            raise NeuralqxValueError(
-                f"static_emitted_index requires a non-negative integer; got {flat_index!r}."
-            )
-        return cls(op="static_emitted_index", args=(idx,))
+    def static_emitted_index(
+        cls, flat_index: StaticSite, *, component: int = 0
+    ) -> AmplitudeExpr:
+        """Read a fixed emitted site by flat index, graph entity or layout coordinate."""
+        return cls(
+            op="static_emitted_index", args=(static_address(flat_index, component),)
+        )
 
     def wrap_mod(self) -> AmplitudeExpr:
         """Builds a Hilbert-aware modulo-wrap node."""
@@ -541,9 +525,20 @@ def coerce_amplitude_expr(value: Any) -> AmplitudeExpr:
         return AmplitudeExpr.constant(value)
     if isinstance(value, str):
         return AmplitudeExpr.symbol(value)
+    # A site in a value position reads the source. Destinations use the
+    # site's index, and emitted-state values are selected explicitly.
+    from neuralqx.operator.symbolic.dsl.selectors import SiteSelector
+
+    if isinstance(value, SiteSelector):
+        return value.value
+    # Coordinate and edge tuples have a graph meaning here. A list of
+    # numbers is a vector, which cannot serve as a scalar matrix element.
+    entity = graph_entity(value) if isinstance(value, tuple) else value
+    if isinstance(entity, NativeSite):
+        return AmplitudeExpr.static_index(entity)
     raise NeuralqxTypeError(
         f"Cannot coerce {type(value)!r} into an AmplitudeExpr. "
-        "Use numeric constants, symbol strings, or AmplitudeExpr values."
+        "Use numeric constants, sites, symbol strings, or AmplitudeExpr values."
     )
 
 

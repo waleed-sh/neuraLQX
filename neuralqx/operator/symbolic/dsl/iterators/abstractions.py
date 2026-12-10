@@ -23,7 +23,6 @@ from typing import Any
 
 from neuralqx.hilbert import DiscreteHilbertSpace
 from neuralqx.operator.symbolic.dsl._clause_naming import normalize_clause_method_name
-from neuralqx.operator.symbolic.dsl.iterators.types import coerce_iterator_spec
 
 if TYPE_CHECKING:
     from neuralqx.operator.symbolic.dsl.operator import SymbolicDiscreteJaxOperator
@@ -98,7 +97,7 @@ class AbstractIteratorClause(abc.ABC):
             SymbolicDiscreteJaxOperator: Builder for fluent chaining.
         """
         iterator = self.build_iterator(self.builder.hilbert, *args, **kwargs)
-        return self.builder.open_term(coerce_iterator_spec(iterator))
+        return self.builder.open_term(iterator)
 
 
 __all__ = ["AbstractIteratorClause"]

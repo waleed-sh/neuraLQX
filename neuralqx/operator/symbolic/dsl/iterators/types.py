@@ -17,13 +17,29 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from collections.abc import Sequence
+from functools import cache
 from typing import Any
 from typing import TypeAlias
 
+from neuralqx.hilbert import DiscreteHilbertSpace
+from neuralqx.operator.symbolic._sites import NativeSite
+from neuralqx.operator.symbolic._sites import SiteAddress
+from neuralqx.operator.symbolic._sites import StaticSite
+from neuralqx.operator.symbolic._sites import graph_entity
+from neuralqx.operator.symbolic.dsl.selectors import SiteSelector
+from neuralqx.operator.symbolic.dsl.selectors import _fixed_address
 from neuralqx.operator.symbolic.ir.term import KBodyIteratorSpec
 from neuralqx.utils.errors import NeuralqxTypeError
 from neuralqx.utils.errors import NeuralqxValueError
+from neuralqx.utils.typing import Edge
+from neuralqx.utils.typing import Loop
+
+IteratorSite: TypeAlias = StaticSite | SiteSelector
+IteratorDomain: TypeAlias = (
+    Iterable[IteratorSite | Iterable[IteratorSite]] | NativeSite | SiteSelector | Loop
+)
 
 IteratorLabels: TypeAlias = tuple[str, ...]
 """Canonical immutable tuple of iterator label names."""
@@ -31,79 +47,90 @@ IteratorLabels: TypeAlias = tuple[str, ...]
 IteratorIndexRows: TypeAlias = tuple[tuple[int, ...], ...]
 """Canonical immutable tuple of site-index rows."""
 
-IteratorSpecTuple: TypeAlias = tuple[Sequence[str], Sequence[Sequence[int]]]
+IteratorSpecTuple: TypeAlias = tuple[str | Sequence[str], IteratorDomain]
 """Two-tuple form accepted by iterator clauses: ``(labels, over)``."""
 
 
 def normalize_index_rows(
-    labels: IteratorLabels, index_sets: Sequence[Sequence[int]]
+    labels: IteratorLabels,
+    index_sets: IteratorDomain,
+    *,
+    hilbert: DiscreteHilbertSpace | None = None,
 ) -> IteratorIndexRows:
-    """
-    Normalizes a sequence of index rows into canonical immutable form.
+    """Bind each row to flat sites. A one-label domain can contain bare sites."""
+    arity = len(labels)
+    # Built-in site and pair iterators already produce canonical rows.
+    # Keep these tuples intact when they are passed through the builder again.
+    if isinstance(index_sets, tuple) and all(
+        type(row) is tuple and len(row) == arity and all(type(i) is int for i in row)
+        for row in index_sets
+    ):
+        return index_sets
+    if isinstance(index_sets, (NativeSite, SiteSelector)) or (
+        isinstance(index_sets, Loop) and arity != 1
+    ):
+        index_sets = (index_sets,)
 
-    Args:
-        labels: Iterator labels that define row arity.
-        index_sets: Sequence of rows where each row contains site indices.
-
-    Returns:
-        IteratorIndexRows: Normalized tuple-of-tuples index rows.
-
-    Raises:
-        ValueError: If no rows are provided or row arity does not match labels.
-    """
-    k_arity = len(labels)
-    rows = tuple(tuple(int(idx) for idx in row) for row in index_sets)
-    if not rows:
-        raise NeuralqxValueError(
-            "Iterator clause must return at least one index tuple."
-        )
-    for row in rows:
-        if len(row) != k_arity:
+    @cache
+    def resolve(address: SiteAddress) -> int:
+        if hilbert is None:
             raise NeuralqxValueError(
-                f"Iterator clause produced tuple length {len(row)} for labels of length {k_arity}."
+                "Resolving a graph site requires the builder's Hilbert space."
             )
-    return rows
+        return address.resolve(hilbert)
+
+    def locate(site: IteratorSite) -> int:
+        address = _fixed_address(site, allow_negative=True)
+        return resolve(address) if isinstance(address, SiteAddress) else address
+
+    rows = []
+    for row in index_sets:
+        if arity in (1, 2):
+            row = graph_entity(row)
+        if isinstance(row, Edge) and arity == 2:
+            sites = row.vertices
+        elif (
+            isinstance(row, (NativeSite, SiteSelector, str))
+            or not isinstance(row, Iterable)
+            or getattr(row, "ndim", None) == 0
+        ):
+            # Edge and Vertex are themselves iterable, but each addresses one site.
+            sites = (row,)
+        else:
+            sites = tuple(row)
+        if len(sites) != arity:
+            raise NeuralqxValueError(
+                f"Iterator row must have length {arity} for labels of length {arity}, got {len(sites)}."
+            )
+        rows.append(tuple(locate(site) for site in sites))
+    return tuple(rows)
 
 
-def coerce_iterator_spec(spec: Any) -> KBodyIteratorSpec:
-    """
-    Coerces user iterator-clause outputs into :class:`KBodyIteratorSpec`.
-
-    Accepted shapes:
-    1. ``KBodyIteratorSpec`` instance.
-    2. ``(labels, over)`` two-tuple.
-    3. Any object exposing ``labels`` and ``index_sets`` attributes.
-
-    Args:
-        spec: Iterator-clause output.
-
-    Returns:
-        KBodyIteratorSpec: Canonical iterator specification.
-
-    Raises:
-        TypeError: If *spec* cannot be interpreted as an iterator specification.
-        ValueError: If the provided rows are empty or arity-mismatched.
-    """
-    if isinstance(spec, KBodyIteratorSpec):
-        return spec
-
+def coerce_iterator_spec(
+    spec: Any, *, hilbert: DiscreteHilbertSpace | None = None
+) -> KBodyIteratorSpec:
+    """Bind a static iterator descriptor or ``(labels, over)`` pair to its Hilbert space."""
     if isinstance(spec, tuple) and len(spec) == 2:
-        labels_raw, index_sets_raw = spec
-        labels = tuple(str(label) for label in labels_raw)
-        rows = normalize_index_rows(labels, index_sets_raw)
-        return KBodyIteratorSpec(labels=labels, index_sets=rows)
-
-    labels_attr = getattr(spec, "labels", None)
-    index_sets_attr = getattr(spec, "index_sets", None)
-    if labels_attr is not None and index_sets_attr is not None:
-        labels = tuple(str(label) for label in labels_attr)
-        rows = normalize_index_rows(labels, index_sets_attr)
-        return KBodyIteratorSpec(labels=labels, index_sets=rows)
-
-    raise NeuralqxTypeError(
-        "Iterator clause must return KBodyIteratorSpec, (labels, over), "
-        "or an object exposing labels/index_sets."
-    )
+        labels, rows = spec
+    elif hasattr(spec, "labels") and hasattr(spec, "index_sets"):
+        labels, rows = spec.labels, spec.index_sets
+    else:
+        raise NeuralqxTypeError(
+            "Iterator clause must return KBodyIteratorSpec, (labels, over), "
+            "or an object exposing labels/index_sets."
+        )
+    if isinstance(labels, str):
+        labels = (labels,)
+    elif not isinstance(labels, tuple) or not all(isinstance(s, str) for s in labels):
+        labels = tuple(str(label) for label in labels)
+    indices = normalize_index_rows(labels, rows, hilbert=hilbert)
+    if (
+        isinstance(spec, KBodyIteratorSpec)
+        and labels is spec.labels
+        and indices is rows
+    ):
+        return spec
+    return KBodyIteratorSpec(labels=labels, index_sets=indices)
 
 
 __all__ = [

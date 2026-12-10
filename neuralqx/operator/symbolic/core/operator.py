@@ -17,16 +17,61 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 import numpy as np
 
 from neuralqx.hilbert import DiscreteHilbertSpace
+from neuralqx.operator.symbolic._sites import SiteAddress
 from neuralqx.operator.symbolic.core.base import AbstractSymbolicOperator
 from neuralqx.operator.symbolic.debug import event as debug_event
+from neuralqx.operator.symbolic.dsl.iterators.types import coerce_iterator_spec
+from neuralqx.operator.symbolic.ir.expressions import AmplitudeExpr
+from neuralqx.operator.symbolic.ir.predicates import PredicateExpr
 from neuralqx.operator.symbolic.ir.program import SymbolicOperatorIR
+from neuralqx.operator.symbolic.ir.term import EmissionSpec
+from neuralqx.operator.symbolic.ir.term import KBodyIteratorSpec
+from neuralqx.operator.symbolic.ir.term import SymbolicIRTerm
+from neuralqx.operator.symbolic.ir.update import UpdateOp
+from neuralqx.operator.symbolic.ir.update import UpdateProgram
 from neuralqx.utils.errors import NeuralqxTypeError
 from neuralqx.utils.errors import NeuralqxValueError
+
+_SITE_OPERANDS = {
+    SymbolicIRTerm: (
+        "iterator",
+        "predicate",
+        "amplitude",
+        "update_program",
+        "emissions",
+    ),
+    EmissionSpec: ("predicate", "amplitude", "update_program"),
+    AmplitudeExpr: ("args",),
+    PredicateExpr: ("args",),
+    UpdateProgram: ("ops",),
+    UpdateOp: ("params",),
+}
+
+
+def _bind_sites(value: Any, hilbert: DiscreteHilbertSpace) -> Any:
+    """Resolve graph addresses before IR inspection, caching or JAX tracing."""
+    if isinstance(value, SiteAddress):
+        return value.resolve(hilbert)
+    if isinstance(value, KBodyIteratorSpec):
+        return coerce_iterator_spec(value, hilbert=hilbert)
+    if isinstance(value, tuple):
+        bound = tuple(_bind_sites(item, hilbert) for item in value)
+        return (
+            value if all(a is b for a, b in zip(bound, value, strict=True)) else bound
+        )
+    changes = {}
+    for field in _SITE_OPERANDS.get(type(value), ()):
+        operand = getattr(value, field)
+        bound = _bind_sites(operand, hilbert)
+        if bound is not operand:
+            changes[field] = bound
+    return replace(value, **changes) if changes else value
 
 
 def _resolve_dtype(a: str, b: str) -> str:
@@ -116,7 +161,7 @@ class SymbolicOperator(AbstractSymbolicOperator):
             is_hermitian=is_hermitian,
             metadata=metadata,
         )
-        self._ir_terms: tuple = tuple(ir_terms)
+        self._ir_terms: tuple = _bind_sites(tuple(ir_terms), hilbert)
 
     @property
     def name(self) -> str:

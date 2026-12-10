@@ -98,7 +98,9 @@ class AbstractEmissionClause(abc.ABC):
         from neuralqx.operator.symbolic.dsl.context import ExpressionContext
 
         spec = coerce_emission_clause_spec(
-            self.build_emission(ExpressionContext(), *args, **kwargs)
+            self.build_emission(
+                ExpressionContext(self.builder.hilbert), *args, **kwargs
+            )
         )
         return self.builder.append_emission_clause(spec, method_name=self.method_name())
 

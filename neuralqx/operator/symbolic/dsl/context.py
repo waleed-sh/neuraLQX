@@ -19,6 +19,10 @@ from __future__ import annotations
 
 from typing import Any
 
+from neuralqx.hilbert import DiscreteHilbertSpace
+from neuralqx.hilbert.layout import GraphHilbertLayout
+from neuralqx.operator.symbolic._sites import StaticSite
+from neuralqx.operator.symbolic._sites import graph_entity
 from neuralqx.operator.symbolic.dsl.selectors import SiteSelector
 from neuralqx.operator.symbolic.dsl.selectors import emitted
 from neuralqx.operator.symbolic.dsl.selectors import site
@@ -30,8 +34,16 @@ from neuralqx.operator.symbolic.ir.expressions import coerce_amplitude_expr
 from neuralqx.operator.symbolic.ir.predicates import PredicateExpr
 from neuralqx.operator.symbolic.ir.predicates import coerce_predicate_expr
 from neuralqx.utils.errors import NeuralqxValueError
+from neuralqx.utils.typing import Edge
+from neuralqx.utils.typing import EdgeLike
 
 _UNSET_SYMBOL_DEFAULT = object()
+
+
+def _gauge_offset(edge: int, copy: int, stride: int | None) -> int:
+    if stride is None:
+        raise NeuralqxValueError("An integer edge index requires n_edges_per_copy.")
+    return int(copy) * int(stride) + int(edge)
 
 
 class ExpressionContext:
@@ -46,7 +58,11 @@ class ExpressionContext:
         ...     return ctx.sqrt(i.value + 1)
     """
 
-    __slots__ = ()
+    __slots__ = ("_hilbert",)
+
+    def __init__(self, hilbert: DiscreteHilbertSpace | None = None) -> None:
+        """Use the supplied layout to infer native edge components in this context."""
+        self._hilbert = hilbert
 
     def const(self, value: complex | float | int) -> AmplitudeExpr:
         """Returns a constant amplitude expression."""
@@ -84,37 +100,43 @@ class ExpressionContext:
         """Returns a negated amplitude expression."""
         return AmplitudeExpr.neg(operand)
 
-    def site(self, label: str) -> SiteSelector:
-        """Returns a site selector by label."""
-        return site(label)
+    def site(self, label: str | StaticSite, *, component: int = 0) -> SiteSelector:
+        """Select an iterator label or a fixed graph or layout site in the source."""
+        return site(label, component=component)
 
-    def emitted(self, label: str) -> SiteSelector:
-        """Returns an emitted-state selector by label."""
-        return emitted(label)
+    def emitted(self, label: str | StaticSite, *, component: int = 0) -> SiteSelector:
+        """Select an iterator label or a fixed graph or layout site in the target."""
+        return emitted(label, component=component)
 
-    def source_index(self, flat_index: int) -> AmplitudeExpr:
+    def source_index(
+        self, flat_index: StaticSite | SiteSelector, *, component: int = 0
+    ) -> AmplitudeExpr:
         """
         Returns a static source-configuration read ``x[flat_index]``.
 
         Args:
-            flat_index: Non-negative flat index into the source configuration ``x``.
+            flat_index: Flat index, graph entity or layout coordinate.
+            component: Scalar component of a graph edge or vertex.
 
         Returns:
             Static-index amplitude expression.
         """
-        return source_index(flat_index)
+        return source_index(flat_index, component=component)
 
-    def target_index(self, flat_index: int) -> AmplitudeExpr:
+    def target_index(
+        self, flat_index: StaticSite | SiteSelector, *, component: int = 0
+    ) -> AmplitudeExpr:
         """
         Returns a static emitted/target-configuration read ``x'[flat_index]``.
 
         Args:
-            flat_index: Non-negative flat index into the emitted configuration ``x'``.
+            flat_index: Flat index, graph entity or layout coordinate.
+            component: Scalar component of a graph edge or vertex.
 
         Returns:
             Static-emitted-index amplitude expression.
         """
-        return target_index(flat_index)
+        return target_index(flat_index, component=component)
 
     def all_of(self, *operands: Any) -> PredicateExpr:
         """Builds logical conjunction over provided predicate values."""
@@ -205,45 +227,47 @@ class ExpressionContext:
         """
         return AmplitudeExpr.sqrt(self.sq_norm(*components))
 
+    def _edge_reference(self, edge: int | EdgeLike, stride: int | None) -> int | Edge:
+        entity = graph_entity(edge)
+        if isinstance(entity, Edge):
+            return entity
+        if stride is None and self._hilbert is not None:
+            return self._hilbert.graph.index_to_edge(entity)
+        return entity
+
     def edge_value(
         self,
-        edge_idx: int,
-        gauge_copy: int,
-        n_edges_per_copy: int,
+        edge_idx: int | EdgeLike,
+        gauge_copy: int = 0,
+        n_edges_per_copy: int | None = None,
     ) -> AmplitudeExpr:
+        """Read one charge component from the source.
+
+        A graph edge uses the Hilbert space layout. An integer edge index
+        uses the bound graph or the supplied stride of regular gauge copies.
         """
-        Returns the charge at ``x[gauge_copy * n_edges_per_copy + edge_idx]``.
-
-        This is the primary access pattern for U(1)^G (or SU(N)^G) gauge
-        theories where the flat configuration array is laid out as G consecutive
-        blocks of ``n_edges_per_copy`` entries each.
-
-        Args:
-            edge_idx: Zero-based edge index within one gauge copy.
-            gauge_copy: Gauge copy index (0-based).
-            n_edges_per_copy: Number of edge sites per gauge copy.
-
-        Returns:
-            Static-index amplitude expression reading ``x[g * E + e]``.
-        """
-        flat = int(gauge_copy) * int(n_edges_per_copy) + int(edge_idx)
-        return AmplitudeExpr.static_index(flat)
+        edge_idx = self._edge_reference(edge_idx, n_edges_per_copy)
+        if isinstance(edge_idx, Edge):
+            return source_index(edge_idx, component=gauge_copy)
+        return source_index(_gauge_offset(edge_idx, gauge_copy, n_edges_per_copy))
 
     def emitted_edge_value(
         self,
-        edge_idx: int,
-        gauge_copy: int,
-        n_edges_per_copy: int,
+        edge_idx: int | EdgeLike,
+        gauge_copy: int = 0,
+        n_edges_per_copy: int | None = None,
     ) -> AmplitudeExpr:
-        """Returns the emitted/connected charge at x'[g*E + e]."""
-        flat = int(gauge_copy) * int(n_edges_per_copy) + int(edge_idx)
-        return AmplitudeExpr.static_emitted_index(flat)
+        """Read one charge component from the emitted configuration."""
+        edge_idx = self._edge_reference(edge_idx, n_edges_per_copy)
+        if isinstance(edge_idx, Edge):
+            return target_index(edge_idx, component=gauge_copy)
+        return target_index(_gauge_offset(edge_idx, gauge_copy, n_edges_per_copy))
 
     def edge_components(
         self,
-        edge_idx: int,
-        n_edges_per_copy: int,
-        gauge_dim: int = 3,
+        edge_idx: int | EdgeLike,
+        n_edges_per_copy: int | None = None,
+        gauge_dim: int | None = None,
     ) -> list[AmplitudeExpr]:
         """
         Returns all *gauge_dim* charge components for one edge.
@@ -252,22 +276,37 @@ class ExpressionContext:
         ``[x[0*E + e], x[1*E + e], …, x[(G-1)*E + e]]``.
 
         Args:
-            edge_idx: Zero-based edge index.
-            n_edges_per_copy: Number of edges per gauge copy (E).
-            gauge_dim: Number of gauge copies (G, default 3 for U(1)^3).
+            edge_idx: Graph edge or zero-based edge index.
+            n_edges_per_copy: Stride for an integer edge index. A native edge uses the layout.
+            gauge_dim: Number of components. A bound context infers this from a native edge.
+                The integer-stride form defaults to three.
 
         Returns:
             List of G static-index amplitude expressions.
         """
-        return [
-            self.edge_value(edge_idx, g, n_edges_per_copy) for g in range(gauge_dim)
-        ]
+        edge = self._edge_reference(edge_idx, n_edges_per_copy)
+        if gauge_dim is None:
+            if isinstance(edge, Edge):
+                if self._hilbert is None:
+                    raise NeuralqxValueError(
+                        "Supply gauge_dim or use ExpressionContext(hilbert) for a native edge."
+                    )
+                layout = self._hilbert.layout
+                index = self._hilbert.graph.edge_to_index(edge)
+                gauge_dim = (
+                    layout.edge_widths[index]
+                    if isinstance(layout, GraphHilbertLayout)
+                    else 1
+                )
+            else:
+                gauge_dim = 3
+        return [self.edge_value(edge, g, n_edges_per_copy) for g in range(gauge_dim)]
 
     def edge_sq_norm(
         self,
-        edge_idx: int,
-        n_edges_per_copy: int,
-        gauge_dim: int = 3,
+        edge_idx: int | EdgeLike,
+        n_edges_per_copy: int | None = None,
+        gauge_dim: int | None = None,
     ) -> AmplitudeExpr:
         """
         Returns the squared L2 norm of the charge vector at *edge_idx*.
@@ -280,9 +319,9 @@ class ExpressionContext:
 
     def edge_norm(
         self,
-        edge_idx: int,
-        n_edges_per_copy: int,
-        gauge_dim: int = 3,
+        edge_idx: int | EdgeLike,
+        n_edges_per_copy: int | None = None,
+        gauge_dim: int | None = None,
     ) -> AmplitudeExpr:
         """
         Returns the L2 norm of the charge vector at *edge_idx*.

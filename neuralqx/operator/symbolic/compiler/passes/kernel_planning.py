@@ -147,16 +147,13 @@ class SymbolicKernelPlanningPass(AbstractSymbolicPass):
         actions: list[KernelAction] = []
         reason = None
         raw_count = sum(
-            (len(t.iterator.index_sets) if t.iterator.labels else 1)
-            * len(t.effective_emissions)
-            for t in ir.terms
+            len(t.iterator.index_sets) * len(t.effective_emissions) for t in ir.terms
         )
         if raw_count > _MAX_ACTIONS:
             reason = "action_budget_exceeded"
         else:
             for ti, term in enumerate(ir.terms):
-                rows = term.iterator.index_sets if term.iterator.labels else ((),)
-                for ri, row in enumerate(rows):
+                for ri, row in enumerate(term.iterator.index_sets):
                     bindings = dict(zip(term.iterator.labels, row, strict=False))
                     for ei, em in enumerate(term.effective_emissions):
                         target = _target(

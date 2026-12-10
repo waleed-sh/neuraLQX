@@ -1,7 +1,7 @@
 # Copyright (c) 2026 The neuraLQX and nkDSL Authors - All rights reserved.
 #
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
+# Licensed under the Apache License, Version 2.0 (the "License").
+# You may not use this file except in compliance with the License.
 # You may obtain a copy of the License at
 #
 #    http://www.apache.org/licenses/LICENSE-2.0
@@ -47,6 +47,16 @@ class CompiledOperator(ComputationalOperator):
     _diagonal: bool = field(static=True, default=False)
     _support: tuple[tuple[int, ...], ...] | None = field(static=True, default=None)
     _adjoint_fn: Callable | None = field(static=True, default=None)
+
+    def residual_output_support(self):
+        """Return the local replacement stencils recorded by the compiler. If site information is
+        absent, use the discrete operator default.
+        """
+        from ...residual_proposal import SiteSupport
+
+        if self._support is None:
+            return super().residual_output_support()
+        return SiteSupport(self.hilbert, self._support or ((),))
 
     def __init__(
         self,

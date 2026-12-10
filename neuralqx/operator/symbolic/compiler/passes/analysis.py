@@ -37,7 +37,7 @@ def _compute_term_max_conn_size(term: Any, _hilbert_size: int) -> int:
 
     E = len(term.effective_emissions)
     M = len(term.iterator.index_sets)
-    return max(1, M * E)
+    return M * E
 
 
 def _compute_term_fanout(term: Any, _hilbert_size: int) -> int:

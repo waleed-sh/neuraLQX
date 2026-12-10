@@ -111,6 +111,7 @@ import numpy as np
 
 from neuralqx.hilbert import DiscreteHilbertSpace
 from neuralqx.operator.symbolic.debug import event as debug_event
+from neuralqx.operator.symbolic.dsl.context import ExpressionContext
 from neuralqx.operator.symbolic.dsl.emissions.defaults import (
     ensure_default_emission_clause_registrations,
 )
@@ -128,6 +129,8 @@ from neuralqx.operator.symbolic.dsl.iterators.registry import (
     available_iterator_clause_names,
 )
 from neuralqx.operator.symbolic.dsl.iterators.registry import resolve_iterator_clause
+from neuralqx.operator.symbolic.dsl.iterators.types import IteratorDomain
+from neuralqx.operator.symbolic.dsl.iterators.types import coerce_iterator_spec
 from neuralqx.operator.symbolic.dsl.predicates.defaults import (
     ensure_default_predicate_clause_registrations,
 )
@@ -143,7 +146,6 @@ from neuralqx.operator.symbolic.ir.expressions import coerce_amplitude_expr
 from neuralqx.operator.symbolic.ir.predicates import PredicateExpr
 from neuralqx.operator.symbolic.ir.predicates import coerce_predicate_expr
 from neuralqx.operator.symbolic.ir.term import EmissionSpec
-from neuralqx.operator.symbolic.ir.term import KBodyIteratorSpec
 from neuralqx.operator.symbolic.ir.term import SymbolicIRTerm
 from neuralqx.operator.symbolic.ir.update import UpdateProgram
 from neuralqx.utils.errors import NeuralqxAttributeError
@@ -244,15 +246,6 @@ def _coerce_update(u: Any) -> UpdateProgram:
     )
 
 
-def _coerce_amplitude(a: Any) -> AmplitudeExpr:
-    """Resolves callables, bare numbers, or AmplitudeExpr nodes."""
-    if callable(a):
-        from neuralqx.operator.symbolic.dsl.context import ExpressionContext
-
-        return coerce_amplitude_expr(a(ExpressionContext()))
-    return coerce_amplitude_expr(a)
-
-
 #
 #
 # Internal term-in-progress
@@ -263,6 +256,7 @@ class _TermInProgress:
 
     __slots__ = (
         "_conditional_remaining",
+        "_context",
         "_emissions",
         "_iterator",
         "_max_conn_size_hint",
@@ -270,7 +264,8 @@ class _TermInProgress:
         "_predicate",
     )
 
-    def __init__(self, iterator: Any) -> None:
+    def __init__(self, iterator: Any, hilbert: DiscreteHilbertSpace) -> None:
+        self._context = ExpressionContext(hilbert)
         self._iterator = iterator
         self._predicate: PredicateExpr = PredicateExpr.constant(True)
         self._emissions: list[EmissionSpec] = []
@@ -359,7 +354,9 @@ class _TermInProgress:
         prog = _coerce_update(update)
         if amplitude is not None:
             matrix_element = amplitude
-        amp = _coerce_amplitude(matrix_element)
+        if callable(matrix_element):
+            matrix_element = matrix_element(self._context)
+        amp = coerce_amplitude_expr(matrix_element)
         pred = coerce_predicate_expr(predicate)
         self._emissions.append(
             EmissionSpec(
@@ -453,7 +450,7 @@ class _TermInProgress:
 
         # Auto-infer max_conn_size from iterator size x emission count when not user-set
         max_conn_size_hint = self.max_conn_size_hint
-        if max_conn_size_hint is None and isinstance(self._iterator, KBodyIteratorSpec):
+        if max_conn_size_hint is None and self._iterator.index_sets:
             max_conn_size_hint = len(self._iterator.index_sets) * len(emissions_tuple)
 
         return SymbolicIRTerm.create(
@@ -550,7 +547,7 @@ class SymbolicDiscreteJaxOperator:
         Returns:
             SymbolicDiscreteJaxOperator: This builder for fluent chaining.
         """
-        return self._open_term(iterator)
+        return self._open_term(coerce_iterator_spec(iterator, hilbert=self.hilbert))
 
     def append_predicate(
         self,
@@ -614,7 +611,7 @@ class SymbolicDiscreteJaxOperator:
     def _open_term(self, iterator: Any) -> SymbolicDiscreteJaxOperator:
         """Seals any open term and starts a new one with *iterator*."""
         self._seal_current()
-        self._current = _TermInProgress(iterator)
+        self._current = _TermInProgress(iterator, self.hilbert)
         debug_event(
             "opened dsl term",
             scope="dsl",
@@ -714,7 +711,7 @@ class SymbolicDiscreteJaxOperator:
         label_b: str,
         label_c: str,
         *,
-        over: Sequence[tuple[int, int, int]],
+        over: IteratorDomain,
     ) -> SymbolicDiscreteJaxOperator:
         """
         Iterates over a **static list of ordered triplets**.
@@ -723,7 +720,7 @@ class SymbolicDiscreteJaxOperator:
             label_a: First site label.
             label_b: Second site label.
             label_c: Third site label.
-            over: Sequence of ``(i, j, k)`` integer index triplets.
+            over: Ordered triples of sites or three-edge graph loops.
 
         Returns:
             This builder (for chaining).
@@ -744,7 +741,7 @@ class SymbolicDiscreteJaxOperator:
         label_c: str,
         label_d: str,
         *,
-        over: Sequence[tuple[int, int, int, int]],
+        over: IteratorDomain,
     ) -> SymbolicDiscreteJaxOperator:
         """
         Iterates over a **static list of ordered plaquettes** (4-body).
@@ -754,7 +751,7 @@ class SymbolicDiscreteJaxOperator:
             label_b: Site label for the second corner.
             label_c: Site label for the third corner.
             label_d: Site label for the fourth corner.
-            over: Sequence of ``(i, j, k, l)`` integer index 4-tuples.
+            over: Ordered quadruples of sites or four-edge graph loops.
 
         Returns:
             This builder (for chaining).
@@ -771,9 +768,9 @@ class SymbolicDiscreteJaxOperator:
 
     def for_each(
         self,
-        labels: Sequence[str],
+        labels: str | Sequence[str],
         *,
-        over: Sequence[Sequence[int]],
+        over: IteratorDomain,
     ) -> SymbolicDiscreteJaxOperator:
         """
         Iterates over an **arbitrary static list of K-tuples**.
@@ -782,15 +779,20 @@ class SymbolicDiscreteJaxOperator:
         methods are convenience wrappers around this one.
 
         Args:
-            labels: Sequence of K label strings.
-            over: Sequence of K-tuples of integer site indices.
-                Must be non-empty; all tuples must have length ``len(labels)``.
+            labels: One name or a sequence of names, one per site in a row.
+            over: Static domain of flat indices, native graph sites or layout
+                coordinates. One label accepts a flat iterable of sites.
+                With two labels a graph edge binds its start and end vertices.
+                A loop supplies its edges in traversal order. An empty domain
+                contributes zero. Repeated rows contribute repeatedly.
 
         Returns:
             This builder (for chaining).
 
         Raises:
-            ValueError: If *over* is empty or any tuple has the wrong length.
+            ValueError: If a row has the wrong length or the layout has no such degree of freedom.
+            KeyError: If a graph entity is unknown.
+            IndexError: If a component or spin network channel is out of range.
 
         Example::
 
@@ -995,9 +997,9 @@ class SymbolicDiscreteJaxOperator:
 
         Matrix-element semantics
         --------------------
-        The matrix-element expression is evaluated in the *source* configuration
-        environment ``(x, site_labels)``. There is no access to ``x'`` inside
-        matrix-element expressions: ``<x|O|x'>`` is computed from ``x``, not ``x'``.
+        A coefficient for ``<x|O|x'>`` can read the source with ``site``
+        and the completed target with ``emitted``. Both accept iterator labels
+        and fixed graph sites.
 
         Args:
             update: Site-rewrite program describing ``x -> x'``.  Accepts

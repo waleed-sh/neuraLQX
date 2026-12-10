@@ -1,7 +1,7 @@
 # Copyright (c) 2026 The neuraLQX Authors - All rights reserved.
 #
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
+# Licensed under the Apache License, Version 2.0 (the "License").
+# You may not use this file except in compliance with the License.
 # You may obtain a copy of the License at
 #
 #    http://www.apache.org/licenses/LICENSE-2.0
@@ -32,6 +32,16 @@ class ExplicitAdjointOperator(ComputationalOperator):
     forward: ComputationalOperator
     reverse: ComputationalOperator
 
+    def residual_output_support(self):
+        """Use the forward action to cover its outputs. A separately supplied reverse kernel can
+        have different numerical support at a cancellation.
+        """
+        from ...residual_proposal import composable
+
+        # A supplied reverse kernel can disagree with the forward action's
+        # own certified transpose. Bind the cover to that forward action.
+        return composable(self.forward)
+
     name = property(lambda self: self.forward.name)
     dtype = property(lambda self: self.forward.dtype)
     is_hermitian = property(lambda self: self.forward.is_hermitian)
@@ -54,6 +64,17 @@ class AdjointOperator(ComputationalOperator):
     operator: ComputationalOperator
     values: jax.Array
     changed: jax.Array
+
+    def residual_output_support(self):
+        """Use the compiled change sites to cover the reverse transitions. Without recorded sites, fall back to the operator's diagonal flag or general output sampling."""
+        from ...residual_proposal import SiteSupport
+
+        sites = getattr(self.operator, "_support", None)
+        return (
+            SiteSupport(self.hilbert, sites or ((),))
+            if sites is not None
+            else super().residual_output_support()
+        )
 
     dtype = property(lambda self: self.operator.dtype)
     is_hermitian = property(lambda self: self.operator.is_hermitian)

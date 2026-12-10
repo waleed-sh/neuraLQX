@@ -564,8 +564,19 @@ def _make_kbody_runner(
     emissions = term.effective_emissions
     E = len(emissions)
 
-    # global (K=0): single evaluation, no vmap
-    if len(labels) == 0:
+    if not spec.index_sets:
+        # No visits, including for updates whose bodies cannot run on an empty space.
+        def runner_empty(x: Any) -> tuple:
+            return (
+                jnp.empty((0, hilbert_size), dtype=x.dtype),
+                jnp.empty((0,), dtype=output_dtype),
+                jnp.empty((0,), dtype=bool),
+            )
+
+        return runner_empty
+
+    # A single global visit needs no vmap.
+    if not labels and len(spec.index_sets) == 1:
         predicate_ir = term.predicate
 
         def runner_global(x: Any) -> tuple:
@@ -907,8 +918,7 @@ class JAXSymbolicLowerer(AbstractSymbolicLowerer):
 
         supports = set()
         for term in ir.terms:
-            rows = term.iterator.index_sets if term.iterator.labels else ((),)
-            for row in rows:
+            for row in term.iterator.index_sets:
                 bindings = dict(zip(term.iterator.labels, row, strict=False))
                 for emission in term.effective_emissions:
                     target = _target(

@@ -313,7 +313,7 @@ def analyze_connectivity(
     ):
         wrap_spec = (int(metadata_spec["state_min"]), int(metadata_spec["mod_span"]))
     for term in ir.terms:
-        for row in term.iterator.index_sets if term.iterator.labels else ((),):
+        for row in term.iterator.index_sets:
             bindings = dict(zip(term.iterator.labels, row, strict=False))
             for emission in term.effective_emissions:
                 branch = raw_size

@@ -97,7 +97,9 @@ class AbstractPredicateClause(abc.ABC):
         """
         from neuralqx.operator.symbolic.dsl.context import ExpressionContext
 
-        pred = self.build_predicate(ExpressionContext(), *args, **kwargs)
+        pred = self.build_predicate(
+            ExpressionContext(self.builder.hilbert), *args, **kwargs
+        )
         return self.builder.append_predicate(
             coerce_predicate_expr(pred),
             method_name=self.method_name(),
