@@ -18,6 +18,7 @@ ENV/
 .idea/
 
 /site/
+/wp/
 /.cache/mkdocs-jupyter/
 **/.ipynb_checkpoints/
 
