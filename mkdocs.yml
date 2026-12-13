@@ -30,6 +30,7 @@ nav:
   - Installation: start/installation.md
   - Quick start: start/quickstart.md
   - Configuration options: start/configuration.md
+  - White paper: start/white-paper/index.md
   - Citing neuraLQX: start/citing.md
   - Core concepts:
       - Overview: concepts/index.md

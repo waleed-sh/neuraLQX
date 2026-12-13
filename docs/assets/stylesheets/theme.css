@@ -309,6 +309,15 @@ a[href] * {
   font-size: 0.875rem;
 }
 
+.nqx-white-paper-viewer {
+  display: block;
+  width: 100%;
+  height: clamp(20rem, 75vh, 60rem);
+  margin-top: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
 /* Keep callout headings separate from the text they introduce. */
 article .admonition > p.admonition-title {
   display: block
