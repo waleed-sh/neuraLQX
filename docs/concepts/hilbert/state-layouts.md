@@ -55,6 +55,8 @@ $$
 
 Thus, all component zero labels come first, followed by all component one labels. A view changes the axis order to `(..., E, g)`, which makes the components of an individual edge convenient to access. A uniform vertex block follows the same convention, after the full edge block.
 
+The [three-component diagram](local-spaces.md#several-components-on-each-entity) shows this ordering with matching colors in the graph, entity view, and flat array. Its edge $e_1$ occupies sites $1,5,9$, rather than three adjacent entries. With vertices enabled as well, their component blocks begin only after every edge component has been stored.
+
 The following example assembles an array from graph quantities. The chosen labels make the ordering visible, and every value belongs to the declared local domain.
 
 ```python
@@ -134,6 +136,33 @@ True
 
 This representation avoids padding the scientific configuration with artificial values. If your network requires a different arrangement, perform that transformation in the model while keeping the Hilbert configuration convention consistent with the sampler and operators.
 
+![A scalar on edge zero and two components on each remaining edge, mapped to a seven-entry array that skips the absent second component of edge zero.](../../assets/images/hilbert/mixed-widths.svg)
+
+The terracotta entry belongs to the domain $\{5,6\}$ on $e_0$. Each green scalar entry belongs to $\{0,1\}$. Within those domains, the figure chooses one valid configuration. All four edges contribute to component zero, but only $e_1,e_2,e_3$ contribute to component one. The grey cell marked “absent” is a drawing aid and never appears in the stored array.
+
+The same configuration can be built from a tuple of entity values:
+
+```python
+state = hilbert.flatten(
+    edges=(
+        jnp.array(5),
+        jnp.array([0, 1]),
+        jnp.array([1, 0]),
+        jnp.array([0, 1]),
+    ),
+)
+
+print(state.tolist())
+print(hilbert.edge_values(state, 1).tolist())
+print(bool(hilbert.is_valid(state)))
+```
+
+```text
+[5, 0, 1, 0, 1, 0, 1]
+[0, 1]
+True
+```
+
 ## Values, local indices, and basis numbers
 
 Three different integers can appear in a calculation. A **label value** identifies a local quantum number. A **local index** gives that value's position in its local domain. A **basis number** identifies a complete configuration in an indexed basis.
@@ -203,4 +232,4 @@ True
 
 The ten edges of K5 contribute ten spin entries. Each of its five vertices has valence four and contributes one recoupling entry. All fifteen entries are doubled spin labels, including the channels. Dividing edge labels by two gives the physical edge spins.
 
-The [SU(2) guide](su2.md) explains the coupling rules, channel order, and the separate encoded link layout of the Peter–Weyl basis. That link basis stores one integer per edge encoding $(2j,2m,2n)$. Its integers have a different meaning from the edge entries of a gauge invariant spin network.
+The [SU(2) configuration diagram](su2.md#build-and-inspect-a-configuration) places these entries on the K5 graph and follows their colors into the flat array. The same guide explains the coupling rules, channel order, and the [separate encoded link layout](su2.md#the-link-basis-before-gauss-law) of the Peter–Weyl basis. That link basis stores one integer per edge encoding $(2j,2m,2n)$. Its integers have a different meaning from the edge entries of a gauge invariant spin network.

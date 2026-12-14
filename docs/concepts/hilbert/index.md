@@ -24,6 +24,33 @@ In canonical LQG, this choice also fixes which restrictions have already been bu
 
 The spaces described here are finite, discrete representations. A charge or spin cutoff makes the basis finite, but its dimension can still be far too large to enumerate. You can construct and sample a space without storing every basis configuration. The scientific effect of the cutoff remains something to check when comparing simulations.
 
+## From local spaces to a graph configuration
+
+Start with four edges forming a square, with no quantum labels on its vertices. Give each edge the same local space
+
+$$
+\mathcal H_e
+= \operatorname{span}\{|-1\rangle_e,|0\rangle_e,|1\rangle_e\}.
+$$
+
+Before imposing any constraints, the graph space is the tensor product of these four local spaces. Choosing one basis label from each factor identifies a basis state of the complete graph:
+
+$$
+\mathcal H_\Gamma=\bigotimes_{e=0}^{3}\mathcal H_e,
+\qquad
+|\sigma\rangle
+=|-1\rangle_{e_0}\otimes|0\rangle_{e_1}
+ \otimes|1\rangle_{e_2}\otimes|-1\rangle_{e_3}.
+$$
+
+![A square with the same three-label local space on every edge, followed by the configuration array whose four entries are the selected edge labels.](../../assets/images/hilbert/edge-basis.svg)
+
+The matching edge and array colors identify the local domain. The hollow vertices carry no labels, so they contribute no array entries. The symbols $e_0,\ldots,e_3$ and $v_0,\ldots,v_3$ refer to positions in the graph's edge and vertex sequences. The drawing follows the order of [`Grid2D(2, 2)`](../../api/public/neuralqx/graph/index.md#neuralqx.graph.Grid2D), with orientation arrows omitted to keep the local spaces visible. This order is not a walk around the square.
+
+neuraLQX represents this particular basis configuration by the array `[-1, 0, 1, -1]`. Its four entries are **basis labels**. The wavefunction amplitude $\psi_\theta(\sigma)$ is a separate complex number supplied by the network. A general wavefunction on this small space has 81 basis amplitudes, since $\dim\mathcal H_\Gamma=3^4$, even though each configuration needs only four scalar entries.
+
+This is a homogeneous space because the same local declaration is used on every enabled edge. [Local spaces](local-spaces.md) extends the picture to different edge domains, labels on vertices, and several components on one entity. [State layouts](state-layouts.md) explains how those choices determine the array order. A [constraint](constraints.md) selects allowed combinations of labels from the product basis. In the [gauge invariant SU(2) basis](su2.md#construct-a-gauge-invariant-spin-network-space), admissible edge spins and vertex intertwiners are coupled, so their array entries cannot be chosen independently.
+
 ## Choose a supplied space or define the local domains
 
 For the supplied gravity models, begin with the corresponding U(1) or SU(2) space. They already know the representation, its constraints, and how to generate valid initial configurations.

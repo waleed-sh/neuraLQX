@@ -102,6 +102,17 @@ $$
 
 For four incident spins $\tfrac12$, the allowed channels are $k=0$ and $k=1$. The stored channel labels are therefore `0` and `2`. They identify two different intertwiners with the same edge spins. A channel label is the doubled intermediate spin, not an ordinal such as “first intertwiner” or “second intertwiner”.
 
+![Four spin one half legs recoupled through an intermediate spin k, with the two allowed channels k equal to zero and one stored as doubled labels zero and two.](../../assets/images/hilbert/su2-intertwiner.svg)
+
+The central terracotta segment is an internal line of the recoupling diagram inside one vertex. It is not an extra edge of the computational graph. Both pairs must admit the same intermediate spin, which is contracted to make the invariant tensor. In this example,
+
+$$
+\dim\operatorname{Inv}
+\left(V_{\frac12}^{\otimes4}\right)=2,
+$$
+
+so fixing the four edge spins still leaves a two-dimensional intertwiner space at that vertex. A configuration chooses one of its recoupling basis labels, while the wavefunction can assign amplitudes to both choices.
+
 The [SU(2) volume](../lqx/su2-volume/index.md) acts within this local intertwiner space at fixed edge spins. In general it can mix channel states, so the stored channel label is not a volume eigenvalue. The volume guide explains that action and its dense and sparse numerical evaluations.
 
 More generally, a vertex of valence $d>3$ has $d-3$ channel entries. The first couples $j_1$ and $j_2$, each subsequent channel couples the previous channel with the next incident spin, and the final channel must couple admissibly with the last two edge spins. The graph edge order determines the order of incident legs in this construction. You can inspect it through `graph_metadata.incident_edges_by_vertex`, or retrieve the ordered labels with `local_vertex_state`.
@@ -150,6 +161,29 @@ vertex_admissibility
 ```
 
 Completion chooses the first admissible channel assignment at each vertex. It is useful for preparing a particular configuration, but it does not sample all intertwiners for those edge spins. In this example, replacing one channel by `2` gives another valid basis state. Replacing it by `1` violates the coupling parity rule even though `1` is inside that site's allocated numerical range.
+
+![The K5 graph with spin one half on every edge, channel one at the first vertex and channel zero at the remaining vertices, followed by its fifteen-entry array of doubled spin and channel labels.](../../assets/images/hilbert/su2-spin-network.svg)
+
+This is the configuration named `alternative` above. Every green edge has physical spin $j=\tfrac12$, stored as `1`. The highlighted vertex $v_0$ uses $k=1$, stored as `2`, and the other four vertices use $k=0$. Only the five marked vertices are graph vertices. Intersections between lines in the drawing add neither vertices nor channel entries.
+
+The array has two kinds of coordinates: ten edge spins followed by five vertex channels. Their separation in storage does not make them independent choices. Each channel must be compatible with the incident spins. In particular, changing an edge spin can invalidate the intertwiners at its endpoints even when every scalar remains within its allocated range.
+
+Unlike the generic edge and vertex product in [Local spaces](local-spaces.md#heterogeneous-edge-and-vertex-domains), the gauge invariant space is assembled from admissible spin sectors. At fixed edge spins, its remaining basis choices live in the vertex invariant tensor spaces:
+
+$$
+\mathcal H_\Gamma^{\mathrm{GI}}
+\cong
+\bigoplus_{\{j_e\}}
+\bigotimes_v
+\operatorname{Inv}
+\left(
+\bigotimes_{e\ \mathrm{outgoing\ at}\ v}V_{j_e}
+\otimes
+\bigotimes_{e\ \mathrm{incoming\ at}\ v}V_{j_e}^{*}
+\right),
+$$
+
+where the sum respects the edge cutoff. The possible intertwiner labels can therefore change from one edge spin sector to another. The fixed array layout stores the coordinates, while the admissibility rules determine which combinations actually label basis states.
 
 Use `is_valid` for a single configuration or batch. `explain_invalid_state` is a diagnostic for one integer configuration and reports the first failed condition, including bounds or vertex admissibility. `site_info(site)` identifies whether an entry is an edge or channel and gives its allowed bound. These helpers are useful when comparing externally prepared spin network data with neuraLQX's recoupling convention.
 
@@ -272,6 +306,12 @@ True
 ```
 
 The spin-zero block has one magnetic state, and the spin-one-half block has four. The square therefore has $5^4=625$ link basis states. `is_valid` checks membership in that link product. It does not impose a vertex Gauss condition. `encode` returns `-1` for invalid or out-of-cutoff magnetic labels, so validate configurations after assembling them.
+
+![A Peter–Weyl link state with spin and magnetic labels, the table of five possible integer encodings at doubled cutoff one, and the four-entry encoded configuration for the square.](../../assets/images/hilbert/su2-link-basis.svg)
+
+The figure decodes the entry `2` on $e_2$ as $(2j,2m,2n)=(1,-1,1)$. The magnetic indices belong to the representation spaces at the two ends of that link. They are part of its encoded basis label, rather than separately stored vertex occupations or intertwiner channels.
+
+This differs from the [three-component U(1) array](local-spaces.md#several-components-on-each-entity). A U(1)$^3$ configuration stores three independent charge components per edge. A Peter–Weyl configuration stores one integer per edge, and its decoded magnetic labels are restricted by the decoded spin. There is no vertex channel block in this representation.
 
 This space uses the generic scalar edge layout. Its `random_state` draws product basis configurations, and its dimension is available without enumerating the graph product. Indexability still depends on the total dimension fitting the supported [basis numbering](state-layouts.md#values-local-indices-and-basis-numbers) range.
 

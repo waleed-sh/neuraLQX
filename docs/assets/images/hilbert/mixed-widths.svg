@@ -1,0 +1,83 @@
+<!--
+Copyright (c) 2026 The neuraLQX Authors - All rights reserved.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+   http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="565" viewBox="0 0 800 565" role="img" aria-labelledby="title desc">
+<title id="title">Different widths do not require padding</title>
+<desc id="desc">Edge zero carries one scalar label in the domain five, six. The other three edges carry two binary components. The flat array stores four component-zero labels and three component-one labels, skipping the missing component of edge zero.</desc>
+<g font-family="Arial, Helvetica, sans-serif" fill="#18363b">
+<rect x="0" y="0" width="800" height="565" rx="18" fill="#edf6f9" stroke="none" stroke-width="1.5"/>
+<text x="28" y="45" font-size="27" fill="#18363b" font-weight="bold" text-anchor="start">Different widths do not require padding</text>
+<rect x="28" y="75" width="744" height="260" rx="8" fill="#ffffff" stroke="none" stroke-width="1.5"/>
+<text x="58" y="112" font-size="20" fill="#18363b" font-weight="bold" text-anchor="start">Entity view</text>
+<text x="125" y="153" font-size="20" fill="#18363b" font-weight="bold" text-anchor="middle">e₀</text>
+<rect x="70" y="174" width="110" height="44" rx="5" fill="#e29578" stroke="none" stroke-width="1.5"/>
+<text x="125" y="205" font-size="24" fill="#18363b" font-weight="normal" text-anchor="middle">5</text>
+<rect x="70" y="237" width="110" height="44" rx="5" fill="#edf6f9" stroke="none" stroke-width="1.5"/>
+<text x="125" y="266" font-size="18" fill="#49676b" font-weight="normal" text-anchor="middle">absent</text>
+<text x="125" y="312" font-size="17" fill="#18363b" font-weight="normal" text-anchor="middle">1 component</text>
+<text x="307" y="153" font-size="20" fill="#18363b" font-weight="bold" text-anchor="middle">e₁</text>
+<rect x="252" y="174" width="110" height="44" rx="5" fill="#83c5be" stroke="none" stroke-width="1.5"/>
+<text x="307" y="205" font-size="24" fill="#18363b" font-weight="normal" text-anchor="middle">0</text>
+<rect x="252" y="237" width="110" height="44" rx="5" fill="#83c5be" stroke="none" stroke-width="1.5"/>
+<text x="307" y="268" font-size="24" fill="#18363b" font-weight="normal" text-anchor="middle">1</text>
+<text x="307" y="312" font-size="17" fill="#18363b" font-weight="normal" text-anchor="middle">2 components</text>
+<text x="489" y="153" font-size="20" fill="#18363b" font-weight="bold" text-anchor="middle">e₂</text>
+<rect x="434" y="174" width="110" height="44" rx="5" fill="#83c5be" stroke="none" stroke-width="1.5"/>
+<text x="489" y="205" font-size="24" fill="#18363b" font-weight="normal" text-anchor="middle">1</text>
+<rect x="434" y="237" width="110" height="44" rx="5" fill="#83c5be" stroke="none" stroke-width="1.5"/>
+<text x="489" y="268" font-size="24" fill="#18363b" font-weight="normal" text-anchor="middle">0</text>
+<text x="489" y="312" font-size="17" fill="#18363b" font-weight="normal" text-anchor="middle">2 components</text>
+<text x="671" y="153" font-size="20" fill="#18363b" font-weight="bold" text-anchor="middle">e₃</text>
+<rect x="616" y="174" width="110" height="44" rx="5" fill="#83c5be" stroke="none" stroke-width="1.5"/>
+<text x="671" y="205" font-size="24" fill="#18363b" font-weight="normal" text-anchor="middle">0</text>
+<rect x="616" y="237" width="110" height="44" rx="5" fill="#83c5be" stroke="none" stroke-width="1.5"/>
+<text x="671" y="268" font-size="24" fill="#18363b" font-weight="normal" text-anchor="middle">1</text>
+<text x="671" y="312" font-size="17" fill="#18363b" font-weight="normal" text-anchor="middle">2 components</text>
+<text x="28" y="372" font-size="20" fill="#18363b" font-weight="bold" text-anchor="start">Flat configuration</text>
+<path d="M162 406 h-7 v48 h7 M638 406 h7 v48 h-7" fill="none" stroke="#18363b" stroke-width="2"/>
+<rect x="171" y="408" width="62" height="44" rx="4" fill="#e29578" stroke="none" stroke-width="1.5"/>
+<text x="202" y="437" font-size="24" fill="#18363b" font-weight="normal" text-anchor="middle">5</text>
+<text x="202" y="394" font-size="18" fill="#18363b" font-weight="normal" text-anchor="middle">e₀</text>
+<text x="202" y="477" font-size="16" fill="#49676b" font-weight="normal" text-anchor="middle">0</text>
+<rect x="237" y="408" width="62" height="44" rx="4" fill="#83c5be" stroke="none" stroke-width="1.5"/>
+<text x="268" y="437" font-size="24" fill="#18363b" font-weight="normal" text-anchor="middle">0</text>
+<text x="268" y="394" font-size="18" fill="#18363b" font-weight="normal" text-anchor="middle">e₁</text>
+<text x="268" y="477" font-size="16" fill="#49676b" font-weight="normal" text-anchor="middle">1</text>
+<rect x="303" y="408" width="62" height="44" rx="4" fill="#83c5be" stroke="none" stroke-width="1.5"/>
+<text x="334" y="437" font-size="24" fill="#18363b" font-weight="normal" text-anchor="middle">1</text>
+<text x="334" y="394" font-size="18" fill="#18363b" font-weight="normal" text-anchor="middle">e₂</text>
+<text x="334" y="477" font-size="16" fill="#49676b" font-weight="normal" text-anchor="middle">2</text>
+<rect x="369" y="408" width="62" height="44" rx="4" fill="#83c5be" stroke="none" stroke-width="1.5"/>
+<text x="400" y="437" font-size="24" fill="#18363b" font-weight="normal" text-anchor="middle">0</text>
+<text x="400" y="394" font-size="18" fill="#18363b" font-weight="normal" text-anchor="middle">e₃</text>
+<text x="400" y="477" font-size="16" fill="#49676b" font-weight="normal" text-anchor="middle">3</text>
+<rect x="435" y="408" width="62" height="44" rx="4" fill="#83c5be" stroke="none" stroke-width="1.5"/>
+<text x="466" y="437" font-size="24" fill="#18363b" font-weight="normal" text-anchor="middle">1</text>
+<text x="466" y="394" font-size="18" fill="#18363b" font-weight="normal" text-anchor="middle">e₁</text>
+<text x="466" y="477" font-size="16" fill="#49676b" font-weight="normal" text-anchor="middle">4</text>
+<rect x="501" y="408" width="62" height="44" rx="4" fill="#83c5be" stroke="none" stroke-width="1.5"/>
+<text x="532" y="437" font-size="24" fill="#18363b" font-weight="normal" text-anchor="middle">0</text>
+<text x="532" y="394" font-size="18" fill="#18363b" font-weight="normal" text-anchor="middle">e₂</text>
+<text x="532" y="477" font-size="16" fill="#49676b" font-weight="normal" text-anchor="middle">5</text>
+<rect x="567" y="408" width="62" height="44" rx="4" fill="#83c5be" stroke="none" stroke-width="1.5"/>
+<text x="598" y="437" font-size="24" fill="#18363b" font-weight="normal" text-anchor="middle">1</text>
+<text x="598" y="394" font-size="18" fill="#18363b" font-weight="normal" text-anchor="middle">e₃</text>
+<text x="598" y="477" font-size="16" fill="#49676b" font-weight="normal" text-anchor="middle">6</text>
+<path d="M171 488 v5 H431 v-5" fill="none" stroke="#006d77" stroke-width="1.5"/>
+<text x="301" y="518" font-size="19" fill="#18363b" font-weight="normal" text-anchor="middle">Component 0</text>
+<path d="M435 488 v5 H629 v-5" fill="none" stroke="#006d77" stroke-width="1.5"/>
+<text x="532" y="518" font-size="19" fill="#18363b" font-weight="normal" text-anchor="middle">Component 1</text>
+<text x="400" y="548" font-size="20" fill="#18363b" font-weight="normal" text-anchor="middle">Seven stored labels, with no component 1 entry for e₀</text>
+</g></svg>

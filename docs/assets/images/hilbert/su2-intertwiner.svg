@@ -1,0 +1,49 @@
+<!--
+Copyright (c) 2026 The neuraLQX Authors - All rights reserved.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+   http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="550" viewBox="0 0 800 550" role="img" aria-labelledby="title desc">
+<title id="title">Two intertwiners for four spin one half legs</title>
+<desc id="desc">A four-valent invariant tensor is resolved into two spin couplings joined by an intermediate spin k. With four incident spins one half, the shared channel can be zero or one, stored as doubled labels zero or two. This is a local recoupling diagram inside the vertex, not an added graph edge.</desc>
+<g font-family="Arial, Helvetica, sans-serif" fill="#18363b">
+<rect x="0" y="0" width="800" height="550" rx="18" fill="#edf6f9" stroke="none" stroke-width="1.5"/>
+<text x="28" y="45" font-size="27" fill="#18363b" font-weight="bold" text-anchor="start">Two intertwiners for four spin one half legs</text>
+<text x="28" y="82" font-size="20" fill="#18363b" font-weight="normal" text-anchor="start">A local recoupling diagram inside one four-valent vertex</text>
+<rect x="28" y="107" width="744" height="227" rx="8" fill="#ffffff" stroke="none" stroke-width="1.5"/>
+<path d="M98 154 L252 221" fill="none" stroke="#83c5be" stroke-width="8" stroke-linecap="round"/>
+<path d="M98 288 L252 221" fill="none" stroke="#83c5be" stroke-width="8" stroke-linecap="round"/>
+<path d="M548 221 L702 154" fill="none" stroke="#83c5be" stroke-width="8" stroke-linecap="round"/>
+<path d="M548 221 L702 288" fill="none" stroke="#83c5be" stroke-width="8" stroke-linecap="round"/>
+<path d="M252 221 L548 221" fill="none" stroke="#e29578" stroke-width="8" stroke-linecap="round"/>
+<circle cx="252" cy="221" r="10" fill="#ffddd2" stroke="#18363b" stroke-width="2"/>
+<circle cx="548" cy="221" r="10" fill="#ffddd2" stroke="#18363b" stroke-width="2"/>
+<text x="400" y="196" font-size="24" fill="#18363b" font-weight="bold" text-anchor="middle">k = 0 or 1</text>
+<text x="400" y="266" font-size="19" fill="#18363b" font-weight="normal" text-anchor="middle">Same k for both pairs</text>
+<text x="98" y="139" font-size="21" fill="#18363b" font-weight="normal" text-anchor="middle">j₁ = 1/2</text>
+<text x="98" y="318" font-size="21" fill="#18363b" font-weight="normal" text-anchor="middle">j₂ = 1/2</text>
+<text x="702" y="139" font-size="21" fill="#18363b" font-weight="normal" text-anchor="middle">j₃ = 1/2</text>
+<text x="702" y="318" font-size="21" fill="#18363b" font-weight="normal" text-anchor="middle">j₄ = 1/2</text>
+<text x="28" y="377" font-size="20" fill="#18363b" font-weight="bold" text-anchor="start">One channel slot in the configuration</text>
+<rect x="28" y="398" width="353" height="111" rx="8" fill="#ffffff" stroke="none" stroke-width="1.5"/>
+<rect x="419" y="398" width="353" height="111" rx="8" fill="#ffffff" stroke="none" stroke-width="1.5"/>
+<rect x="50.5" y="436" width="65" height="32" rx="7" fill="#ffddd2" stroke="none" stroke-width="1.5"/>
+<text x="83" y="459" font-size="20" fill="#18363b" font-weight="normal" text-anchor="middle">0</text>
+<text x="134" y="440" font-size="20" fill="#18363b" font-weight="normal" text-anchor="start">k = 0</text>
+<text x="134" y="470" font-size="20" fill="#18363b" font-weight="normal" text-anchor="start">stored channel 2k = 0</text>
+<rect x="441.5" y="436" width="65" height="32" rx="7" fill="#e29578" stroke="none" stroke-width="1.5"/>
+<text x="474" y="459" font-size="20" fill="#18363b" font-weight="normal" text-anchor="middle">2</text>
+<text x="525" y="440" font-size="20" fill="#18363b" font-weight="normal" text-anchor="start">k = 1</text>
+<text x="525" y="470" font-size="20" fill="#18363b" font-weight="normal" text-anchor="start">stored channel 2k = 2</text>
+<text x="400" y="536" font-size="20" fill="#18363b" font-weight="normal" text-anchor="middle">The edge spins stay fixed while the intertwiner changes</text>
+</g></svg>
