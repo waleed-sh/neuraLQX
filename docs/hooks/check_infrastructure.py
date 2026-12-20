@@ -110,6 +110,7 @@ class InfrastructureTests(unittest.TestCase):
         config = load_config(str(ROOT / "mkdocs.yml"))
         notebook_options = dict(config.plugins["mkdocs-jupyter"].config)
         self.assertIs(notebook_options["execute"], False)
+        self.assertIs(notebook_options["include_requirejs"], False)
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             docs = root / "docs"
@@ -138,7 +139,13 @@ class InfrastructureTests(unittest.TestCase):
                         "cell_type": "markdown",
                         "id": "title",
                         "metadata": {},
-                        "source": ["# Saved output"],
+                        "source": [
+                            "# Saved output\n\n"
+                            "[Read the overview](index.md?view=tutorial#overview)\n\n"
+                            "[This notebook](saved.ipynb#saved-output)\n\n"
+                            "[External reference](https://example.org/guide.md)\n\n"
+                            "[This heading](#saved-output)"
+                        ],
                     },
                     {
                         "cell_type": "code",
@@ -185,7 +192,26 @@ class InfrastructureTests(unittest.TestCase):
                 # Desktop and mobile must both retain all nested pages and expand
                 # the ancestors of the current page, including depth three.
                 document = BeautifulSoup(html, "html.parser")
+                self.assertFalse(any(
+                    "require.min.js" in script.get("src", "")
+                    for script in document.find_all("script")
+                ))
                 self.assertEqual(document.select_one("a[download]")["href"], "saved.ipynb")
+                self.assertEqual(
+                    document.find("a", string="Read the overview")["href"],
+                    "../?view=tutorial#overview",
+                )
+                self.assertEqual(
+                    document.find("a", string="This notebook")["href"],
+                    "./#saved-output",
+                )
+                self.assertEqual(
+                    document.find("a", string="External reference")["href"],
+                    "https://example.org/guide.md",
+                )
+                self.assertEqual(
+                    document.find("a", string="This heading")["href"], "#saved-output"
+                )
                 menus = document.select("nav.nqx-navigation")
                 self.assertEqual(len(menus), 2)
                 for menu in menus:

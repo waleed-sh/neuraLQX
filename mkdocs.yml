@@ -250,7 +250,8 @@ plugins:
       execute: false
       allow_errors: false
       include_source: true
-      include_requirejs: true
+      # Static outputs use the site's KaTeX renderer. RequireJS intercepts it.
+      include_requirejs: false
       cache: true
       cache_dir: .cache/mkdocs-jupyter
   - mkdocstrings:
@@ -302,6 +303,7 @@ extra_css:
 
 extra_javascript:
   - assets/javascripts/navigation.js
+  - assets/javascripts/notebooks.js
 
 exclude_docs: |
   **/AGENTS.md

@@ -372,7 +372,18 @@ article .jp-Notebook {
   --jp-content-font-color2: var(--muted-foreground);
   --jp-cell-editor-background: var(--code);
   --jp-cell-editor-border-color: var(--border);
+  --jp-cell-inprompt-font-color: var(--muted-foreground);
+  --jp-cell-outprompt-font-color: var(--muted-foreground);
+  --jp-cell-prompt-opacity: 1;
+  --jp-cell-prompt-not-active-opacity: 1;
+  --jp-cell-prompt-not-active-font-color: var(--muted-foreground);
+  --jp-mirror-editor-variable-color: var(--foreground);
   --jp-mirror-editor-keyword-color: var(--primary);
+  --jp-mirror-editor-punctuation-color: var(--foreground);
+  --jp-mirror-editor-operator-color: var(--primary);
+  --jp-mirror-editor-number-color: var(--primary);
+  --jp-mirror-editor-string-color: var(--warning-foreground);
+  --jp-mirror-editor-comment-color: var(--muted-foreground);
   padding: 0;
   background: transparent;
 }
