@@ -33,7 +33,7 @@ def amplitudes(params, configurations):
     return params["table"].reshape(4)[configurations[..., 0].astype(jnp.int32)]
 
 
-def check_energy_step(build, method, tensor):
+def check_energy_step(build, method, tensor, *, scale=None):
     n = jax.device_count()
     h = levels(4)
     multiplicities = np.array([1, 2, 1, 4])
@@ -56,13 +56,15 @@ def check_energy_step(build, method, tensor):
     stats, force = state.expect_and_grad(ham)
     expected_force = 2 * prob * (energies - prob @ energies)
     metric = np.diag(prob) - np.outer(prob, prob) + 0.2 * np.eye(4)
+    if scale is not None:
+        metric += scale * np.diag(prob * (1 - prob))
     expected = np.linalg.solve(metric, expected_force).reshape(2, 2)
     np.testing.assert_allclose(stats.mean, prob @ energies, atol=6e-6)
     for shard in force["table"].addressable_shards:
         np.testing.assert_allclose(
             shard.data, expected_force.reshape(2, 2)[shard.index], atol=7e-6
         )
-    sr = SR(qgt=build, solver=method, diag_shift=0.2)
+    sr = SR(qgt=build, solver=method, diag_shift=0.2, diag_scale=scale)
     update = sr(state, force, step=0)
     for shard in update["table"].addressable_shards:
         np.testing.assert_allclose(shard.data, expected[shard.index], atol=9e-6)

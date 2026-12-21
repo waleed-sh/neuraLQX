@@ -39,6 +39,13 @@ def moments(matrix, *, split):
     variance = np.mean(abs(x - mean) ** 2)
     between = np.var(x.mean(axis=1))
     error = np.sqrt(between / chains if chains > 1 else variance / n)
+    if chains == 1 and n >= 4 and variance > 0:
+        # Direct lag products are independent of the FFT and streaming code.
+        y = x[0] - mean
+        corr = np.correlate(y, y, "full")[n - 1 :].real / (n * variance)
+        pairs = corr[: 2 * (n // 2)].reshape(-1, 2).sum(axis=1)
+        tau = np.maximum(0, np.minimum.accumulate(pairs)).sum() - 0.5
+        error = np.sqrt(2 * tau * variance / n) if tau > 0 else np.nan
     if split:
         n = n // 2
         if n:

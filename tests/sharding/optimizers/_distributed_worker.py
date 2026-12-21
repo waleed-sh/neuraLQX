@@ -81,6 +81,8 @@ def check():
     from neuralqx.optimizer import solver
     from tests.sharding.layouts import execution
     from tests.sharding.layouts import process_boundary_mesh
+    from tests.sharding.test_numerical_kernels import check_lag_kernels
+    from tests.sharding.test_numerical_kernels import check_precision_target
 
     from .geometry import geometry_case
     from .gmres import check_gmres
@@ -102,15 +104,20 @@ def check():
                 mesh, P(("samples", "operators"), "tensor"), P("tensor")
             )
             check_energy_step(qgt_onthefly, solver.gmres, 2)
+            check_energy_step(qgt_onthefly, solver.cg, 2, scale=0.2)
         return
 
     with execution():
+        check_lag_kernels()
+        check_precision_target()
         check_rank_owned_linear_systems()
         for build in (qgt_jacobian_dense, qgt_onthefly):
             for mode in ("real", "complex", "holomorphic"):
                 samples = geometry_case(build, mode, "empty-partition", None, "cg")
                 assert not samples.is_fully_addressable
             geometry_case(build, "complex", "empty-partition", None, "gmres")
+            geometry_case(build, "complex", "empty-partition", 4, "cg", scale=0.23)
+            geometry_case(build, "holomorphic", "uniform", 4, "smooth", scale=0.15)
         owned = np.asarray(
             [s.index[0].start or 0 for s in samples.addressable_shards], dtype=np.int32
         )

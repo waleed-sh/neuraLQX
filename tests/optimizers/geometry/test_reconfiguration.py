@@ -212,14 +212,18 @@ def test_sr_and_optax_follow_exact_two_level_energy_descent(build, method):
     assert "SR(" in repr(pre)
 
 
-def test_shift_schedule_and_unsupported_diagonal_scaling_are_validated():
+def test_both_regularization_schedules_are_validated_and_forwarded():
     state = state_for("real")
     for option in ("diag_shift", "diag_scale"):
         sr = SR(**{option: lambda t: t})
         with pytest.raises(TypeError, match=option):
             sr.lhs_constructor(state)
-    with pytest.raises(NotImplementedError, match="diag_scale"):
-        SR(diag_scale=0.1).lhs_constructor(state, step=2)
+    sr = SR(diag_scale=lambda t: 0.1 * t, diag_shift=lambda t: 0.2 / t)
+    for step in (1, 2, 4):
+        op = sr.lhs_constructor(state, step=step)
+        S = covariance("real")
+        ref = S + (0.2 / step) * np.eye(2) + (0.1 * step) * np.diag(S.diagonal())
+        np.testing.assert_allclose(op.to_dense(), ref, atol=2e-6)
     gradient = {"test": jnp.array([0.2])}
     assert identity_preconditioner(state, gradient, step=4) is gradient
 

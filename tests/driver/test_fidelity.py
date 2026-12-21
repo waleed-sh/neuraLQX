@@ -210,4 +210,7 @@ def test_unequal_chain_lengths_only_split_at_common_independent_boundaries(
     )
     np.testing.assert_allclose(stat.mean, mean, atol=2e-6)
     np.testing.assert_allclose(stat.error_of_mean, expected_error, atol=2e-6)
+    if len(groups) > 1:
+        expected_tau = count * expected_error**2 / (2 * np.var(centered * count))
+        np.testing.assert_allclose(stat.tau_int, expected_tau, atol=3e-6)
     assert np.isfinite(stat.r_hat) == (count == 18)

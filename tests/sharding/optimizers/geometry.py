@@ -28,7 +28,7 @@ from tests.optimizers.geometry.reference import unpack
 from tests.sharding.layouts import check_slices
 
 
-def geometry_case(build, mode, weight_mode, chunk, method):
+def geometry_case(build, mode, weight_mode, chunk, method, *, scale=None):
     n = jax.device_count()
     # Workers have different means and weights. Averaging local covariances
     # would lose the between-worker term, even if every rank agreed on the result.
@@ -48,8 +48,11 @@ def geometry_case(build, mode, weight_mode, chunk, method):
         mode=mode,
         chunk_size=chunk,
         diag_shift=0.25,
+        diag_scale=scale,
     )
     exact = covariance(mode, labels=labels, weights=weights, shift=0.25)
+    if scale is not None:
+        exact += scale * np.diag(np.diag(exact).real - 0.25)
     direction = np.linspace(-0.4, 0.7, len(exact))
     if mode == "holomorphic":
         direction = direction + 1j * direction[::-1]
@@ -61,6 +64,7 @@ def geometry_case(build, mode, weight_mode, chunk, method):
         solve = {
             "cg": solver.cg(tol=1e-6),
             "direct": solver.solve(assume_a="pos"),
+            "smooth": solver.pinv_smooth,
             "gmres": solver.gmres(tol=1e-6),
         }[method]
         vector, _ = metric.solve(

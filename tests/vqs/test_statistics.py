@@ -19,6 +19,7 @@ import numpy as np
 import pytest
 
 from neuralqx.operator import PenaltyCost
+from neuralqx.utils.stats import statistics
 from tests.operators.reference import C
 
 from .reference import PROPOSAL_COUNTS
@@ -67,3 +68,69 @@ def test_penalty_diagnostics_match_independent_chain_and_split_chain_moments(
         check_owned(stats.variance, variance)
         check_owned(stats.error_of_mean, error)
         check_owned(stats.r_hat, rhat)
+
+
+@pytest.mark.parametrize("importance", [False, True])
+def test_local_statistics_use_the_ordered_influence_series(importance):
+    state, (_, _, parent), p, labels = state_and_batch(importance=importance, chains=4)
+    psi = wave(p)
+    raw = ((C @ psi) / psi)[labels]
+    weights = (
+        abs(psi[labels]) ** 2 / PROPOSAL_COUNTS[labels]
+        if importance
+        else np.ones(labels.shape)
+    )
+    mean = np.average(raw, weights=weights)
+    influence = (raw - mean) * weights / weights.mean()
+    summary = state.local_estimators(parent).to_stats(method="fft", max_lag=5)
+    expected = statistics(influence, method="fft", max_lag=5)
+    check_owned(summary.mean, mean)
+    check_owned(summary.error, expected.error)
+    check_owned(summary.tau_int, expected.tau_int)
+
+
+@pytest.mark.parametrize("chains", [1, 4])
+def test_precision_target_collects_fresh_batches_and_keeps_chain_boundaries(chains):
+    state, (_, _, op), p, _ = state_and_batch(chains=chains)
+    reference, _, _, _ = state_and_batch(chains=chains)
+    batches = [np.asarray(reference.sample()[0]) for _ in range(3)]
+    result = state.expect_to_precision(
+        op, atol=100, min_samples_per_chain=17, max_batches=3, max_lag=15, chunk_size=4
+    )
+    psi = wave(p)
+    values = ((C @ psi) / psi)[np.concatenate(batches, axis=1)[..., 0].astype(int)]
+    expected = statistics(values, max_lag=15)
+    np.testing.assert_array_equal(state.samples, batches[-1])
+    assert result.n_samples == values.size
+    check_owned(result.mean, expected.mean)
+    check_owned(result.error, expected.error)
+    check_owned(result.tau_int, expected.tau_int)
+
+
+def test_precision_target_validates_before_sampling_and_honors_the_budget():
+    state, (_, _, op), _, _ = state_and_batch()
+    cached = state.samples
+    for kwargs in (
+        {},
+        dict(atol=-1),
+        dict(rtol=np.nan),
+        dict(atol=1, max_lag=0),
+        dict(atol=1, max_batches=0),
+        dict(atol=1, min_samples_per_chain=3),
+        dict(atol=1, samples=cached),
+    ):
+        with pytest.raises(ValueError):
+            state.expect_to_precision(op, **kwargs)
+    weighted, _, _, _ = state_and_batch(importance=True)
+    for vstate, observable in [
+        (weighted, op),
+        (state, cost(op)),
+        (state, [op, cost(op)]),
+    ]:
+        with pytest.raises(NotImplementedError, match="ordinary"):
+            vstate.expect_to_precision(observable, atol=1e-2)
+    assert state.samples is cached
+    with pytest.raises(RuntimeError, match="2 batches"):
+        state.expect_to_precision(
+            op, rtol=1e-15, min_samples_per_chain=5, max_batches=2
+        )

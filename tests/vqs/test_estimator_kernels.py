@@ -101,3 +101,44 @@ def test_connected_batches_with_an_incompatible_source_count_are_rejected():
             mel[:-1],
             chunk_size=None,
         )
+
+
+@pytest.mark.parametrize("chunk", [None, 127])
+def test_padded_reductions_and_pullbacks_reuse_the_executable_and_repeat_bitwise(chunk):
+    # Many contributions per source exercise the device reduction tree.
+    # This test also runs on GPUs without requiring host callbacks or flags.
+    rng = np.random.default_rng(38)
+    x = rng.normal(size=(53, 5)).astype(np.float32)
+    xp = rng.normal(size=(53, 257, 5)).astype(np.float32)
+    p = rng.normal(size=5).astype(np.float32) * 0.1
+    entries = rng.normal(size=xp.shape[:2]).astype(np.float32)
+    u = rng.random(size=entries.shape)
+    delta = xp.astype(np.float64) - x[:, None, :]
+
+    def model(params, samples):
+        return (params * samples).sum(axis=-1)
+
+    def evaluate(params, inputs, targets, mels):
+        rows = local_values_from_connections(
+            model, params, inputs, targets, mels, chunk_size=chunk
+        )
+        return rows.mean(), rows
+
+    run = jax.jit(jax.value_and_grad(evaluate, has_aux=True))
+    run(p, x, xp, entries)
+    for density in (0.0, 0.03, 0.7, 1.0):
+        mels = np.where(u < density, entries, np.float32(0))
+        targets = np.where((mels != 0)[..., None], xp, np.float32(np.nan))
+        with jax.no_tracing():
+            result = run(p, x, targets, mels)
+        (_, rows), grad = result
+        coefficients = mels * np.exp(delta @ p)
+        expected_grad = (delta * coefficients[..., None]).sum(axis=1).mean(axis=0)
+        np.testing.assert_allclose(rows, coefficients.sum(axis=1), atol=2e-5, rtol=2e-5)
+        np.testing.assert_allclose(grad, expected_grad, atol=2e-5, rtol=2e-5)
+        expected = [np.asarray(v).tobytes() for v in jax.tree.leaves(result)]
+        for _ in range(5):
+            repeat = run(p, x, targets, mels)
+            assert [
+                np.asarray(v).tobytes() for v in jax.tree.leaves(repeat)
+            ] == expected

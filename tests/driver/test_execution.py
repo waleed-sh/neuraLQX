@@ -304,3 +304,88 @@ def test_failed_joint_update_leaves_all_parameters_and_optimizer_histories_ready
     np.testing.assert_allclose(
         [s.parameters["x"] for s in states], [1.6, 4.0], atol=1e-6
     )
+
+
+@pytest.mark.jaxjit
+def test_restored_sampler_adam_and_sr_warm_start_replay_training(tmp_path):
+    """Continue a scheduled, warm-started solve from independently restored data."""
+    from neuralqx.optimizer import SR
+    from neuralqx.optimizer import solver
+    from neuralqx.sampler import MetropolisLocal
+    from neuralqx.utils.io.serialization import load_pytree
+    from neuralqx.utils.io.serialization import save_pytree
+    from neuralqx.vqs import VariationalState
+    from tests.operators.reference import MatrixRows
+
+    from .reference import table_log
+
+    h = levels(3)
+    observable = MatrixRows(h, jnp.diag(jnp.array([0.25, 1.0, -0.75])), hermitian=True)
+
+    def driver(seed):
+        state = VariationalState(
+            MetropolisLocal(h, n_chains=1),
+            apply_fn=table_log,
+            parameters={"table": jnp.array([[0.2], [-0.3], [0.4]])},
+            n_samples=128,
+            sampler_seed=seed,
+        )
+        preconditioner = SR(
+            solver=solver.cg(tol=1e-6),
+            diag_shift=0.1,
+            diag_scale=lambda t: 0.4 / (t + 1),
+            mode="real",
+        )
+        return VMC(
+            observable,
+            optax.adam(0.01),
+            variational_state=state,
+            preconditioner=preconditioner,
+        )
+
+    original = driver(71)
+    list(original.iter(2))
+    state_path = original.state.save(tmp_path / "state", include_samples=False)
+    # A variational-state file owns the chain and wavefunction. Training
+    # continuation additionally needs the schedule position, Adam moments
+    # and initial Krylov direction, which we explicitly save as a second tree.
+    run_path = save_pytree(
+        tmp_path / "training",
+        {
+            "step": jnp.asarray(original.step_count),
+            "adam": original.optimizer_state,
+            "warm_start": original.preconditioner.x0,
+        },
+    )
+    restored = driver(19)
+    restored.state.load(state_path)
+    run = load_pytree(
+        run_path,
+        {
+            "step": jnp.asarray(0),
+            "adam": restored.optimizer_state,
+            "warm_start": jax.tree.map(jnp.zeros_like, restored.state.parameters),
+        },
+    )
+    restored._step_count = int(run["step"])
+    restored.optimizer_state = run["adam"]
+    restored.preconditioner.x0 = run["warm_start"]
+
+    def trajectory_point(engine):
+        return (
+            engine.energy,
+            engine.state.parameters,
+            engine.optimizer_state,
+            engine.preconditioner.x0,
+            engine.state.sampler_state.sigma,
+            jax.random.key_data(engine.state.sampler_state.rng),
+        )
+
+    for _ in range(3):
+        assert list(restored.iter(1)) == list(original.iter(1))
+        actual, expected = trajectory_point(restored), trajectory_point(original)
+        assert jax.tree.structure(actual) == jax.tree.structure(expected)
+        for a, b in zip(
+            jax.tree.leaves(actual), jax.tree.leaves(expected), strict=True
+        ):
+            np.testing.assert_array_equal(a, b)

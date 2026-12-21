@@ -173,10 +173,11 @@ def test_invalid_measures_fail_before_solving(build, weights, message):
 
 
 @pytest.mark.parametrize("build", [qgt_jacobian_dense, qgt_onthefly])
-def test_invalid_coordinate_size_and_unimplemented_scale(build):
+def test_invalid_coordinate_size_and_scale(build):
     state = state_for("real")
-    with pytest.raises(NotImplementedError, match="diag_scale"):
-        build(state, diag_scale=1.0)
+    for scale in (jnp.ones(2), 1.0j):
+        with pytest.raises(ValueError, match="diag_scale"):
+            build(state, diag_scale=scale)
     op = build(state, mode="real")
     for vector in (jnp.zeros((1, 2)), jnp.zeros(1)):
         with pytest.raises(ValueError, match=r"rank-1|parameter size"):
