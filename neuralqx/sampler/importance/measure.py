@@ -101,13 +101,26 @@ class WeightedLocalEstimators(Struct):
         """Importance-weight effective sample size, before chain correlations."""
         return jnp.sum(self.denominator) ** 2 / jnp.sum(self.denominator**2)
 
-    def to_stats(self):
-        """Estimate error bars from centered ratio influence values."""
+    def to_stats(
+        self,
+        *,
+        method: str = "auto",
+        max_lag: int | None = None,
+        block_size: int | None = None,
+    ):
+        """Estimate uncertainty using the ratio's ordered influence values.
+
+        The ``statistics`` options control the time correlation estimator.
+        The returned ESS describes the influence series. The ``ess`` property
+        on this object measures only dispersion of the importance weights.
+        """
         mean = self.mean
         influence = (self.numerator - mean * self.denominator) / jnp.mean(
             self.denominator
         )
-        return statistics(influence).replace(mean=mean)
+        return statistics(
+            influence, method=method, max_lag=max_lag, block_size=block_size
+        ).replace(mean=mean)
 
 
 def normalized_weights(log_values, log_density):
