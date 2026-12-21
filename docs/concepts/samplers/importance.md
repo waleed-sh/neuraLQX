@@ -8,6 +8,8 @@ Ordinary Born sampling follows $|\psi_\theta|^2$. This is a natural choice for q
 
 In neuraLQX, these policies are configured on the sampler and carried out through the [`VariationalState`](../../api/public/neuralqx/vqs/index.md#neuralqx.vqs.VariationalState). The state retains the sampling density with the batch and uses it in expectations, gradients, and stochastic reconfiguration.
 
+The [importance sampling tutorial](../../tutorials/notebooks/importance-sampling.ipynb) compares Born and adaptive importance sampling during VMC on a single U(1) plaquette. It measures solution accuracy against the exact ground state across five sampling seeds, then uses a fixed learned wavefunction to explain the weights and effective sample size.
+
 ## Broaden the distribution with an exponent
 
 [`ImportanceSampling`](../../api/public/neuralqx/sampler/index.md#neuralqx.sampler.ImportanceSampling) uses a base distribution
