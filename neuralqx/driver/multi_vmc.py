@@ -369,12 +369,24 @@ def _fidelity_expect_and_grad_joint_kernel(
             numerator = numerator.reshape((groups, group_size))
             denominator = denominator.reshape((groups, group_size))
         elif groups:
-            stats = WeightedLocalEstimators(numerator, denominator).to_stats()
+            # There is no single time axis through several independent
+            # groups. Only use the moments here and estimate the uncertainty
+            # from the independent group sums, including the shorter tail.
+            stats = WeightedLocalEstimators(numerator, denominator).to_stats(
+                method="iid"
+            )
             centered = numerator - stats.mean * denominator
             whole = centered[:-tail].reshape((groups, group_size)).sum(axis=1)
             # Weight each independent group's influence by its actual draw count.
             error = jnp.sqrt(jnp.sum(whole**2) + centered[-tail:].sum() ** 2)
-            return stats.replace(error_of_mean=error / denominator.sum()), gradient
+            error = error / denominator.sum()
+            variance = stats.variance
+            tau = jnp.where(
+                (variance > 0) & (error > 0),
+                n_samples * error**2 / jnp.where(variance > 0, 2 * variance, 1),
+                jnp.nan,
+            )
+            return stats.replace(error_of_mean=error, tau_int=tau), gradient
     return WeightedLocalEstimators(numerator, denominator).to_stats(), gradient
 
 
