@@ -24,6 +24,7 @@ import jax.numpy as jnp
 import jax.scipy as jsp
 
 import jax
+
 from ._api import dense_matrix
 from ._api import flatten_rhs
 from ._api import solver_with_kwargs
@@ -116,90 +117,85 @@ def pinv_smooth(
     rtol_smooth: float = 1e-12,
     x0: Any | None = None,
     return_eigvals: bool = False,
+    psd: bool | None = None,
 ):
-    """Solve with a smoothed Hermitian eigendecomposition pseudo-inverse."""
+    """Solve a Hermitian system using a smoothly filtered eigendecomposition.
+
+    Args:
+        operator: Square JAX array or an operator with a dense representation.
+        rhs: Right-hand side as a vector or parameter pytree.
+        rtol: Relative hard cutoff. The PSD filter floors this at the
+            machine epsilon of the eigenvalues.
+        rtol_smooth: Relative scale of the sixth-order smooth filter.
+            Zero disables smoothing.
+        x0: Accepted for compatibility with iterative solvers and ignored.
+        return_eigvals: Include the ascending spectrum in the diagnostics.
+        psd: By default built-in quantum geometric tensors use the positive
+            semidefinite filter. Set this to True for a materialized metric,
+            or False to invert both signs of a general Hermitian operator.
+
+    Returns:
+        A solution with the structure of ``rhs`` and spectral diagnostics.
+        For PSD systems the condition number covers the retained spectrum.
+        For general Hermitian systems it covers all nonzero magnitudes.
+        An empty retained spectrum has infinite PSD condition number.
+    """
     del x0
-    if isinstance(operator, jax.Array):
-        solution, info = _pinv_smooth_array_kernel(
-            operator,
-            rhs,
-            rtol=rtol,
-            rtol_smooth=rtol_smooth,
-            return_eigvals=return_eigvals,
-        )
-        return solution, {"method": "pinv_smooth"} | info
-    solution, info = _pinv_smooth_operator_kernel(
+    if psd is None:
+        # A plain array no longer identifies the mathematical role of a metric.
+        from .._qgt_solve import _RealCoordinateQGT
+
+        psd = isinstance(operator, _RealCoordinateQGT)
+    solution, info = _pinv_smooth_kernel(
         operator,
         rhs,
         rtol=rtol,
         rtol_smooth=rtol_smooth,
         return_eigvals=return_eigvals,
+        psd=psd,
     )
     return solution, {"method": "pinv_smooth"} | info
 
 
-@partial(jax.jit, static_argnames=("return_eigvals",))
-def _pinv_smooth_array_kernel(
-    matrix: Any,
-    rhs: Any,
-    *,
-    rtol: float,
-    rtol_smooth: float,
-    return_eigvals: bool,
-) -> tuple[Any, dict[str, Any]]:
-    return _pinv_smooth_dense_kernel(
-        matrix,
-        rhs,
-        rtol=rtol,
-        rtol_smooth=rtol_smooth,
-        return_eigvals=return_eigvals,
-    )
-
-
-@partial(jax.jit, static_argnames=("return_eigvals",))
-def _pinv_smooth_operator_kernel(
-    operator: Any,
-    rhs: Any,
-    *,
-    rtol: float,
-    rtol_smooth: float,
-    return_eigvals: bool,
-) -> tuple[Any, dict[str, Any]]:
-    matrix = dense_matrix(operator)
-    return _pinv_smooth_dense_kernel(
-        matrix,
-        rhs,
-        rtol=rtol,
-        rtol_smooth=rtol_smooth,
-        return_eigvals=return_eigvals,
-    )
-
-
-def _pinv_smooth_dense_kernel(
-    matrix: Any,
-    rhs: Any,
-    *,
-    rtol: float,
-    rtol_smooth: float,
-    return_eigvals: bool,
-) -> tuple[Any, dict[str, Any]]:
+@partial(jax.jit, static_argnames=("return_eigvals", "psd"))
+def _pinv_smooth_kernel(operator, rhs, *, rtol, rtol_smooth, return_eigvals, psd):
     vector, unravel = flatten_rhs(rhs)
-    evals, evecs = jnp.linalg.eigh(matrix)
-    scale = jnp.max(jnp.abs(evals))
-    relative = jnp.where(scale > 0, jnp.abs(evals) / scale, 0.0)
-    inv = jnp.where(relative > rtol, jnp.reciprocal(evals), 0.0)
-    safe_relative = jnp.where(relative > 0, relative, 1.0)
-    smooth = 1.0 / (1.0 + (jnp.asarray(rtol_smooth) / safe_relative) ** 6)
-    inv = inv * jnp.where(relative > 0, smooth, 0.0)
+    evals, evecs = jnp.linalg.eigh(dense_matrix(operator))
+    # eigh sorts its output. A negative mode must never set the scale of
+    # a positive metric, even when it dominates the entire spectrum.
+    dtype = evals.dtype
+    rtol = jnp.asarray(rtol, dtype)
+    if psd:
+        scale = jnp.maximum(evals[-1], 0)
+        magnitudes = evals
+        rtol = jnp.maximum(rtol, jnp.finfo(dtype).eps)
+    else:
+        scale = jnp.maximum(-evals[0], evals[-1])
+        magnitudes = jnp.abs(evals)
+    keep = (magnitudes > 0) & (magnitudes > rtol * scale)
+    # Mask before division. With both thresholds disabled, a zero
+    # eigenvalue must still never produce an intermediate 0/0 or 1/0.
+    safe = jnp.where(keep, evals, 1)
+    width = jnp.abs(jnp.asarray(rtol_smooth, dtype)) * scale
+    # Evaluate lambda^5 / (lambda^6 + width^6) in units of the larger
+    # magnitude. Raising width / lambda directly to the sixth power can
+    # overflow in float32 even when the answer is representable.
+    unit = jnp.maximum(jnp.abs(safe), width)
+    ratio = jnp.minimum(jnp.abs(safe), width) / unit
+    numerator = jnp.where(jnp.abs(safe) < width, ratio**5, 1)
+    filtered = (numerator / (1 + ratio**6)) / unit
+    inv = jnp.where(keep, jnp.copysign(filtered, safe), 0)
     solution = evecs @ (inv * (jnp.conjugate(evecs).T @ vector))
-    rank = jnp.sum(relative > rtol)
-    nonzero = jnp.where(relative > 0, relative, jnp.inf)
-    min_relative = jnp.min(nonzero)
+    # A failed eigensolve must remain visible to nan_fallback.
+    finite = jnp.isfinite(evals[0]) & jnp.isfinite(evals[-1])
+    solution = jnp.where(finite, solution, jnp.nan)
+    active = keep if psd else magnitudes > 0
+    smallest = jnp.min(jnp.where(active, magnitudes, jnp.inf))
     info = {
         "eval_min": evals[0],
         "eval_max": evals[-1],
-        "rank": rank,
-        "cond_number": jnp.where(min_relative < jnp.inf, 1.0 / min_relative, jnp.inf),
+        "rank": jnp.sum(keep),
+        "cond_number": jnp.where(jnp.isfinite(smallest), scale / smallest, jnp.inf),
     }
     if return_eigvals:
         info["evals"] = evals
