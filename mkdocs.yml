@@ -148,6 +148,7 @@ nav:
       - First simulation: tutorials/notebooks/first-simulation.ipynb
       - SU(2) Hamilton constraint: tutorials/notebooks/su2-hamiltonian.ipynb
       - Symbolic operators: tutorials/notebooks/symbolic-operators.ipynb
+      - Several orthogonal SU(2) states: tutorials/notebooks/orthogonal-su2-states.ipynb
   - Developer guide:
       - Overview: developers/index.md
       - Profiling:
