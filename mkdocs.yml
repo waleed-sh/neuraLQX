@@ -150,6 +150,7 @@ nav:
       - Symbolic operators: tutorials/notebooks/symbolic-operators.ipynb
       - Several orthogonal SU(2) states: tutorials/notebooks/orthogonal-su2-states.ipynb
       - Symmetry projections: tutorials/notebooks/symmetry-projections.ipynb
+      - Importance sampling: tutorials/notebooks/importance-sampling.ipynb
   - Developer guide:
       - Overview: developers/index.md
       - Profiling:
@@ -326,3 +327,4 @@ validation:
     anchors: warn
 
 watch:
+  - neuralqx

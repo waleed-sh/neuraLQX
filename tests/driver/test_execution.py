@@ -126,6 +126,97 @@ def test_profile_snapshot_does_not_refresh_samples_and_run_retains_only_requeste
     assert state.resets == 2
 
 
+@pytest.mark.jaxjit
+@pytest.mark.parametrize("adaptive", [False, True])
+def test_acceptance_logging_preserves_the_gradient_batch_and_sampling_trajectory(
+    adaptive,
+):
+    from neuralqx.callbacks import Callback
+    from neuralqx.sampler import ImportanceSampling
+    from neuralqx.sampler import MetropolisLocal
+    from neuralqx.utils.io.logging import RuntimeLogger
+    from neuralqx.vqs import VariationalState
+    from tests.operators.reference import MatrixRows
+
+    from .reference import table_log
+
+    h = levels(3)
+    operator = MatrixRows(
+        h,
+        jnp.array([[1.0, -0.4, 0.0], [-0.4, 2.0, -0.2], [0.0, -0.2, 3.0]]),
+        hermitian=True,
+    )
+
+    def make_state():
+        sampler = MetropolisLocal(
+            h,
+            n_chains=4,
+            importance_sampling=(
+                ImportanceSampling(update_every=1) if adaptive else None
+            ),
+        )
+        return VariationalState(
+            sampler,
+            apply_fn=table_log,
+            parameters={"table": jnp.array([[0.2], [-0.7], [0.4]])},
+            n_samples=64,
+            n_discard_per_chain=4,
+            sampler_seed=17,
+        )
+
+    observed, reference = make_state(), make_state()
+    batch = {}
+
+    def capture_batch(state, gradient, *, step, samples):
+        batch.update(
+            samples=samples,
+            measure=state.sample_measure,
+            sampler_state=state._sampler_state,
+        )
+        return gradient
+
+    class ObserveBatch(Callback):
+        requires_log_data = True
+
+        def update_computed(self, context):
+            state = context.state
+            assert state.samples is batch["samples"]
+            assert state.sample_measure is batch["measure"]
+            assert state._sampler_state is batch["sampler_state"]
+            assert float(context.log_data["acceptance"]) == pytest.approx(
+                float(batch["sampler_state"].acceptance)
+            )
+            assert 0 < float(state.sampling_ess) <= state.n_samples + 1e-5
+            if adaptive:
+                assert state.sample_measure.batch_id == context.step + 1
+
+    driver = VMC(
+        operator,
+        optax.sgd(0.01),
+        variational_state=observed,
+        preconditioner=capture_batch,
+    )
+    plain = VMC(operator, optax.sgd(0.01), variational_state=reference)
+    driver.run(3, callbacks=ObserveBatch(), logger=RuntimeLogger(), store_history=False)
+    list(plain.iter(3))
+    for actual, expected in zip(
+        jax.tree.leaves(observed.parameters),
+        jax.tree.leaves(reference.parameters),
+        strict=True,
+    ):
+        np.testing.assert_array_equal(actual, expected)
+    for actual, expected in zip(
+        jax.tree.leaves(observed._sampler_state),
+        jax.tree.leaves(reference._sampler_state),
+        strict=True,
+    ):
+        if jax.dtypes.issubdtype(actual.dtype, jax.dtypes.prng_key):
+            actual, expected = jax.random.key_data(actual), jax.random.key_data(
+                expected
+            )
+        np.testing.assert_array_equal(actual, expected)
+
+
 def test_cast_update_retains_real_and_complex_parameter_dtypes():
     params = {"r": jnp.zeros(2, jnp.float32), "z": [jnp.zeros(2, jnp.complex64)]}
     update = jax.tree.map(lambda v: jnp.array([2 - 1j, 3 + 4j]), params)

@@ -281,7 +281,12 @@ class AbstractVariationalDriver(abc.ABC):
 
     def _log_additional_data(self, log_data: dict[str, Any]) -> None:
         log_data["wallclock"] = time.perf_counter()
-        sampler_state = getattr(self.state, "sampler_state", None)
+        # Adaptive sampling leaves chain probabilities stale for the next batch.
+        # Reading the refresh-on-access property here would discard this batch.
+        if hasattr(self.state, "_sampler_state"):
+            sampler_state = self.state._sampler_state
+        else:
+            sampler_state = getattr(self.state, "sampler_state", None)
         acceptance = getattr(sampler_state, "acceptance", None)
         if acceptance is not None:
             log_data["acceptance"] = acceptance
