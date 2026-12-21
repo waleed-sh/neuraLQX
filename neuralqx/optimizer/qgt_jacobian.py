@@ -27,7 +27,6 @@ import jax
 from neuralqx.jax.differentiation import resolve_differentiation_mode
 from neuralqx.jax.differentiation import split_tree_to_real
 from neuralqx.jax.streaming import apply_batched
-from neuralqx.utils.errors import NeuralqxNotImplementedError
 from neuralqx.utils.errors import NeuralqxValueError
 from neuralqx.utils.struct import field
 from neuralqx.vqs.estimators.utils import flatten_samples
@@ -42,14 +41,18 @@ class QGTJacobianDense(_RealCoordinateQGT):
     ``QGTOnTheFly`` is the scalable default for matrix-free iterative solves.
     This representation is the fast path for small and medium dense SR solves:
     it builds the centered Jacobian once and lets direct solvers form
-    ``JᴴJ + λI`` in compiled dense linear algebra.
+    the regularized Gram matrix in compiled dense linear algebra.
+    ``diag_scale`` multiplies the unshifted squared norm of each column.
+    ``diag_shift`` adds the same constant to every diagonal entry.
     """
 
     jacobian: Any
     parameters: Any = None
     mode: str = field(static=True, default="real")
+    diag_scale: Any = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
+        _validate_scale(self.diag_scale)
         jacobian = jnp.asarray(self.jacobian)
         if jacobian.ndim != 2:
             raise NeuralqxValueError(
@@ -74,11 +77,14 @@ class QGTJacobianDense(_RealCoordinateQGT):
         diag_shift: Any = 0.0,
         diag_scale: Any | None = None,
     ) -> QGTJacobianDense:
-        """Build a dense-Jacobian QGT from a variational state."""
-        if diag_scale is not None:
-            raise NeuralqxNotImplementedError(
-                "QGTJacobianDense does not support diag_scale yet."
-            )
+        """Build the centered, optionally weighted metric for a sample batch.
+
+        ``diag_scale`` adds a fraction of each coordinate's unregularized
+        variance to its diagonal. ``None`` omits this term. ``diag_shift``
+        is added independently, including for zero-variance coordinates.
+        Eager sample weights must be finite, nonnegative and have positive
+        total mass. Invalid dynamic weights in a compiled call propagate NaNs.
+        """
         samples = vstate.samples if samples is None else samples
         if sample_weights is None and getattr(
             vstate, "importance_sampling_enabled", False
@@ -86,6 +92,10 @@ class QGTJacobianDense(_RealCoordinateQGT):
             vstate.sampling_measure_for(samples)
             sample_weights = vstate.sample_weights
         flat_samples, _ = flatten_samples(samples, vstate.hilbert.size)
+        if not flat_samples.shape[0]:
+            raise NeuralqxValueError(
+                "QGTJacobianDense requires a nonempty sample batch."
+            )
         flat_weights = _flatten_weights(sample_weights, samples)
         model_chunk_size = vstate.chunk_size if chunk_size is None else chunk_size
 
@@ -118,6 +128,7 @@ class QGTJacobianDense(_RealCoordinateQGT):
             jacobian=jacobian,
             parameters=vstate.parameters,
             diag_shift=diag_shift,
+            diag_scale=diag_scale,
             mode=resolved_mode,
         )
 
@@ -137,6 +148,7 @@ class QGTJacobianDense(_RealCoordinateQGT):
             return _dense_jacobian_matvec(
                 self.jacobian,
                 self.diag_shift,
+                self.diag_scale,
                 vector,
                 self.mode,
             )
@@ -144,20 +156,31 @@ class QGTJacobianDense(_RealCoordinateQGT):
         result = _dense_jacobian_matvec(
             self.jacobian,
             self.diag_shift,
+            self.diag_scale,
             flat,
             self.mode,
         )
         return reassemble(result)
 
     def to_dense(self) -> jax.Array:
-        """Materialise ``JᴴJ + λI``."""
-        return _dense_jacobian_matrix(self.jacobian, self.diag_shift, self.mode)
+        """Form the Gram matrix and add both diagonal regularizers."""
+        return _dense_jacobian_matrix(
+            self.jacobian, self.diag_shift, self.diag_scale, self.mode
+        )
+
+    def _prepare_operator(self, *, dense):
+        if dense or self.diag_scale is None:
+            return self
+        # A Krylov iteration only needs one diagonal-vector multiply.
+        # Move the norm reduction (and its all-reduce) outside the loop.
+        shift = _column_shift(self.jacobian, self.diag_shift, self.diag_scale)
+        return self.replace(diag_scale=None, diag_shift=shift)
 
     def __repr__(self) -> str:
         return (
             f"QGTJacobianDense(n_parameters={self.n_parameters}, "
             f"n_samples={self.jacobian.shape[0]}, diag_shift={self.diag_shift}, "
-            f"mode={self.mode!r})"
+            f"diag_scale={self.diag_scale}, mode={self.mode!r})"
         )
 
 
@@ -221,7 +244,11 @@ def _dense_centered_jacobian(
             return scaled.reshape((-1, scaled.shape[-1]))
         return scaled
 
-    weights = flat_weights.reshape((-1,))
+    # Normalize at the precision of the supplied measure. A higher precision
+    # weight must not silently promote the entire Jacobian or factorization.
+    weights = flat_weights.reshape((-1,)).astype(
+        jnp.result_type(jacobian.real, jnp.float32)
+    )
     weight_shape = (weights.shape[0],) + (1,) * (jacobian.ndim - 1)
     shaped_weights = weights.reshape(weight_shape)
     mean = jnp.sum(shaped_weights * jacobian, axis=0, keepdims=True)
@@ -233,12 +260,23 @@ def _dense_centered_jacobian(
 
 @partial(jax.jit, static_argnames=("mode",))
 def _dense_jacobian_matrix(
-    jacobian: jax.Array, diag_shift: Any, mode: str
+    jacobian: jax.Array, diag_shift: Any, diag_scale: Any, mode: str
 ) -> jax.Array:
     matrix = jnp.conjugate(jacobian).T @ jacobian
     if mode != "holomorphic":
         matrix = jnp.real(matrix).astype(jnp.real(jacobian).dtype)
+    return _regularize_matrix(matrix, diag_shift, diag_scale)
+
+
+@jax.jit
+def _regularize_matrix(matrix, diag_shift, diag_scale):
     shift = jnp.asarray(diag_shift, dtype=matrix.dtype)
+    if diag_scale is not None:
+        # The global Gram reduction already includes the diagonal. Reusing
+        # it avoids a second reduction across sample shards.
+        shift = shift + jnp.asarray(diag_scale, matrix.dtype) * jnp.real(
+            jnp.diag(matrix)
+        )
     return matrix + shift * jnp.eye(matrix.shape[0], dtype=matrix.dtype)
 
 
@@ -246,34 +284,83 @@ def _dense_jacobian_matrix(
 def _dense_jacobian_matvec(
     jacobian: jax.Array,
     diag_shift: Any,
+    diag_scale: Any,
     vector: jax.Array,
     mode: str,
 ) -> jax.Array:
     result = jnp.conjugate(jacobian).T @ (jacobian @ vector)
     if mode != "holomorphic":
         result = jnp.real(result).astype(jnp.asarray(vector).dtype)
-    return result + jnp.asarray(diag_shift, dtype=result.dtype) * vector
+    if diag_scale is not None:
+        diag_shift = _column_shift(jacobian, diag_shift, diag_scale)
+    return result + jnp.asarray(diag_shift, result.dtype) * vector
+
+
+@jax.jit
+def _column_shift(jacobian, diag_shift, diag_scale):
+    norms = jnp.sum(jnp.real(jnp.conj(jacobian) * jacobian), axis=0)
+    return (
+        jnp.asarray(diag_shift, norms.dtype)
+        + jnp.asarray(diag_scale, norms.dtype) * norms
+    )
+
+
+def _validate_scale(scale):
+    if scale is not None and (jnp.ndim(scale) or jnp.iscomplexobj(scale)):
+        raise NeuralqxValueError("diag_scale must be a real scalar or None.")
 
 
 def _flatten_weights(sample_weights: Any | None, samples: Any) -> jax.Array | None:
+    weights = _validated_weights(sample_weights, samples)
+    if weights is None:
+        return None
+    return _normalize_weights(weights)
+
+
+@jax.jit
+def _normalize_weights(weights):
+    flat = weights.reshape((-1,))
+    return flat / jnp.sum(flat)
+
+
+@jax.jit
+def _weight_status(weights):
+    total = jnp.sum(weights)
+    return jnp.select(
+        [
+            ~jnp.all(jnp.isfinite(weights)),
+            jnp.any(weights < 0),
+            ~jnp.isfinite(total) | (total == 0),
+        ],
+        [1, 2, 3],
+        default=0,
+    )
+
+
+def _validated_weights(sample_weights, samples):
+    """Check a concrete measure once, or propagate invalid traced data as NaNs."""
     if sample_weights is None:
         return None
     expected = jnp.asarray(samples).shape[:-1]
     weights = jnp.asarray(sample_weights)
     if weights.shape != expected:
         raise NeuralqxValueError(
-            "sample_weights must match samples.shape[:-1], "
+            "sample_weights must match samples.shape[:-1]; "
             f"got {weights.shape} and expected {expected}."
         )
-    if not bool(jnp.all(jnp.isfinite(weights))):
-        raise NeuralqxValueError("sample_weights must be finite.")
-    if bool(jnp.any(weights < 0)):
-        raise NeuralqxValueError("sample_weights must be nonnegative.")
-    flat = weights.reshape((-1,))
-    total = jnp.sum(flat)
-    if not bool(jnp.isfinite(total)) or float(total) == 0.0:
-        raise NeuralqxValueError("sample_weights must have a finite nonzero sum.")
-    return flat / total
+    if jnp.iscomplexobj(weights):
+        raise NeuralqxValueError("sample_weights must be real.")
+    weights = weights.astype(jnp.result_type(weights, jnp.float32))
+    status = _weight_status(weights)
+    # Validation must not concretize dynamic data inside a compiled step.
+    # For eager inputs retain the descriptive exceptions with one host read.
+    if isinstance(status, jax.core.Tracer):
+        return jnp.where(status == 0, weights, jnp.nan)
+    code = int(status)
+    if code:
+        messages = ("", "be finite", "be nonnegative", "have a finite nonzero sum")
+        raise NeuralqxValueError(f"sample_weights must {messages[code]}.")
+    return weights
 
 
 def qgt_jacobian_dense(vstate: Any, **kwargs: Any) -> QGTJacobianDense:

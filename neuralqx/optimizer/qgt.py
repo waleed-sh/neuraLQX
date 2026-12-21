@@ -28,30 +28,35 @@ from neuralqx.jax.differentiation import real_coordinate_size
 from neuralqx.jax.differentiation import resolve_differentiation_mode
 from neuralqx.jax.differentiation import split_tree_to_real
 from neuralqx.jax.streaming import apply_batched
-from neuralqx.jax.tree import tree_axpy
 from neuralqx.jax.tree import tree_cast_like
 from neuralqx.jax.tree import tree_size
-from neuralqx.utils.errors import NeuralqxNotImplementedError
 from neuralqx.utils.errors import NeuralqxValueError
 from neuralqx.utils.frameworks import AbstractModelFramework
 from neuralqx.utils.struct import field
 from neuralqx.vqs.estimators.utils import flatten_samples
 
+from ._qgt_diagonal import scaled_diagonal
 from ._qgt_solve import _RealCoordinateQGT
-from .linear_operator import LinearOperator
+from .qgt_jacobian import _normalize_weights
+from .qgt_jacobian import _regularize_matrix
+from .qgt_jacobian import _validate_scale
+from .qgt_jacobian import _validated_weights
 
 
-class QGTOnTheFly(LinearOperator):
+class QGTOnTheFly(_RealCoordinateQGT):
     """Matrix-free quantum geometric tensor from VQS samples.
 
-    The implementation applies the centered Jacobian Gram matrix without
-    materialising the Jacobian:
-
-    ``S v = J^H (J v - mean(J v)) / n + diag_shift * v``.
+    With centered derivative covariance S, the regularized action is
+    ``S v + diag_shift * v + diag_scale * diag(S) * v``. A missing scale
+    contributes zero. The product uses Jacobian-vector and transpose
+    products without storing the full Jacobian.
 
     Samples keep their native neuraLQX layout externally and are flattened only
     inside the matvec. This preserves compatibility with sample sharding and
-    chunked model evaluation.
+    chunked model evaluation. A non-None ``diag_scale`` adds a fraction of
+    the unshifted metric diagonal. A streaming derivative pass computes this
+    diagonal once per solve, outside the Krylov loop. Its working set is
+    bounded by the sample chunk size and a derivative memory budget.
     """
 
     framework: AbstractModelFramework = field(pytree=False, compare=False)
@@ -64,6 +69,7 @@ class QGTOnTheFly(LinearOperator):
     training_kwargs: tuple[tuple[str, Any], ...] = field(static=True, default=())
     holomorphic: bool | None = field(static=True, default=None)
     mode: str = field(static=True, default="auto")
+    diag_scale: Any = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -71,8 +77,13 @@ class QGTOnTheFly(LinearOperator):
             "training_kwargs",
             _hashable_training_kwargs(self.training_kwargs),
         )
+        _validate_scale(self.diag_scale)
         if self.samples is None:
             raise NeuralqxValueError("QGTOnTheFly requires samples.")
+        if not jnp.size(self.samples):
+            raise NeuralqxValueError("QGTOnTheFly requires a nonempty sample batch.")
+        if self.chunk_size is not None and self.chunk_size <= 0:
+            raise NeuralqxValueError("chunk_size must be positive.")
         if self.hilbert_size <= 0:
             object.__setattr__(
                 self, "hilbert_size", int(jnp.asarray(self.samples).shape[-1])
@@ -82,22 +93,8 @@ class QGTOnTheFly(LinearOperator):
                 f"QGTOnTheFly mode must be 'real', 'complex', or 'holomorphic', got {self.mode!r}."
             )
 
-        if self.sample_weights is not None:
-            expected = jnp.asarray(self.samples).shape[:-1]
-            if jnp.asarray(self.sample_weights).shape != expected:
-                raise NeuralqxValueError(
-                    "sample_weights must match samples.shape[:-1]; "
-                    f"got {jnp.asarray(self.sample_weights).shape} and expected {expected}."
-                )
-            if not bool(jnp.all(jnp.isfinite(jnp.asarray(self.sample_weights)))):
-                raise NeuralqxValueError("sample_weights must be finite.")
-            if bool(jnp.any(jnp.asarray(self.sample_weights) < 0)):
-                raise NeuralqxValueError("sample_weights must be nonnegative.")
-            total_weight = jnp.sum(jnp.asarray(self.sample_weights))
-            if not bool(jnp.isfinite(total_weight)) or float(total_weight) == 0.0:
-                raise NeuralqxValueError(
-                    "sample_weights must have a finite nonzero sum."
-                )
+        weights = _validated_weights(self.sample_weights, self.samples)
+        object.__setattr__(self, "sample_weights", weights)
 
     @classmethod
     def from_vstate(
@@ -112,11 +109,14 @@ class QGTOnTheFly(LinearOperator):
         diag_shift: Any = 0.0,
         diag_scale: Any | None = None,
     ) -> QGTOnTheFly:
-        """Build an on-the-fly QGT from a variational state's current samples."""
-        if diag_scale is not None:
-            raise NeuralqxNotImplementedError(
-                "QGTOnTheFly does not support diag_scale yet."
-            )
+        """Build a matrix-free metric for the current or supplied sample batch.
+
+        ``diag_scale`` scales each coordinate's centered derivative variance.
+        ``diag_shift`` adds a uniform shift independently. Use ``None`` for
+        the scale to omit the extra derivative pass entirely. Eager sample
+        weights must be finite, nonnegative and have positive total mass.
+        Invalid dynamic weights in a compiled call propagate NaNs.
+        """
         samples = vstate.samples if samples is None else samples
         if sample_weights is None and getattr(
             vstate, "importance_sampling_enabled", False
@@ -142,6 +142,7 @@ class QGTOnTheFly(LinearOperator):
         )
         return cls(
             diag_shift=diag_shift,
+            diag_scale=diag_scale,
             framework=vstate.framework,
             parameters=vstate.parameters,
             model_state=vstate.model_state,
@@ -176,6 +177,8 @@ class QGTOnTheFly(LinearOperator):
                 raise NeuralqxValueError(
                     f"Vector size {vector.size} does not match parameter size {flat_params.size}."
                 )
+            if self.diag_scale is not None:
+                return self._linearized() @ vector
             if self.mode == "holomorphic":
                 result = _qgt_matvec_tree(self, unravel(vector))
             else:
@@ -188,6 +191,8 @@ class QGTOnTheFly(LinearOperator):
             raise NeuralqxValueError(
                 "QGT vector pytree must match the parameter pytree structure."
             )
+        if self.diag_scale is not None:
+            return self._linearized() @ vector
         return _qgt_matvec_tree(self, vector)
 
     def to_dense(self) -> jax.Array:
@@ -196,42 +201,37 @@ class QGTOnTheFly(LinearOperator):
         This is intended for tests and small models. Large-scale runs should use
         matrix-free iterative solves.
         """
-        coordinate_parameters, _ = _coordinate_parameters(self.parameters, self.mode)
-        flat_params, unravel = ravel_pytree(coordinate_parameters)
-        eye = jnp.eye(flat_params.size, dtype=flat_params.dtype)
-
-        def column(vector):
-            if self.mode == "holomorphic":
-                result = _qgt_matvec_tree(self, unravel(vector))
-            else:
-                result = _qgt_matvec_coordinates(self, unravel(vector))
-            return ravel_pytree(result)[0]
-
-        columns_t = jax.vmap(column)(eye)
-        return columns_t.T
+        # Read the diagonal before adding the uniform shift. Subtracting a
+        # large shift afterwards would lose small variances in float32.
+        matrix = self._linearized(damped=False).to_dense()
+        return _regularize_matrix(matrix, self.diag_shift, self.diag_scale)
 
     def __repr__(self) -> str:
         return (
             f"QGTOnTheFly(n_parameters={self.n_parameters}, "
-            f"diag_shift={self.diag_shift}, mode={self.mode!r})"
+            f"diag_shift={self.diag_shift}, diag_scale={self.diag_scale}, mode={self.mode!r})"
         )
 
-    def _solve(self, solve_fn, rhs, *, x0=None, **kwargs):
-        # Reuse the same linearization throughout this solve. Keeping it local
-        # to the solve avoids stale residuals after parameters or samples change.
-        operator = _LinearizedQGT(
+    def _prepare_operator(self, *, dense):
+        # A direct solver recovers the diagonal while materializing. Krylov
+        # iterations share one linearization and one streamed diagonal.
+        return self if dense else self._linearized()
+
+    def _linearized(self, *, damped=True):
+        return _LinearizedQGT(
+            correction=scaled_diagonal(self) if damped else None,
             linear_map=_linearize_qgt(self),
             parameters=self.parameters,
             mode=self.mode,
             weights=_flatten_weights(self),
             n_samples=int(jnp.asarray(self.samples).size // self.hilbert_size),
-            diag_shift=self.diag_shift,
+            diag_shift=self.diag_shift if damped else 0.0,
         )
-        return operator.solve(solve_fn, rhs, x0=x0, **kwargs)
 
 
 class _LinearizedQGT(_RealCoordinateQGT):
     linear_map: Any
+    correction: Any
     parameters: Any
     weights: Any
     n_samples: int = field(static=True)
@@ -267,6 +267,7 @@ class _LinearizedQGT(_RealCoordinateQGT):
             coordinate_vector,
             self.weights,
             self.diag_shift,
+            self.correction,
             n_samples=self.n_samples,
             mode=self.mode,
         )
@@ -280,17 +281,41 @@ class _LinearizedQGT(_RealCoordinateQGT):
         return jax.vmap(self.__matmul__)(jnp.eye(flat.size, dtype=flat.dtype)).T
 
 
+def _add_shift(shift, vector, result):
+    # A float64 schedule must not change the dtype of a float32 Krylov carry.
+    return jax.tree.map(
+        lambda x, y: y + jnp.asarray(shift, y.dtype) * x, vector, result
+    )
+
+
+def _centered_cotangent(values, weights, n_samples):
+    # Apply the centering projection on BOTH sides of the Jacobian Gram
+    # product. In exact arithmetic the second projection is redundant.
+    # In floating point a large common derivative amplifies even a tiny
+    # residual sum on the transpose pass. Only output-sized reductions
+    # are needed, never a matrix of sample-by-parameter derivatives.
+    if weights is None:
+
+        def project(x):
+            return x - jnp.mean(x, axis=0, keepdims=True)
+
+        cotangent = project(values) / n_samples
+        return project(cotangent)
+    w = weights.reshape((weights.shape[0],) + (1,) * (values.ndim - 1))
+    mean = jnp.sum(w * values, axis=0, keepdims=True)
+    cotangent = (w * (values - mean)).astype(values.dtype)
+    return (cotangent - w * jnp.sum(cotangent, axis=0, keepdims=True)).astype(
+        values.dtype
+    )
+
+
 @partial(jax.jit, static_argnames=("n_samples", "mode"))
 def _linearized_coordinate_matvec(
-    linear_map, vector, weights, shift, *, n_samples, mode
+    linear_map, vector, weights, shift, correction, *, n_samples, mode
 ):
     with jax.named_scope("qgt.linearized_matvec"):
         values = linear_map(vector)
-        if weights is None:
-            cotangent = (values - jnp.mean(values, axis=0, keepdims=True)) / n_samples
-        else:
-            w = weights.reshape((weights.shape[0],) + (1,) * (values.ndim - 1))
-            cotangent = w * (values - jnp.sum(w * values, axis=0, keepdims=True))
+        cotangent = _centered_cotangent(values, weights, n_samples)
         transpose = jax.linear_transpose(linear_map, vector)
         cotangent = cotangent.astype(values.dtype)
         if mode == "holomorphic":
@@ -299,7 +324,11 @@ def _linearized_coordinate_matvec(
             )
         else:
             result = transpose(cotangent)[0]
-        return tree_axpy(shift, vector, result)
+        if correction is not None:
+            result = jax.tree.map(
+                lambda y, d, x: y + d.astype(y.dtype) * x, result, correction, vector
+            )
+        return _add_shift(shift, vector, result)
 
 
 @jax.jit
@@ -360,12 +389,7 @@ def _qgt_matvec_tree(qgt: QGTOnTheFly, vector: Any) -> Any:
             )
 
         _values, jvp_values = jax.jvp(logpsi, (qgt.parameters,), (vector,))
-        if flat_weights is None:
-            centered = jvp_values - jnp.mean(jvp_values)
-            cotangent = centered / jvp_values.size
-        else:
-            mean = jnp.sum(flat_weights * jvp_values)
-            cotangent = flat_weights * (jvp_values - mean)
+        cotangent = _centered_cotangent(jvp_values, flat_weights, flat_samples.shape[0])
 
         _primal, pullback = jax.vjp(logpsi, qgt.parameters)
         cotangent = cotangent.astype(_primal.dtype)
@@ -373,7 +397,7 @@ def _qgt_matvec_tree(qgt: QGTOnTheFly, vector: Any) -> Any:
             jnp.conjugate,
             pullback(jnp.conjugate(cotangent))[0],
         )
-        return tree_axpy(qgt.diag_shift, vector, result)
+        return _add_shift(qgt.diag_shift, vector, result)
 
 
 @jax.jit
@@ -415,19 +439,12 @@ def _qgt_matvec_coordinates(qgt: QGTOnTheFly, coordinate_vector: Any) -> Any:
             (coordinate_parameters,),
             (coordinate_vector,),
         )
-        if flat_weights is None:
-            centered = jvp_values - jnp.mean(jvp_values, axis=0, keepdims=True)
-            cotangent = centered / flat_samples.shape[0]
-        else:
-            weight_shape = (flat_weights.shape[0],) + (1,) * (jvp_values.ndim - 1)
-            weights = flat_weights.reshape(weight_shape)
-            mean = jnp.sum(weights * jvp_values, axis=0, keepdims=True)
-            cotangent = weights * (jvp_values - mean)
+        cotangent = _centered_cotangent(jvp_values, flat_weights, flat_samples.shape[0])
 
         _primal, pullback = jax.vjp(logpsi_coordinates, coordinate_parameters)
         cotangent = cotangent.astype(_primal.dtype)
         result = pullback(cotangent)[0]
-        return tree_axpy(qgt.diag_shift, coordinate_vector, result)
+        return _add_shift(qgt.diag_shift, coordinate_vector, result)
 
 
 def _coordinate_parameters(parameters: Any, mode: str):
@@ -444,9 +461,7 @@ def _vector_to_coordinates(vector: Any, parameters: Any):
 def _flatten_weights(qgt: QGTOnTheFly) -> jax.Array | None:
     if qgt.sample_weights is None:
         return None
-    weights = jnp.asarray(qgt.sample_weights).reshape((-1,))
-    total = jnp.sum(weights)
-    return weights / total
+    return _normalize_weights(qgt.sample_weights)
 
 
 def _hashable_training_kwargs(kwargs: Any) -> tuple[tuple[str, Any], ...]:
