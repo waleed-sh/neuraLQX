@@ -38,9 +38,21 @@ class LocalEstimators(Struct):
     @instrument(
         "estimator.statistics", detail="detailed", category="neuralqx.estimator"
     )
-    def to_stats(self) -> Stats:
-        """Summarize local estimator samples."""
-        return statistics(self.data)
+    def to_stats(
+        self,
+        *,
+        method: str = "auto",
+        max_lag: int | None = None,
+        block_size: int | None = None,
+    ) -> Stats:
+        """Summarize ordered draws using the options of ``statistics``.
+
+        Use ``method="fft"`` for explicit time correlations across chains or
+        ``method="blocking"`` with a block size exceeding the mixing time.
+        """
+        return statistics(
+            self.data, method=method, max_lag=max_lag, block_size=block_size
+        )
 
 
 def tree_l2_norm(tree: Any) -> jax.Array:

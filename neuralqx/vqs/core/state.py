@@ -17,6 +17,7 @@
 
 from __future__ import annotations
 
+from math import isfinite
 from typing import Any
 
 import jax.numpy as jnp
@@ -38,6 +39,8 @@ from neuralqx.utils.frameworks import FrameworkApply
 from neuralqx.utils.frameworks import FrameworkMerge
 from neuralqx.utils.frameworks import as_framework
 from neuralqx.utils.frameworks import static_training_kwargs
+from neuralqx.utils.stats import Stats
+from neuralqx.utils.stats import online_statistics
 from neuralqx.utils.typing import Key
 
 from .base import AbstractVariationalState
@@ -959,6 +962,113 @@ class VariationalState(AbstractVariationalState):
         self._sampler_state = state
         return samples, state
 
+    def expect_to_precision(
+        self,
+        operator: Any,
+        *,
+        atol: float = 0.0,
+        rtol: float = 0.0,
+        min_samples_per_chain: int = 32,
+        max_batches: int = 100,
+        max_lag: int | None = None,
+        **kwargs: Any,
+    ) -> Stats:
+        """Advance the sampler until a Monte Carlo error target is met.
+
+        Each iteration calls ``sample()``, including its configured discard,
+        and incorporates a fresh batch into an online estimate. The state
+        retains the final batch. The returned statistics cover all batches
+        collected during this call. Parameters and the sampling distribution
+        must stay fixed. A small estimated error cannot establish that the
+        chains have equilibrated or explored all relevant modes.
+
+        Args:
+            operator: An ordinary sample-wise observable. Batch-normalized
+                ratios, residual estimators and penalty costs are unsupported.
+            atol: Nonnegative absolute tolerance on the standard error.
+            rtol: Nonnegative relative tolerance. The stopping threshold is
+                ``atol + rtol * abs(mean)``. At least one tolerance must be
+                positive.
+            min_samples_per_chain: Minimum retained draws per chain, at least
+                four. Choose this well above the expected correlation time.
+            max_batches: Maximum number of fresh sample batches to draw.
+            max_lag: Positive lag bound for the online correlation estimate.
+                The default tracks 511 lags for one chain and uses dispersion
+                of chain means for multiple independent chains.
+            **kwargs: Local-estimator options, excluding explicit samples.
+
+        Returns:
+            Accumulated statistics at the first qualifying batch boundary.
+
+        Raises:
+            NeuralqxRuntimeError: The target was not reached within the budget.
+            NeuralqxNotImplementedError: The observable needs a batch-dependent
+                normalization or transformation.
+            NeuralqxValueError: A stopping option is invalid.
+        """
+        from neuralqx.operator import PenaltyCost
+        from neuralqx.operator.embedding import contains_residual
+        from neuralqx.vqs.estimators.operators import linear_operator_terms
+        from neuralqx.vqs.estimators.operators import needs_nodal_residual
+        from neuralqx.vqs.estimators.statistics import LocalEstimators
+        from neuralqx.vqs.estimators.utils import validate_operator_hilbert
+
+        if "samples" in kwargs:
+            raise NeuralqxValueError("expect_to_precision requires fresh samples.")
+        if not (
+            isfinite(atol)
+            and isfinite(rtol)
+            and min(atol, rtol) >= 0
+            and max(atol, rtol) > 0
+        ):
+            raise NeuralqxValueError(
+                "atol and rtol must be finite and nonnegative, with one positive."
+            )
+        for name, value, lower in (
+            ("min_samples_per_chain", min_samples_per_chain, 4),
+            ("max_batches", max_batches, 1),
+            ("max_lag", 511 if max_lag is None else max_lag, 1),
+        ):
+            if isinstance(value, bool) or not isinstance(value, int) or value < lower:
+                raise NeuralqxValueError(
+                    f"{name} must be an integer of at least {lower}."
+                )
+        validate_operator_hilbert(self, operator)
+        if (
+            self.importance_sampling_enabled
+            or contains_residual(operator)
+            or needs_nodal_residual(self, operator)
+            or any(
+                isinstance(t.operator, PenaltyCost)
+                for t in linear_operator_terms(operator)
+            )
+        ):
+            # A mean of batch ratios or nonlinear costs is generally biased.
+            raise NeuralqxNotImplementedError(
+                "expect_to_precision requires ordinary sample-wise local estimators."
+            )
+
+        accumulator = None
+        draws = 0
+        for _ in range(max_batches):
+            samples, _ = self.sample()
+            values = self.local_estimators(operator, samples=samples, **kwargs)
+            if not isinstance(values, LocalEstimators):
+                raise NeuralqxNotImplementedError(
+                    "expect_to_precision requires ordinary sample-wise local estimators."
+                )
+            accumulator = online_statistics(values.data, accumulator, max_lag=max_lag)
+            draws += samples.shape[1]
+            if draws >= min_samples_per_chain:
+                stats = accumulator.to_stats()
+                # This global scalar is the only host read needed by the
+                # stopping rule. Every process takes the same branch.
+                if bool(_precision_reached(stats, atol, rtol)):
+                    return stats
+        raise NeuralqxRuntimeError(
+            f"Precision target not reached after {max_batches} batches ({draws} draws per chain)."
+        )
+
     @property
     def importance_sampling_enabled(self) -> bool:
         """Whether samples carry a density correction for Born expectations."""
@@ -1141,6 +1251,19 @@ class VariationalState(AbstractVariationalState):
             self._importance_batch,
         )
         return samples
+
+
+@jax.jit
+def _precision_reached(stats, atol, rtol):
+    # Identical chain means can give zero dispersion for a nonconstant
+    # observable. Require a defined correlation estimate in that case.
+    defined = (stats.variance == 0) | jnp.isfinite(stats.tau_int)
+    return (
+        defined
+        & jnp.isfinite(stats.error)
+        & jnp.isfinite(stats.mean)
+        & (stats.error <= atol + rtol * jnp.abs(stats.mean))
+    )
 
 
 __all__ = ["VariationalState"]

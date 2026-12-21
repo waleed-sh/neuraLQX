@@ -39,11 +39,18 @@ def transform_stats(parent_stats: Stats, scale: Any, shift: Any) -> Stats:
     shift_arr = jnp.asarray(shift)
     mean = scale_arr * parent_stats.mean + shift_arr
     variance = jnp.abs(scale_arr) ** 2 * parent_stats.variance
-    error = jnp.abs(scale_arr) * parent_stats.error_of_mean
+    error = jnp.where(
+        scale_arr == 0, 0, jnp.abs(scale_arr) * parent_stats.error_of_mean
+    )
     # A zero slope makes every influence value identical. Split-chain R-hat
     # then has zero total variance in its denominator.
     r_hat = jnp.where(variance > 0, parent_stats.r_hat, jnp.nan)
-    return Stats(mean, variance, error, parent_stats.n_samples, r_hat)
+    tau = parent_stats.tau_int
+    if tau is not None:
+        tau = jnp.where(variance > 0, tau, jnp.nan)
+    return parent_stats.replace(
+        mean=mean, variance=variance, error_of_mean=error, r_hat=r_hat, tau_int=tau
+    )
 
 
 __all__ = ["penalty_stats_transform_inputs", "transform_stats"]
