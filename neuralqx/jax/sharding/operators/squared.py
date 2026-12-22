@@ -33,13 +33,13 @@ from neuralqx.jax.distributed import plan_distributed_execution
 from neuralqx.jax.shard_map import shard_map
 from neuralqx.jax.shard_map import varying_over
 from neuralqx.jax.sharding.arrays import place_global_array
-from neuralqx.jax.streaming import apply_batched
 from neuralqx.operator import ComputationalOperator
 from neuralqx.operator._policy import resolve_streaming_policy
 from neuralqx.profile._instrumentation import instrument
 from neuralqx.utils.typing import DistributedPhase
 from neuralqx.utils.typing import DistributedWorkload
 
+from .dispatch import _operator_reference_logs
 from .dispatch import _operator_term_branch
 from .tensor_values import has_tensor_workers
 from .tensor_values import tensor_term_values
@@ -146,7 +146,14 @@ def _squared_values(
     connection_chunk_size,
 ):
     # Each source amplitude is evaluated once, before replication to operator workers.
-    logpsi = apply_batched(apply_variables, variables, samples, chunk_size=chunk_size)
+    logpsi = _operator_reference_logs(
+        apply_variables,
+        variables,
+        samples,
+        mesh=mesh,
+        sample_axis=sample_axis,
+        chunk_size=chunk_size,
+    )
     dtype = amplitude_dtype(logpsi, parents)
     logpsi = logpsi.astype(dtype)
     if has_tensor_workers(mesh):
@@ -167,9 +174,11 @@ def _squared_values(
         )
 
     def local(local_variables, batch, logs, operators, slots):
-        local_variables, batch, logs = varying_over(
-            (local_variables, batch, logs), operator_axis
-        )
+        batch, logs = varying_over((batch, logs), operator_axis)
+        # Each work axis can select different target tiles. Keep cotangent
+        # reductions outside the operator switch and the local tile scans.
+        axes = (operator_axis,) if sample_axis is None else (operator_axis, sample_axis)
+        local_variables = varying_over(local_variables, axes)
 
         def make_branch(parent, index):
             evaluate = parent_branch(

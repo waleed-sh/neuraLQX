@@ -1,3 +1,20 @@
+# Copyright (c) 2026 The neuraLQX Authors - All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#    http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+
+"""Prepare sample-local operator connectivity and place per-device results."""
+
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
@@ -100,7 +117,15 @@ def _pad_connections(targets, amplitudes, owners, offset, *, capacity):
     )
 
 
-def prepare_sharded_connections(operator, samples, prepare, **kwargs):
+def prepare_sharded_connections(
+    operator, samples, prepare, *, padded_only=False, **kwargs
+):
+    """Prepare sample-local connections, sharing rows between local replicas.
+
+    Set `padded_only` when the producer has a fixed row width on every rank.
+    In this case placement needs neither owner offsets nor a capacity reduction.
+    Native compact producers may return different lengths on different shards.
+    """
     layout = sample_layout(samples, allow_replicas=True)
     if layout is None:
         return None
@@ -109,12 +134,12 @@ def prepare_sharded_connections(operator, samples, prepare, **kwargs):
         return None
 
     def local(shard):
-        # Each call sees a genuine single-device array, retaining eager tensor
-        # reuse and compaction without gathering samples from other devices.
+        # Each operator sees a genuine single-device array. Native compact
+        # producers can reuse their caches without gathering other samples.
         with jax.default_device(shard.device):
             parent = _on_device(operator, shard.device)
             targets, amplitudes, owners = prepare(parent, shard.data, **kwargs)
-            if owners is None:
+            if owners is None and not padded_only:
                 width = amplitudes.shape[-1]
                 owners = jnp.repeat(jnp.arange(len(shard.data)), width)
                 targets = targets.reshape((-1, samples.shape[-1]))
@@ -135,12 +160,26 @@ def prepare_sharded_connections(operator, samples, prepare, **kwargs):
         rows = list(_device_executor(len(unique_shards)).map(local, unique_shards))
     else:
         rows = [local(s) for s in unique_shards]
-    local_capacity = max(len(row[2]) for row in rows)
-    local_size = shards[0].data.shape[0]
-    partitions = samples.shape[0] // local_size
     output_layout = NamedSharding(
         layout.mesh, P(layout.spec[0]) if layout.spec else P()
     )
+    if padded_only:
+        # The operator defines the global width. Never branch on a host's
+        # observed density, which could desynchronise distributed execution.
+        prepared = {index_key(s): (x, m) for s, x, m, _ in rows}
+
+        def assemble(i):
+            arrays = [
+                jax.device_put(prepared[index_key(s)][i], s.device) for s in shards
+            ]
+            return jax.make_array_from_single_device_arrays(
+                (samples.shape[0], *arrays[0].shape[1:]), output_layout, arrays
+            )
+
+        return assemble(0), assemble(1), None
+
+    local_capacity = max(len(row[2]) for row in rows)
+    partitions = samples.shape[0] // shards[0].data.shape[0]
     capacity = local_capacity
     if not samples.is_fully_addressable:
         # Only a capacity is reduced across hosts. Connections never cross the

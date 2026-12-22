@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import abc
 from dataclasses import dataclass
+from functools import cached_property
 from typing import Any
 
 import jax
@@ -115,8 +116,17 @@ class AbstractModelFramework(Struct, metaclass=StructABCMeta):
         return model_state
 
     def jit_cache_key(self) -> Any:
-        """Return a hashable key for JAX static-callable caching."""
-        return (type(self), hash(self))
+        """Describe all static choices made by the compiled model adapter.
+
+        Static fields compare by value and opaque fields by identity, just
+        as they do when JAX traces the adapter as a pytree. Subclasses can
+        supply a more precise key for an immutable model definition.
+        """
+        leaves, structure = jax.tree.flatten(self)
+        # A static callable captures dynamic adapter leaves as constants.
+        # A tree definition alone would silently substitute another model's
+        # values. The wrapper keeps its framework alive for the key lifetime.
+        return (type(self), id(self)) if leaves else (type(self), structure)
 
 
 def variables_dict(parameters: Any, model_state: Any | None = None) -> dict[str, Any]:
@@ -160,15 +170,21 @@ class FrameworkApply:
             training_kwargs=dict(self.training_kwargs),
         )
 
+    @cached_property
+    def _key(self):
+        return type(self), self.framework.jit_cache_key(), self.training_kwargs
+
+    @cached_property
+    def _key_hash(self):
+        # Deep model graphs are immutable for the lifetime of the adapter.
+        # Cache the hash, but always compare the complete key on a collision.
+        return hash(self._key)
+
     def __hash__(self) -> int:
-        return hash((type(self), self.framework.jit_cache_key(), self.training_kwargs))
+        return self._key_hash
 
     def __eq__(self, other: Any) -> bool:
-        return (
-            type(other) is type(self)
-            and self.framework.jit_cache_key() == other.framework.jit_cache_key()
-            and self.training_kwargs == other.training_kwargs
-        )
+        return self is other or (type(other) is type(self) and self._key == other._key)
 
 
 @dataclass(frozen=True)
@@ -180,14 +196,19 @@ class FrameworkMerge:
     def __call__(self, parameters: Any, model_state: Any | None = None) -> Variables:
         return self.framework.merge_variables(parameters, model_state)
 
+    @cached_property
+    def _key(self):
+        return type(self), self.framework.jit_cache_key()
+
+    @cached_property
+    def _key_hash(self):
+        return hash(self._key)
+
     def __hash__(self) -> int:
-        return hash((type(self), self.framework.jit_cache_key()))
+        return self._key_hash
 
     def __eq__(self, other: Any) -> bool:
-        return (
-            type(other) is type(self)
-            and self.framework.jit_cache_key() == other.framework.jit_cache_key()
-        )
+        return self is other or (type(other) is type(self) and self._key == other._key)
 
 
 def static_training_kwargs(

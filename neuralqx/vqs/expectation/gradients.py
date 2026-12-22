@@ -28,6 +28,7 @@ from neuralqx.jax.differentiation import vjp as neuralqx_vjp
 from neuralqx.jax.differentiation.real import split_tree_to_real
 from neuralqx.jax.streaming import apply_batched
 from neuralqx.jax.streaming import apply_connected
+from neuralqx.jax.streaming.connections import padded_log_values
 from neuralqx.operator import DiscreteOperator
 from neuralqx.operator import Squared
 from neuralqx.operator.embedding import contains_residual
@@ -55,6 +56,7 @@ from neuralqx.vqs.estimators.sharded import sample_layout
 from neuralqx.vqs.estimators.utils import flatten_samples
 from neuralqx.vqs.estimators.utils import validate_operator_hilbert
 
+from .forces import _dispatch_power
 from .forces import can_use_covariance
 from .forces import expect_and_forces
 from .forces import force_to_grad
@@ -88,14 +90,16 @@ def expect_and_grad(
         from .importance import importance_expect_and_grad
 
         if use_covariance and not can_use_covariance(
-            operator, machine_pow=vstate.machine_pow
+            operator, machine_pow=_dispatch_power(vstate)
         ):
             raise NeuralqxValueError(
                 "Covariance gradients require a Hermitian linear estimator."
             )
         stats, grad = importance_expect_and_grad(vstate, operator, kwargs)
     else:
-        covariance_valid = can_use_covariance(operator, machine_pow=vstate.machine_pow)
+        covariance_valid = can_use_covariance(
+            operator, machine_pow=_dispatch_power(vstate)
+        )
         if use_covariance is None:
             use_covariance = covariance_valid
         elif use_covariance and not covariance_valid:
@@ -402,7 +406,8 @@ def _sharded_squared_expect_and_grad(
         for name in axes:
             index = index * layout.mesh.shape[name] + jax.lax.axis_index(name)
         connected = tuple(
-            (x, m, owners - index * len(batch)) for x, m, owners in connected
+            (x, m, None if owners is None else owners - index * len(batch))
+            for x, m, owners in connected
         )
         return _squared_values_and_grad(
             apply_variables,
@@ -424,7 +429,10 @@ def _sharded_squared_expect_and_grad(
             P(),
             P(),
             P(axis),
-            tuple((P(axis), P(axis), P(axis)) for _ in connections),
+            tuple(
+                (P(axis), P(axis), None if owner is None else P(axis))
+                for _, _, owner in connections
+            ),
             P(),
         ),
         out_specs=(P(axis), P()),
@@ -491,30 +499,32 @@ def _squared_values_and_grad(
     def term_gradient(carry, connection):
         total, gradient = carry
         targets, mels, owners = connection
-        sources = samples[:, None, :] if owners is None else samples[owners]
-        targets = jnp.where((mels != 0)[..., None], targets, sources)
 
         def target_loss(params):
             variables = merge_variables(params, model_state)
-            target_owners = (
-                jnp.repeat(jnp.arange(len(samples)), targets.shape[1])
-                if owners is None
-                else owners
-            )
             # Rebuild source features inside this derivative. Their parameter
             # dependence belongs to the target amplitude, even though the
             # source denominator below is differentiated separately.
-            target_values = apply_connected(
-                apply_variables,
-                variables,
-                samples,
-                targets.reshape((-1, samples.shape[-1])),
-                target_owners,
-                chunk_size=chunk_size,
-            )
             if owners is None:
-                delta = target_values.reshape(mels.shape) - logpsi[:, None]
+                target_values = padded_log_values(
+                    apply_variables,
+                    variables,
+                    samples,
+                    targets,
+                    mels,
+                    chunk_size=chunk_size,
+                )
+                delta = target_values - logpsi[:, None]
             else:
+                safe = jnp.where((mels != 0)[:, None], targets, samples[owners])
+                target_values = apply_connected(
+                    apply_variables,
+                    variables,
+                    samples,
+                    safe,
+                    owners,
+                    chunk_size=chunk_size,
+                )
                 delta = target_values - logpsi[owners]
             contributions = mels * jnp.exp(jnp.where(mels != 0, delta, 0))
             if owners is None:
@@ -568,7 +578,7 @@ def _expect_and_grad_biadjoint(
     This identity applies to linear local estimators. Positive norm estimators
     and nonlinear penalties must retain their explicit parameter derivatives.
     """
-    if not machine_pow_is_two(vstate.machine_pow):
+    if not machine_pow_is_two(_dispatch_power(vstate)):
         return None
     if discrete_linear_terms(operator) is None:
         return None

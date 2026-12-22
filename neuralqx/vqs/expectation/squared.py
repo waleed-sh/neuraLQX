@@ -27,13 +27,13 @@ import jax
 from jax.sharding import PartitionSpec as P
 from neuralqx.jax.shard_map import shard_map
 from neuralqx.jax.shard_map import varying_over
+from neuralqx.jax.sharding.operators.dispatch import _operator_reference_logs
 from neuralqx.jax.sharding.operators.squared import amplitude_dtype
 from neuralqx.jax.sharding.operators.squared import execution_arguments
 from neuralqx.jax.sharding.operators.squared import parent_branch
 from neuralqx.jax.sharding.operators.squared import squared_term_plan
 from neuralqx.jax.sharding.operators.tensor_values import has_tensor_workers
 from neuralqx.jax.sharding.operators.tensor_values import tensor_term_values
-from neuralqx.jax.streaming import apply_batched
 from neuralqx.profile._instrumentation import instrument
 from neuralqx.vqs.estimators.operators import squared_operator_parents
 from neuralqx.vqs.estimators.statistics import statistics
@@ -106,10 +106,12 @@ def _squared_values_and_grad(
     connection_chunk_size,
 ):
     def source_logs(params):
-        return apply_batched(
+        return _operator_reference_logs(
             apply_variables,
             merge_variables(params, model_state),
             samples,
+            mesh=mesh,
+            sample_axis=sample_axis,
             chunk_size=chunk_size,
         )
 

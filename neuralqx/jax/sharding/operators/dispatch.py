@@ -17,6 +17,7 @@
 
 from __future__ import annotations
 
+from functools import partial
 from typing import Any
 
 import jax.numpy as jnp
@@ -30,7 +31,7 @@ from neuralqx.jax.shard_map import varying_over
 from neuralqx.jax.sharding.arrays import place_global_array
 from neuralqx.jax.sharding.samples import place_sample_batch
 from neuralqx.jax.streaming import apply_batched
-from neuralqx.jax.streaming import apply_connected
+from neuralqx.jax.streaming.connections import padded_log_values
 from neuralqx.operator import ComputationalOperator
 from neuralqx.operator._policy import resolve_streaming_policy
 from neuralqx.profile._instrumentation import instrument
@@ -42,6 +43,38 @@ from neuralqx.utils.typing import DistributedWorkload
 from .tensor_values import has_tensor_workers
 from .tensor_values import tensor_term_values
 from .tensor_values import term_connections
+
+
+@partial(jax.jit, static_argnames=("apply", "mesh", "sample_axis", "chunk_size"))
+def _operator_reference_logs(
+    apply, variables, states, *, mesh, sample_axis, chunk_size
+):
+    """Chunk reference states within their work partition, preserving tensor layout."""
+    if (
+        sample_axis is None
+        or has_tensor_workers(mesh)
+        or chunk_size is None
+        or len(states) <= chunk_size
+    ):
+        return apply_batched(apply, variables, states, chunk_size=chunk_size)
+
+    # A global scan with an unaligned last chunk can gather every sample on
+    # every worker. Work on the rows already needed for each operator branch.
+    spec = PartitionSpec(sample_axis)
+
+    def reference(v, x):
+        # The transpose must reduce the parameter tree once per work shard,
+        # outside the chunk loop.
+        return apply_batched(
+            apply, varying_over(v, sample_axis), x, chunk_size=chunk_size
+        )
+
+    return shard_map(
+        reference,
+        mesh=mesh,
+        in_specs=(PartitionSpec(), spec),
+        out_specs=spec,
+    )(variables, states)
 
 
 @instrument(
@@ -103,19 +136,28 @@ def sharded_operator_term_values(
         chunk_size=operator_streaming_chunk_size,
     )
 
-    logpsi_states = place_sample_batch(states) if plan.uses_sample_axis else states
+    work_states = _place_states(states, plan)
     if any(not bool(getattr(term.operator, "is_diagonal", False)) for term in terms):
-        logpsi = apply_batched(
+        logpsi_states = work_states
+        if plan.uses_sample_axis and (
+            has_tensor_workers(plan.mesh)
+            or chunk_size is None
+            or len(states) <= chunk_size
+        ):
+            logpsi_states = place_sample_batch(states)
+        logpsi = _operator_reference_logs(
             apply_variables,
             variables,
             logpsi_states,
+            mesh=plan.mesh,
+            sample_axis=plan.sample_axis if plan.uses_sample_axis else None,
             chunk_size=chunk_size,
         )
         common_dtype = jnp.result_type(common_dtype, logpsi.dtype)
     else:
         logpsi = jnp.zeros((states.shape[0],), dtype=common_dtype)
     logpsi = _place_logpsi(logpsi.astype(common_dtype), plan)
-    states = _place_states(states, plan)
+    states = work_states
 
     if has_tensor_workers(plan.mesh):
         return tensor_term_values(
@@ -158,9 +200,16 @@ def sharded_operator_term_values(
     ):
         # Different workers select different branches. Establish local copies
         # before control flow so reverse mode reduces shared cotangents once.
-        local_states, local_logpsi, local_variables = varying_over(
-            (local_states, local_logpsi, local_variables), plan.operator_axis
+        local_states, local_logpsi = varying_over(
+            (local_states, local_logpsi), plan.operator_axis
         )
+        # Sample workers may also execute different target tiles. The VJP
+        # must sum shared parameter cotangents outside both levels of control
+        # flow, where every participating worker reaches the same collective.
+        axes = (plan.operator_axis,)
+        if plan.uses_sample_axis:
+            axes += (plan.sample_axis,)
+        local_variables = varying_over(local_variables, axes)
 
         def one_term(index):
             return jax.lax.switch(
@@ -262,18 +311,14 @@ def _operator_term_branch(
             )
             if bool(getattr(operator, "is_diagonal", False)):
                 return jnp.sum(mels, axis=-1)
-            x_primes = jnp.where(
-                (mels != 0)[..., None], x_primes, states_2d[:, None, :]
-            )
-            connected = x_primes.reshape((-1, states_2d.shape[-1]))
-            logpsi_connected = apply_connected(
+            logpsi_connected = padded_log_values(
                 apply_variables,
                 variables,
                 states_2d,
-                connected,
-                jnp.repeat(jnp.arange(len(states_2d)), x_primes.shape[1]),
+                x_primes,
+                mels,
                 chunk_size=model_chunk_size,
-            ).reshape(mels.shape)
+            )
             ratios = jnp.exp(
                 jnp.where(mels != 0, logpsi_connected - logpsi[:, None], 0)
             )

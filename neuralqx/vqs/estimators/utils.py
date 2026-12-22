@@ -211,7 +211,10 @@ def validate_operator_hilbert(vstate: Any, operator: Any) -> None:
         op = operator_for_hilbert(term.operator)
         if not hasattr(op, "hilbert"):
             continue
-        if op.hilbert != vstate.hilbert:
+        # A shared space is already compatible. Structural comparison can
+        # otherwise traverse an entire graph and read device-backed tables.
+        space = op.hilbert
+        if space is not vstate.hilbert and space != vstate.hilbert:
             raise NeuralqxValueError(
                 "Operator and variational state act on different Hilbert spaces."
             )

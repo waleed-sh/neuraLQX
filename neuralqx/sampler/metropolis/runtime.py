@@ -197,6 +197,12 @@ def random_state_sharded(
     """Generate initial chain states with one independent key per sample shard."""
     mesh = _sample_mesh_or_error()
     keys = shard_sample_keys(key, sample_partition_count(1))
+    return _random_state_sharded(sampler, apply_fn, parameters, state, keys, mesh=mesh)
+
+
+@partial(jax.jit, static_argnames=("apply_fn", "mesh"))
+def _random_state_sharded(sampler, apply_fn, parameters, state, keys, *, mesh):
+    # Keep seeds and chain buffers as inputs to a reusable per-mesh program.
 
     def local_random_state(
         sigma,
@@ -261,6 +267,13 @@ def reset_sharded(
     """Reset log-probabilities and counters using explicit sample shard-map."""
     mesh = _sample_mesh_or_error()
     state = ensure_sharded_state(state)
+    return _reset_sharded(sampler, apply_fn, parameters, state, mesh=mesh)
+
+
+@partial(jax.jit, static_argnames=("apply_fn", "mesh"))
+def _reset_sharded(sampler, apply_fn, parameters, state, *, mesh):
+    # The mesh is part of the executable key. Build the manual map while
+    # tracing, so subsequent resets do not re-stage it for every VMC step.
 
     def local_reset(sigma, log_prob, rng, rule_state, n_steps, accepted, params):
         local_rng = rng[0]

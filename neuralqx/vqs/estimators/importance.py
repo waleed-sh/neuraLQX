@@ -28,6 +28,7 @@ import jax.numpy as jnp
 import jax
 from neuralqx.jax.streaming import apply_batched
 from neuralqx.jax.streaming import apply_connected
+from neuralqx.jax.streaming.connections import padded_log_values
 from neuralqx.operator import DiscreteOperator
 from neuralqx.operator import Squared
 from neuralqx.operator.wrappers import PenaltyCost
@@ -199,15 +200,22 @@ def _amplitude_term(
     rematerialize=True,
 ):
     targets, mels, owners = connection
-    if owners is None:
-        owners = jnp.repeat(jnp.arange(len(samples)), targets.shape[1])
-    targets = targets.reshape((-1, samples.shape[-1]))
-    mels = mels.reshape((-1,))
-    targets = jnp.where((mels != 0)[:, None], targets, samples[owners])
 
     def action(variables):
+        if owners is None:
+            connected = padded_log_values(
+                apply,
+                variables,
+                samples,
+                targets,
+                mels,
+                chunk_size=chunk_size,
+            )
+            delta = jnp.where(mels != 0, connected - reference[:, None], 0)
+            return jnp.sum(mels * jnp.exp(delta), axis=-1)
+        safe = jnp.where((mels != 0)[:, None], targets, samples[owners])
         connected = apply_connected(
-            apply, variables, samples, targets, owners, chunk_size=chunk_size
+            apply, variables, samples, safe, owners, chunk_size=chunk_size
         )
         values = mels * jnp.exp(jnp.where(mels != 0, connected - reference[owners], 0))
         return jnp.zeros(len(samples), values.dtype).at[owners].add(values)
@@ -274,6 +282,7 @@ def sharded_amplitude_values(
     """Evaluate local connections without gathering configurations between devices."""
     from jax.sharding import PartitionSpec as P
     from neuralqx.jax.shard_map import shard_map
+    from neuralqx.jax.shard_map import varying_over
 
     axis = layout.spec[0]
     axes = axis if isinstance(axis, tuple) else (axis,)
@@ -288,7 +297,7 @@ def sharded_amplitude_values(
         )
         return amplitude_values(
             apply,
-            variables,
+            varying_over(variables, axes),
             samples,
             local_connections,
             coefficients,

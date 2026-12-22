@@ -24,9 +24,12 @@ from typing import Any
 import jax.numpy as jnp
 
 import jax
+from jax.sharding import NamedSharding
+from jax.sharding import PartitionSpec
 from neuralqx.hilbert.su2 import SU2GaugeInvariantHilbert
 from neuralqx.hilbert.u1 import U1GaugeInvariantHilbert
 from neuralqx.jax.sharding import place_sample_batch
+from neuralqx.jax.sharding import sample_mesh
 from neuralqx.profile._instrumentation import instrument
 from neuralqx.sampler._samples import n_batches as resolve_n_batches
 from neuralqx.sampler._samples import n_chains_per_device as resolve_n_chains_per_device
@@ -73,8 +76,15 @@ class MetropolisSampler(AbstractSampler):
     chain. The chain loop and batched transitions run in compiled JAX kernels.
     """
 
-    rule: AbstractTransitionRule | None = field(pytree=False, default=None)
-    """Proposal rule, selected from the Hilbert type when omitted."""
+    # Rules are Structs. Let their own fields determine the compilation
+    # signature. Wrapping the whole rule as opaque would specialize every
+    # chain executable on the identity of a freshly constructed rule.
+    rule: AbstractTransitionRule | None = field(default=None, serialize=False)
+    """Proposal rule, selected from the Hilbert space type when omitted.
+
+    Rules with the same type and static settings can reuse a compiled chain.
+    Array leaves remain dynamic and opaque callbacks retain their identity.
+    """
 
     sweep_size: int | None = field(static=True, default=None)
     """Attempts per stored configuration, defaulting to the flat Hilbert size."""
@@ -223,7 +233,13 @@ class MetropolisSampler(AbstractSampler):
             rng=rng,
             rule_state=rule_state,
             _rule_state_layouts=per_chain,
-            n_steps=jnp.zeros((), dtype=jnp.int32),
+            # A completed chain returns a replicated count. Start with that
+            # placement so the first and all later resets share a signature.
+            n_steps=jnp.zeros(
+                (),
+                dtype=jnp.int32,
+                device=NamedSharding(sample_mesh(), PartitionSpec()),
+            ),
             n_accepted_per_chain=accepted,
         )
         if self.reset_chains:

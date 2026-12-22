@@ -35,6 +35,7 @@ from neuralqx.profile._instrumentation import instrument
 from neuralqx.utils.errors import NeuralqxTypeError
 from neuralqx.utils.errors import NeuralqxValueError
 from neuralqx.vqs.estimators import LocalEstimatorOptions
+from neuralqx.vqs.estimators import LocalEstimators
 from neuralqx.vqs.estimators import Stats
 from neuralqx.vqs.estimators import local_estimators
 from neuralqx.vqs.estimators import statistics
@@ -43,7 +44,6 @@ from neuralqx.vqs.estimators.operators import discrete_linear_terms
 from neuralqx.vqs.estimators.operators import is_operator_sequence
 from neuralqx.vqs.estimators.operators import sequence_is_hermitian
 from neuralqx.vqs.estimators.utils import flatten_samples
-from neuralqx.vqs.estimators.utils import validate_operator_hilbert
 
 from .penalties import penalty_expect_and_forces
 
@@ -136,9 +136,20 @@ def _expect_and_forces_discrete(
         raise NeuralqxTypeError(
             f"Unexpected expect_and_forces keyword argument(s): {unknown}."
         )
-    validate_operator_hilbert(vstate, operator)
-    flat_samples, _sample_shape = flatten_samples(samples, operator.hilbert.size)
+    # Local estimator dispatch owns Hilbert space validation and registered
+    # operator overrides. Only fuse the standard summary and its pullback.
     estimators = local_estimators(vstate, operator, samples=samples, options=options)
+    if type(estimators) is LocalEstimators:
+        return _statistics_and_forces(
+            vstate.apply_variables_kernel,
+            vstate.merge_variables_kernel,
+            vstate.parameters,
+            vstate.model_state,
+            jnp.asarray(samples),
+            jnp.asarray(estimators.data),
+            options.chunk_size,
+        )
+    flat_samples, _sample_shape = flatten_samples(samples, operator.hilbert.size)
     stats = estimators.to_stats()
     forces = _forces_from_local_values_kernel(
         vstate.apply_variables_kernel,
@@ -149,6 +160,36 @@ def _expect_and_forces_discrete(
         estimators.data.reshape((-1,)),
         stats.mean,
         options.chunk_size,
+    )
+    return stats, forces
+
+
+@instrument(
+    "gradient.statistics_and_forces", detail="detailed", category="neuralqx.gradient"
+)
+@partial(jax.jit, static_argnames=("apply_variables", "merge_variables", "chunk_size"))
+def _statistics_and_forces(
+    apply_variables,
+    merge_variables,
+    parameters,
+    model_state,
+    samples,
+    values,
+    chunk_size,
+):
+    # Only the model consumes flattened configurations. Preserve chain
+    # boundaries for diagnostics and use their same global mean in the VJP.
+    stats = statistics(values)
+    flat = samples.reshape((-1, samples.shape[-1]))
+    forces = _forces_from_local_values_kernel(
+        apply_variables,
+        merge_variables,
+        parameters,
+        model_state,
+        flat,
+        values.reshape((-1,)),
+        stats.mean,
+        chunk_size,
     )
     return stats, forces
 
@@ -204,18 +245,15 @@ def _expect_and_forces_from_connections_kernel(
         mels,
         chunk_size=chunk_size,
     )
-    stats = statistics(flat_values.reshape(sample_shape))
-    forces = _forces_from_local_values_kernel(
+    return _statistics_and_forces(
         apply_variables,
         merge_variables,
         parameters,
         model_state,
         flat_samples,
-        flat_values,
-        stats.mean,
+        flat_values.reshape(sample_shape),
         chunk_size,
     )
-    return stats, forces
 
 
 @instrument(
@@ -369,6 +407,12 @@ def force_to_grad(forces: Any, parameters: Any, *, machine_pow: Any = 2.0) -> An
             return jnp.real(scale * force_arr).astype(param_arr.dtype)
 
         return jax.tree_util.tree_map(convert, forces, parameters)
+
+
+def _dispatch_power(vstate):
+    # Other implementations of the variational state protocol need only
+    # expose machine_pow, and may supply it as a Python scalar already.
+    return getattr(vstate, "_dispatch_machine_pow", vstate.machine_pow)
 
 
 def can_use_covariance(operator: Any, *, machine_pow: Any = 2.0) -> bool:

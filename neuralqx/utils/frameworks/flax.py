@@ -32,6 +32,17 @@ from .base import Variables
 from .base import variables_dict
 
 
+def _definition_key(definition):
+    # A string representation can omit fields or truncate arrays. Use
+    # Flax's own immutable definition when possible. Keep unhashable model
+    # instances isolated without copying their buffers back to Python.
+    try:
+        hash(definition)
+    except TypeError:
+        return type(definition), id(definition)
+    return type(definition), definition
+
+
 class FlaxLinenFramework(AbstractModelFramework):
     """Adapter for ``flax.linen.Module`` instances."""
 
@@ -49,7 +60,11 @@ class FlaxLinenFramework(AbstractModelFramework):
         return isinstance(self.model, ProjectedLinen)
 
     def __hash__(self) -> int:
-        return hash((type(self), type(self.model), repr(self.model)))
+        return hash(self.jit_cache_key())
+
+    def jit_cache_key(self):
+        """Use the unbound module configuration, including hidden fields."""
+        return type(self), _definition_key(self.model)
 
     def init(
         self,
@@ -145,13 +160,15 @@ class FlaxNNXFramework(AbstractModelFramework):
         return "flax.nnx"
 
     def __hash__(self) -> int:
-        return hash(
-            (
-                type(self),
-                id(self.graphdef),
-                self.supports_connections,
-                self.has_projector,
-            )
+        return hash(self.jit_cache_key())
+
+    def jit_cache_key(self):
+        """Share executables for equivalent NNX graphs with dynamic state."""
+        return (
+            type(self),
+            _definition_key(self.graphdef),
+            self.supports_connections,
+            self.has_projector,
         )
 
     @classmethod

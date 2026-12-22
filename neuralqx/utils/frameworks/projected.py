@@ -49,7 +49,11 @@ class ProjectedFramework(AbstractModelFramework):
         return True
 
     def __hash__(self):
-        return hash((type(self), self.base.jit_cache_key(), id(self.projector)))
+        return hash(self.jit_cache_key())
+
+    def jit_cache_key(self):
+        """Reuse only equivalent base models with the same projector recipe."""
+        return type(self), self.base.jit_cache_key(), id(self.projector)
 
     def init(self, key, input_shape, *, dtype):
         """Initialize the base variables and attach fixed projection data."""

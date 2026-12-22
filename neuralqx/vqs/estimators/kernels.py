@@ -26,6 +26,7 @@ import jax
 from neuralqx.jax.sharding.operators.dispatch import sharded_operator_term_values
 from neuralqx.jax.streaming import apply_batched
 from neuralqx.jax.streaming import apply_connected
+from neuralqx.jax.streaming.connections import padded_log_values
 from neuralqx.operator import DiscreteOperator
 from neuralqx.operator import Squared
 from neuralqx.operator._connect import streamed_connected_components
@@ -42,7 +43,7 @@ from .utils import is_computational_operator
 from .utils import restore_sample_values
 
 
-@partial(jax.jit, static_argnames=("apply_variables", "chunk_size"))
+@partial(jax.jit, static_argnames=("apply_variables", "chunk_size", "local"))
 def local_values_from_connections(
     apply_variables: Any,
     variables: Any,
@@ -51,8 +52,15 @@ def local_values_from_connections(
     mels: Any,
     *,
     chunk_size: int | None,
+    local: bool | None = None,
 ) -> jax.Array:
-    """Compute local estimator values from padded connected states."""
+    """Compute row estimators, skipping inactive model tiles on local inputs.
+
+    A row is the weighted sum of target-to-source amplitude ratios. Padded
+    targets need not be valid configurations. By default selection runs on
+    single-device backends and inside manual work shards. Set `local=True`
+    for a batch known to occupy one device of a larger mesh.
+    """
     xp = jnp.asarray(x_primes)
     mel = jnp.asarray(mels)
     if xp.ndim != 3:
@@ -65,19 +73,16 @@ def local_values_from_connections(
         logpsi = apply_batched(
             apply_variables, variables, samples_2d, chunk_size=chunk_size
         )
-    # Padding need not contain valid configurations. Evaluate a sampled state
-    # there so zero matrix elements cannot hide NaNs in the backward pass.
-    xp = jnp.where((mel != 0)[..., None], xp, samples_2d[:, None, :])
-    connected = xp.reshape((-1, samples_2d.shape[-1]))
     with jax.named_scope("model.connected"):
-        logpsi_connected = apply_connected(
+        logpsi_connected = padded_log_values(
             apply_variables,
             variables,
             samples_2d,
-            connected,
-            jnp.repeat(jnp.arange(samples_2d.shape[0]), xp.shape[1]),
+            xp,
+            mel,
             chunk_size=chunk_size,
-        ).reshape(mel.shape)
+            local=local,
+        )
     ratios = jnp.exp(jnp.where(mel != 0, logpsi_connected - logpsi[:, None], 0))
     contrib_dtype = jnp.result_type(mel, ratios)
     contrib = jnp.where(
@@ -91,12 +96,11 @@ def local_values_from_connections(
 def compact_connections(
     x_primes: Any, mels: Any
 ) -> tuple[jax.Array, jax.Array, jax.Array] | None:
-    """Pack exact nonzero entries for eager VQS dispatch, retaining NaNs.
+    """Materialize a smaller eager triple for callers that require one.
 
-    Only a scalar count is transferred to the host. Power-of-two capacities
-    reuse model executables as sparsity changes between sampling batches.
-    Inside an enclosing JIT the connection count is traced, so keep the
-    existing static padded representation. Operator kernels remain pure JAX.
+    Its shape depends on a host count. Traced, small and dense inputs return
+    `None`. Ordinary local estimators keep the rectangular representation
+    and select active connections within the compiled model evaluation.
     """
     mel = jnp.asarray(mels)
     if isinstance(mel, jax.core.Tracer) or mel.size < 512:
@@ -105,6 +109,13 @@ def compact_connections(
     capacity = 1 << (max(count, 1) - 1).bit_length()
     if capacity >= mel.size:
         return None
+    return _materialize_connections(
+        jnp.asarray(x_primes), mel, count, capacity=capacity
+    )
+
+
+@partial(jax.jit, static_argnames=("capacity",))
+def _materialize_connections(x_primes, mel, count, *, capacity):
     indices = jnp.nonzero(mel.reshape(-1) != 0, size=capacity, fill_value=0)[0]
     xp = jnp.asarray(x_primes).reshape((-1, x_primes.shape[-1]))[indices]
     values = jnp.where(jnp.arange(capacity) < count, mel.reshape(-1)[indices], 0)
@@ -147,17 +158,29 @@ def local_values_from_compact_connections(
 
 
 @partial(jax.jit, static_argnames=("apply_variables", "chunk_size", "layout"))
-def _sharded_local_values_from_compact_connections(
+def _sharded_local_values_from_connections(
     apply_variables, variables, samples, connected, mels, owners, *, chunk_size, layout
 ):
     from jax.sharding import NamedSharding
     from jax.sharding import PartitionSpec as P
     from neuralqx.jax.shard_map import shard_map
+    from neuralqx.jax.shard_map import varying_over
 
     axis = layout.spec[0]
     axes = axis if isinstance(axis, tuple) else (axis,)
 
     def local(variables, samples, connected, mels, owners):
+        if owners is None:
+            # Work shards can select different tiles. Delay summation of
+            # replicated parameter cotangents until after local control flow.
+            return local_values_from_connections(
+                apply_variables,
+                varying_over(variables, axes),
+                samples,
+                connected,
+                mels,
+                chunk_size=chunk_size,
+            )
         index = 0
         for name in axes:
             index = index * layout.mesh.shape[name] + jax.lax.axis_index(name)
@@ -174,7 +197,7 @@ def _sharded_local_values_from_compact_connections(
     mapped = shard_map(
         local,
         mesh=layout.mesh,
-        in_specs=(P(), P(axis), P(axis), P(axis), P(axis)),
+        in_specs=(P(), P(axis), P(axis), P(axis), None if owners is None else P(axis)),
         out_specs=P(axis),
     )
     return mapped(
@@ -264,18 +287,14 @@ def _local_values_from_operator_terms_with_logpsi(
                 "Operator-term connections and sample batch disagree."
             )
 
-        xp = jnp.where((mel != 0)[..., None], xp, samples_2d[None, :, None, :])
-        connected = xp.reshape((-1, samples_2d.shape[-1]))
-        logpsi_connected = apply_connected(
+        logpsi_connected = padded_log_values(
             apply_variables,
             variables,
             samples_2d,
-            connected,
-            jnp.tile(
-                jnp.repeat(jnp.arange(samples_2d.shape[0]), xp.shape[2]), xp.shape[0]
-            ),
+            xp,
+            mel,
             chunk_size=chunk_size,
-        ).reshape(mel.shape)
+        )
         ratios = jnp.exp(
             jnp.where(mel != 0, logpsi_connected - logpsi[None, :, None], 0)
         )
@@ -368,15 +387,9 @@ def discrete_operator_local_values(
         operator_streaming=operator_streaming,
         operator_streaming_chunk_size=operator_streaming_chunk_size,
     )
-    if owners is not None:
-        layout = local_model_layout(flat, variables)
-        evaluate = (
-            local_values_from_compact_connections
-            if layout is None
-            else _sharded_local_values_from_compact_connections
-        )
-        extra = {} if layout is None else {"layout": layout}
-        values = evaluate(
+    layout = local_model_layout(flat, variables)
+    if layout is not None:
+        values = _sharded_local_values_from_connections(
             apply_variables,
             variables,
             flat,
@@ -384,25 +397,59 @@ def discrete_operator_local_values(
             mels,
             owners,
             chunk_size=chunk_size,
-            **extra,
+            layout=layout,
+        )
+    elif owners is not None:
+        values = local_values_from_compact_connections(
+            apply_variables,
+            variables,
+            flat,
+            x_primes,
+            mels,
+            owners,
+            chunk_size=chunk_size,
         )
     else:
         values = local_values_from_connections(
-            apply_variables, variables, flat, x_primes, mels, chunk_size=chunk_size
+            apply_variables,
+            variables,
+            flat,
+            x_primes,
+            mels,
+            chunk_size=chunk_size,
+            local=_local_targets(flat),
         )
     return restore_sample_values(values, sample_shape)
+
+
+def _local_targets(samples):
+    # On a mixed work/tensor mesh, a global permutation would gather states
+    # across workers and a local predicate could diverge around collectives.
+    if isinstance(samples, jax.core.Tracer):
+        return jax.device_count() == 1
+    return len(samples.devices()) == 1
 
 
 @instrument("operator.connectivity", detail="detailed", category="neuralqx.operator")
 def prepare_discrete_connections(
     operator, flat, *, operator_streaming, operator_streaming_chunk_size
 ):
+    """Prepare native sparse triples or preserve the operator's padded rows.
+
+    Only operators offering native variable-length connectivity may need to
+    agree on a common capacity across ranks.
+    """
     from .sharded import prepare_sharded_connections
 
     packed = prepare_sharded_connections(
         operator,
         flat,
         partial(_prepare_local_connections, local=True),
+        padded_only=(
+            getattr(operator, "get_conn_compact", None) is None
+            or bool(operator_streaming)
+            or operator_streaming_chunk_size is not None
+        ),
         operator_streaming=operator_streaming,
         operator_streaming_chunk_size=operator_streaming_chunk_size,
     )
@@ -451,9 +498,6 @@ def _prepare_local_connections(
             use_streaming=operator_streaming,
             chunk_size=operator_streaming_chunk_size,
         )
-    packed = compact_connections(x_primes, mels)
-    if packed is not None:
-        return packed
     return x_primes, mels, None
 
 

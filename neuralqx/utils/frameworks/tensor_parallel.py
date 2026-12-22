@@ -54,14 +54,16 @@ class TensorParallelFramework(AbstractModelFramework):
         return self.base.has_projector
 
     def __hash__(self):
-        return hash(
-            (
-                type(self),
-                self.base.jit_cache_key(),
-                self.rules,
-                self.generic,
-                self.required_patterns,
-            )
+        return hash(self.jit_cache_key())
+
+    def jit_cache_key(self):
+        """Include the complete partition policy and the base model definition."""
+        return (
+            type(self),
+            self.base.jit_cache_key(),
+            self.rules,
+            self.generic,
+            self.required_patterns,
         )
 
     def __eq__(self, other):

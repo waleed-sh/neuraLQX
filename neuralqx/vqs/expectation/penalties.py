@@ -82,6 +82,7 @@ def penalty_expect_and_grad(
     use_covariance: Any,
 ) -> tuple[Stats, Any]:
     """Estimate a penalty objective and optimiser-compatible gradients."""
+    from .forces import _dispatch_power
     from .forces import can_use_covariance
     from .forces import force_to_grad
     from .gradients import _expect_and_grad_noncovariance
@@ -90,9 +91,9 @@ def penalty_expect_and_grad(
     if use_covariance is None:
         use_covariance = not getattr(
             vstate, "importance_sampling_enabled", False
-        ) and can_use_covariance(operator, machine_pow=vstate.machine_pow)
+        ) and can_use_covariance(operator, machine_pow=_dispatch_power(vstate))
     if use_covariance:
-        if not can_use_covariance(operator, machine_pow=vstate.machine_pow):
+        if not can_use_covariance(operator, machine_pow=_dispatch_power(vstate)):
             raise NeuralqxValueError(
                 "Covariance gradients are not valid for this penalty and sampling "
                 "distribution. Use use_covariance=False for the full derivative."

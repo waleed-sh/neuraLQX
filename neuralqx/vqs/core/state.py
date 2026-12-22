@@ -181,6 +181,15 @@ class VariationalState(AbstractVariationalState):
 
         self._sampler = sampler
 
+        # Choosing the covariance identity is a Python dispatch decision.
+        # Read the immutable, dtype-normalized exponent once at setup. A
+        # device comparison in every gradient call would serialize sampling
+        # with the host. Numerical kernels still receive the original array.
+        power = sampler.machine_pow
+        self._dispatch_machine_pow = (
+            power if isinstance(power, jax.core.Tracer) else jax.device_get(power)
+        )
+
         self._hilbert = sampler.hilbert
 
         self._framework = framework
