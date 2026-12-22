@@ -1,6 +1,6 @@
 ---
 title: neuraLQX
-summary: Neural quantum states for canonical loop quantum gravity.
+summary: High performance variational simulations toolkit for loop quantum gravity
 ---
 
 # neuraLQX
