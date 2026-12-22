@@ -24,6 +24,8 @@ from flax.core import FrozenDict
 
 import jax
 from neuralqx import nn
+from neuralqx.utils.frameworks import FrameworkApply
+from neuralqx.utils.frameworks import FrameworkMerge
 from neuralqx.utils.frameworks import as_framework
 from neuralqx.utils.frameworks.transfer import model_parameters
 from neuralqx.utils.frameworks.transfer import transfer_parameter_tree
@@ -33,6 +35,70 @@ from tests.nn.reference import basis
 from tests.nn.reference import evaluate
 from tests.nn.reference import make_model
 from tests.nn.reference import parameters
+
+
+@pytest.mark.jaxjit
+def test_equivalent_model_definitions_reuse_traces_without_capturing_weights():
+    class Wave(nnx.Module):
+        def __init__(self, value):
+            self.scale = nnx.Param(jnp.asarray(value))
+
+        def __call__(self, x):
+            return self.scale[...] * x.sum(-1)
+
+    @jax.jit(static_argnums=(0, 1))
+    def evaluate(apply, merge, weights, buffers, x):
+        return apply(merge(weights, buffers), x)
+
+    def arguments(value):
+        fw, variables = as_framework(Wave(value))
+        return FrameworkApply(fw), FrameworkMerge(fw), *fw.split_variables(variables)
+
+    x = jnp.ones((3, 5))
+    np.testing.assert_array_equal(evaluate(*arguments(2.0), x), 10)
+    other = arguments(3.0)
+    with jax.no_tracing():
+        result = evaluate(*other, x)
+    np.testing.assert_array_equal(result, 15)
+
+
+@pytest.mark.jaxjit
+def test_identical_repr_and_hash_do_not_alias_distinct_static_models():
+    class Wave(linen.Module):
+        factor: int
+
+        def __repr__(self):
+            return "Wave()"
+
+        def __hash__(self):
+            return 7
+
+        def __call__(self, x):
+            return self.factor * x.sum(-1)
+
+    @jax.jit(static_argnums=0)
+    def evaluate(apply, x):
+        return apply({"params": {}}, x)
+
+    x = jnp.ones((3, 5))
+    first, other = (FrameworkApply(as_framework(Wave(k))[0]) for k in (2, 3))
+    assert hash(first) == hash(other) and first != other
+    np.testing.assert_array_equal(evaluate(first, x), 10)
+    np.testing.assert_array_equal(evaluate(other, x), 15)
+
+
+def test_calling_convention_is_part_of_the_static_framework_key():
+    def apply(data, x):
+        return data.get("offset", 0) + x
+
+    direct, wrapped = (
+        FrameworkApply(as_framework(apply, expects_variables=flag)[0])
+        for flag in (False, True)
+    )
+    assert direct != wrapped
+    variables = {"params": {"offset": 3}}
+    assert direct(variables, 5) == 8
+    assert wrapped(variables, 5) == 5
 
 
 @pytest.mark.parametrize("kind", ["mlp", "rbm", "jastrow", "cnn", "gnn", "rnn"])

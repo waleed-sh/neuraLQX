@@ -31,6 +31,40 @@ from tests.sharding.layouts import needs_tensor_group
 pytestmark = [pytest.mark.multidevice, pytest.mark.jaxjit]
 
 
+@pytest.mark.parametrize("factory", [MetropolisLocal, MetropolisNeighbor])
+def test_fresh_sharded_sampler_reuses_initialization_reset_and_chain(factory):
+    with execution():
+        hilbert = levels(4, 2)
+        p = jnp.array([0.12, -0.08])
+        traces = []
+
+        def model(params, x):
+            # Count actual traces. A compiled support check contains a host
+            # callback, for which JAX may re-enter Python without tracing.
+            traces.append(x.shape)
+            return log_model(params, x)
+
+        def draw(seed):
+            sampler = factory(hilbert, n_chains_per_device=5, sweep_size=3)
+            start = sampler.reset(model, p, key=seed)
+            batch, end = sampler.sample(model, p, state=start, chain_length=4)
+            count = len(traces)
+            reset = sampler.reset(model, p, state=end)
+            assert len(traces) == count
+            return batch, reset.sigma, jax.random.key_data(reset.rng)
+
+        first = draw(12)
+        expected_traces = len(traces)
+        assert expected_traces > 0
+        with jax.transfer_guard_device_to_host("disallow_explicit"):
+            replay = draw(12)
+            other = draw(29)
+        assert len(traces) == expected_traces
+        for observed, expected in zip(replay, first, strict=True):
+            check_slices(observed, np.asarray(expected), partitions=jax.device_count())
+        assert not np.array_equal(first[2], other[2])
+
+
 @pytest.mark.parametrize("tensor", [1, 2])
 @pytest.mark.parametrize("reset_chains", [True, False])
 @pytest.mark.parametrize("factory", [MetropolisLocal, MetropolisNeighbor])

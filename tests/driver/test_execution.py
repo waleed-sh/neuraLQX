@@ -30,6 +30,58 @@ from neuralqx.utils.stats import Stats
 from tests.operators.reference import levels
 
 
+@pytest.mark.jaxjit
+def test_new_vmc_seed_reuses_sampler_estimator_and_update_without_host_reads():
+    from flax import linen
+
+    from neuralqx.sampler import MetropolisLocal
+    from neuralqx.vqs import VariationalState
+    from tests.operators.reference import MatrixRows
+
+    class Model(linen.Module):
+        @linen.compact
+        def __call__(self, x):
+            weights = self.param("amplitudes", linen.initializers.zeros, (3,))
+            return weights[x[..., 0].astype(jnp.int32)]
+
+    h = levels()
+    matrix = jnp.array(
+        [[1.0, 0.0, 0.2], [0.0, -0.5, 0.0], [0.2, 0.0, 0.0]], jnp.float32
+    )
+    tx = optax.sgd(0.01)
+
+    def build(seed):
+        state = VariationalState(
+            MetropolisLocal(h, n_chains=8),
+            Model(),
+            parameters={"amplitudes": jnp.array([0.1, 0.2, -0.3], jnp.float32)},
+            n_samples=256,
+            n_discard_per_chain=3,
+            sampler_seed=seed,
+        )
+        return VMC(MatrixRows(h, matrix, hermitian=True), tx, variational_state=state)
+
+    def step(driver):
+        driver.reset_step()
+        stats, gradient = driver.compute_loss_and_update()
+        batch = driver.state.samples
+        driver.update_parameters(gradient)
+        return jax.block_until_ready((batch, stats.mean, driver.state.parameters))
+
+    first = step(build(23))
+    # Do not let a warm-up call on the fresh instance hide a cache miss.
+    # The entire driver step must be safe while device reads are forbidden.
+    with jax.no_tracing():
+        second, replay = build(59), build(23)
+        with jax.transfer_guard_device_to_host("disallow_explicit"):
+            repeated = step(replay)
+            changed = step(second)
+            step(second)
+    for a, b in zip(jax.tree.leaves(first), jax.tree.leaves(repeated), strict=True):
+        np.testing.assert_array_equal(a, b)
+    assert not np.array_equal(first[0], changed[0])
+
+
 class QuadraticState:
     """One exact, differentiable energy and a distinguishable observation batch."""
 

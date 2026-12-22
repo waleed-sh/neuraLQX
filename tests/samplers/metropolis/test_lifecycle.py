@@ -32,6 +32,50 @@ from ..reference import levels
 from ..reference import log_model
 
 
+@pytest.mark.jaxjit
+def test_rule_array_inputs_are_dynamic_and_opaque_transitions_remain_distinct():
+    from neuralqx.sampler.rules.base import AbstractTransitionRule
+    from neuralqx.utils.struct import field
+
+    class Proposal(AbstractTransitionRule):
+        target: jax.Array
+        site: int = field(static=True)
+
+        def transition(self, sampler, apply_fn, parameters, sampler_state, key, sigma):
+            return sigma.at[:, self.site].set(self.target), None
+
+    h = levels(3, 2)
+
+    def uniform(params, x):
+        return jnp.zeros(x.shape[:-1])
+
+    def sampler(rule):
+        return MetropolisSampler(h, rule=rule, n_chains=5, sweep_size=1)
+
+    # Keep the initial state fixed so any incorrect capture of a previous
+    # target, site or transition function is immediately observable.
+    start = sampler(Proposal(jnp.int32(1), 0)).reset(uniform, None, key=7)
+    start = start.replace(sigma=jnp.zeros_like(start.sigma))
+
+    def draw(rule):
+        return sampler(rule).sample(uniform, None, state=start, chain_length=1)[0][
+            :, 0, :
+        ]
+
+    first = Proposal(jnp.int32(1), 0)
+    other = Proposal(jnp.int32(2), 0)
+    assert jax.tree.structure(sampler(first)) == jax.tree.structure(sampler(other))
+    np.testing.assert_array_equal(draw(first), np.tile([1, 0], (5, 1)))
+    np.testing.assert_array_equal(draw(other), np.tile([2, 0], (5, 1)))
+    np.testing.assert_array_equal(draw(other.replace(site=1)), np.tile([0, 2], (5, 1)))
+
+    def fill(value):
+        return FunctionalRule(lambda s, a, p, st, k, x: (jnp.full_like(x, value), None))
+
+    np.testing.assert_array_equal(draw(fill(1)), 1)
+    np.testing.assert_array_equal(draw(fill(2)), 2)
+
+
 @pytest.mark.parametrize("factory", [MetropolisLocal, MetropolisNeighbor])
 @pytest.mark.parametrize("sweep", [1, 3])
 @pytest.mark.parametrize("chunk", [None, 3])

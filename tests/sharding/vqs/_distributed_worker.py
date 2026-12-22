@@ -61,11 +61,13 @@ def check():
     from tests.sharding.vqs.checks import check_layout
     from tests.sharding.vqs.checks import check_tempered
     from tests.sharding.vqs.residual import check_leakage
+    from tests.sharding.vqs.test_connection_tiles import check_connection_tiles
     from tests.vqs.adaptation import check_adaptation
     from tests.vqs.projected import check_projected_penalties
 
     if jax.local_device_count() == 1:
         check_rank_operator_storage()
+        check_connection_tiles()
         for samples, operators, width in (
             (True, False, 1),
             (False, True, 1),
