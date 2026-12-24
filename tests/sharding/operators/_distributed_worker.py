@@ -72,6 +72,7 @@ def check():
     from tests.sharding.layouts import process_boundary_mesh
 
     from .compact import check_compact
+    from .compact import check_table_packing
     from .expectations import distributed_expectation
 
     if jax.local_device_count() > 2:
@@ -83,6 +84,7 @@ def check():
 
     with execution(operators=True):
         check_wilson_characters()
+        check_table_packing()
         for kind in ("linear", "coherent-square", "independent-squares", "destructive"):
             samples, value = distributed_expectation(kind, False)
             assert not samples.is_fully_addressable

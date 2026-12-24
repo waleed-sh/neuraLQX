@@ -21,6 +21,9 @@ from functools import partial
 from typing import Any
 
 import jax
+from jax.sharding import NamedSharding
+from jax.sharding import PartitionSpec as P
+from neuralqx.jax.shard_map import shard_map
 from neuralqx.jax.streaming import stream_flattened_kernel
 
 
@@ -32,7 +35,6 @@ def direct_connected_components(
     return operator._get_conn_padded_batch_kernel(states_2d)
 
 
-@partial(jax.jit, static_argnames=("chunk_size",))
 def streamed_connected_components(
     operator: Any,
     states_2d: jax.Array,
@@ -40,6 +42,41 @@ def streamed_connected_components(
     chunk_size: int,
 ) -> tuple[jax.Array, jax.Array]:
     """Run an operator kernel over a rank-2 state batch in fixed chunks."""
+    layout = (
+        None
+        if isinstance(states_2d, jax.core.Tracer)
+        else getattr(states_2d, "sharding", None)
+    )
+    if (
+        isinstance(layout, NamedSharding)
+        and not layout.is_fully_replicated
+        and layout.spec[0] is not None
+        and not any(layout.spec[1:])
+        and len(states_2d) > chunk_size
+        and all(
+            not isinstance(x, jax.Array)
+            or (not isinstance(x, jax.core.Tracer) and x.sharding.is_fully_replicated)
+            for x in jax.tree.leaves(operator)
+        )
+    ):
+        return _stream_shards(operator, states_2d, chunk_size=chunk_size, layout=layout)
+    return _stream(operator, states_2d, chunk_size=chunk_size)
+
+
+@partial(jax.jit, static_argnames=("chunk_size", "layout"))
+def _stream_shards(operator, states, *, chunk_size, layout):
+    spec = P(layout.spec[0])
+
+    def local(op, batch):
+        return _stream(op, batch, chunk_size=chunk_size)
+
+    return shard_map(
+        local, mesh=layout.mesh, in_specs=(P(), spec), out_specs=(spec, spec)
+    )(operator, states)
+
+
+@partial(jax.jit, static_argnames=("chunk_size",))
+def _stream(operator, states_2d, *, chunk_size):
     return stream_flattened_kernel(
         lambda chunk: operator._get_conn_padded_batch_kernel(chunk),
         states_2d,

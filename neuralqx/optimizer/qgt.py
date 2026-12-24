@@ -33,6 +33,7 @@ from neuralqx.jax.tree import tree_size
 from neuralqx.utils.errors import NeuralqxValueError
 from neuralqx.utils.frameworks import AbstractModelFramework
 from neuralqx.utils.struct import field
+from neuralqx.vqs.estimators.sharded import chunked_model_layout
 from neuralqx.vqs.estimators.utils import flatten_samples
 
 from ._qgt_diagonal import scaled_diagonal
@@ -180,9 +181,13 @@ class QGTOnTheFly(_RealCoordinateQGT):
             if self.diag_scale is not None:
                 return self._linearized() @ vector
             if self.mode == "holomorphic":
-                result = _qgt_matvec_tree(self, unravel(vector))
+                result = _qgt_matvec_tree(
+                    self, unravel(vector), layout=self._chunk_layout()
+                )
             else:
-                result = _qgt_matvec_coordinates(self, unravel(vector))
+                result = _qgt_matvec_coordinates(
+                    self, unravel(vector), layout=self._chunk_layout()
+                )
             return ravel_pytree(result)[0]
 
         if jax.tree_util.tree_structure(vector) != jax.tree_util.tree_structure(
@@ -193,7 +198,12 @@ class QGTOnTheFly(_RealCoordinateQGT):
             )
         if self.diag_scale is not None:
             return self._linearized() @ vector
-        return _qgt_matvec_tree(self, vector)
+        return _qgt_matvec_tree(self, vector, layout=self._chunk_layout())
+
+    def _chunk_layout(self):
+        return chunked_model_layout(
+            self.samples, (self.parameters, self.model_state), self.chunk_size
+        )
 
     def to_dense(self) -> jax.Array:
         """Materialise the dense QGT matrix.
@@ -220,7 +230,7 @@ class QGTOnTheFly(_RealCoordinateQGT):
     def _linearized(self, *, damped=True):
         return _LinearizedQGT(
             correction=scaled_diagonal(self) if damped else None,
-            linear_map=_linearize_qgt(self),
+            linear_map=_linearize_qgt(self, layout=self._chunk_layout()),
             parameters=self.parameters,
             mode=self.mode,
             weights=_flatten_weights(self),
@@ -331,8 +341,8 @@ def _linearized_coordinate_matvec(
         return _add_shift(shift, vector, result)
 
 
-@jax.jit
-def _linearize_qgt(qgt):
+@partial(jax.jit, static_argnames=("layout",))
+def _linearize_qgt(qgt, *, layout=None):
     with jax.named_scope("qgt.linearize"):
         parameters, reassemble = _coordinate_parameters(qgt.parameters, qgt.mode)
         samples, _ = flatten_samples(qgt.samples, qgt.hilbert_size)
@@ -347,7 +357,9 @@ def _linearize_qgt(qgt):
                     variables, states, training_kwargs=dict(qgt.training_kwargs)
                 )
 
-            values = apply_batched(apply, variables, samples, chunk_size=qgt.chunk_size)
+            values = apply_batched(
+                apply, variables, samples, chunk_size=qgt.chunk_size, layout=layout
+            )
             if qgt.mode == "real":
                 return jnp.real(values)
             if qgt.mode == "complex":
@@ -357,14 +369,14 @@ def _linearize_qgt(qgt):
         return jax.linearize(logpsi, parameters)[1]
 
 
-@jax.jit
-def _qgt_matvec_tree(qgt: QGTOnTheFly, vector: Any) -> Any:
+@partial(jax.jit, static_argnames=("layout",))
+def _qgt_matvec_tree(qgt: QGTOnTheFly, vector: Any, *, layout=None) -> Any:
     with jax.named_scope("qgt.matvec"):
         if qgt.mode != "holomorphic":
             coordinate_vector, reassemble = _vector_to_coordinates(
                 vector, qgt.parameters
             )
-            result = _qgt_matvec_coordinates(qgt, coordinate_vector)
+            result = _qgt_matvec_coordinates(qgt, coordinate_vector, layout=layout)
             return reassemble(result)
 
         vector = tree_cast_like(vector, qgt.parameters)
@@ -386,6 +398,7 @@ def _qgt_matvec_tree(qgt: QGTOnTheFly, vector: Any) -> Any:
                 variables,
                 flat_samples,
                 chunk_size=qgt.chunk_size,
+                layout=layout,
             )
 
         _values, jvp_values = jax.jvp(logpsi, (qgt.parameters,), (vector,))
@@ -400,8 +413,10 @@ def _qgt_matvec_tree(qgt: QGTOnTheFly, vector: Any) -> Any:
         return _add_shift(qgt.diag_shift, vector, result)
 
 
-@jax.jit
-def _qgt_matvec_coordinates(qgt: QGTOnTheFly, coordinate_vector: Any) -> Any:
+@partial(jax.jit, static_argnames=("layout",))
+def _qgt_matvec_coordinates(
+    qgt: QGTOnTheFly, coordinate_vector: Any, *, layout=None
+) -> Any:
     with jax.named_scope("qgt.coordinate_matvec"):
         coordinate_parameters, reassemble = _coordinate_parameters(
             qgt.parameters, qgt.mode
@@ -427,6 +442,7 @@ def _qgt_matvec_coordinates(qgt: QGTOnTheFly, coordinate_vector: Any) -> Any:
                 variables,
                 flat_samples,
                 chunk_size=qgt.chunk_size,
+                layout=layout,
             )
             if qgt.mode == "real":
                 return jnp.real(values)

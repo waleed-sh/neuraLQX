@@ -217,6 +217,61 @@ def _blur_local(
     )
 
 
+@partial(
+    jax.jit,
+    static_argnames=(
+        "apply",
+        "layout",
+        "probability",
+        "chunk_size",
+        "model_chunk_size",
+    ),
+)
+def _blur_sharded(
+    operators,
+    apply,
+    variables,
+    flat,
+    exponent,
+    key,
+    *,
+    layout,
+    probability,
+    chunk_size,
+    model_chunk_size,
+):
+    """Keep the per-worker map and its global random-key offsets in one trace."""
+    from jax.sharding import PartitionSpec as P
+    from neuralqx.jax.shard_map import shard_map
+
+    axis = layout.spec[0]
+    axes = axis if isinstance(axis, tuple) else (axis,)
+
+    def local(operators, variables, flat, exponent, key):
+        index = 0
+        for name in axes:
+            index = index * layout.mesh.shape[name] + jax.lax.axis_index(name)
+        return _blur_local(
+            operators,
+            apply,
+            variables,
+            flat,
+            exponent,
+            key,
+            index * len(flat),
+            probability=probability,
+            chunk_size=chunk_size,
+            model_chunk_size=model_chunk_size,
+        )
+
+    return shard_map(
+        local,
+        mesh=layout.mesh,
+        in_specs=(P(), P(), P(axis), P(), P()),
+        out_specs=(P(axis), P(axis), P(axis)),
+    )(operators, variables, flat, exponent, key)
+
+
 def blur_samples(
     spec, operators, apply, variables, samples, exponent, key, model_chunk_size
 ):
@@ -227,8 +282,7 @@ def blur_samples(
     connection tensor. The only global reduction is the exponent-score mean.
     Model-partitioned variables retain their ordinary JAX sharding semantics.
     """
-    from jax.sharding import PartitionSpec as P
-    from neuralqx.jax.shard_map import shard_map
+    from neuralqx.vqs.core.evaluation import evaluate_log_values
     from neuralqx.vqs.estimators.sharded import local_model_layout
 
     shape = samples.shape
@@ -259,31 +313,11 @@ def blur_samples(
             operators, apply, variables, flat, exponent, key, 0, **kwargs
         )
     else:
-        axis = layout.spec[0]
-        axes = axis if isinstance(axis, tuple) else (axis,)
-
-        def local(operators, variables, flat, exponent, key):
-            index = 0
-            for name in axes:
-                index = index * layout.mesh.shape[name] + jax.lax.axis_index(name)
-            return _blur_local(
-                operators,
-                apply,
-                variables,
-                flat,
-                exponent,
-                key,
-                index * len(flat),
-                **kwargs,
-            )
-
-        mapped = shard_map(
-            local,
-            mesh=layout.mesh,
-            in_specs=(P(), P(), P(axis), P(), P()),
-            out_specs=(P(axis), P(axis), P(axis)),
+        result, density, score = _blur_sharded(
+            operators, apply, variables, flat, exponent, key, layout=layout, **kwargs
         )
-        result, density, score = mapped(operators, variables, flat, exponent, key)
-    base_logs = apply_batched(apply, variables, flat, chunk_size=model_chunk_size).real
+    base_logs = evaluate_log_values(
+        apply, variables, flat, chunk_size=model_chunk_size
+    ).real
     score = score - jnp.mean(base_logs)
     return result.reshape(shape), density.reshape(shape[:-1]), score.reshape(shape[:-1])

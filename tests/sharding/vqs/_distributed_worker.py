@@ -64,6 +64,7 @@ def check():
     from tests.sharding.vqs.test_connection_tiles import check_connection_tiles
     from tests.vqs.adaptation import check_adaptation
     from tests.vqs.projected import check_projected_penalties
+    from tests.vqs.test_exact_derivatives import check_compact_squares
 
     if jax.local_device_count() == 1:
         check_rank_operator_storage()
@@ -95,6 +96,11 @@ def check():
                     stream=operators,
                 )
     else:
+        if jax.local_device_count() == 3:
+            # One tensor group straddles the ranks. Local compact maxima
+            # on either side of the process boundary need not be equal.
+            with execution(tensor=2):
+                check_compact_squares(2, False)
         with process_boundary_mesh():
             check_tempered(2)
             check_adaptation(

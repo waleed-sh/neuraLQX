@@ -50,31 +50,10 @@ def _operator_reference_logs(
     apply, variables, states, *, mesh, sample_axis, chunk_size
 ):
     """Chunk reference states within their work partition, preserving tensor layout."""
-    if (
-        sample_axis is None
-        or has_tensor_workers(mesh)
-        or chunk_size is None
-        or len(states) <= chunk_size
-    ):
-        return apply_batched(apply, variables, states, chunk_size=chunk_size)
-
-    # A global scan with an unaligned last chunk can gather every sample on
-    # every worker. Work on the rows already needed for each operator branch.
-    spec = PartitionSpec(sample_axis)
-
-    def reference(v, x):
-        # The transpose must reduce the parameter tree once per work shard,
-        # outside the chunk loop.
-        return apply_batched(
-            apply, varying_over(v, sample_axis), x, chunk_size=chunk_size
-        )
-
-    return shard_map(
-        reference,
-        mesh=mesh,
-        in_specs=(PartitionSpec(), spec),
-        out_specs=spec,
-    )(variables, states)
+    layout = (
+        None if sample_axis is None else NamedSharding(mesh, PartitionSpec(sample_axis))
+    )
+    return apply_batched(apply, variables, states, chunk_size=chunk_size, layout=layout)
 
 
 @instrument(
@@ -157,85 +136,113 @@ def sharded_operator_term_values(
     else:
         logpsi = jnp.zeros((states.shape[0],), dtype=common_dtype)
     logpsi = _place_logpsi(logpsi.astype(common_dtype), plan)
-    states = work_states
-
-    if has_tensor_workers(plan.mesh):
-        return tensor_term_values(
-            apply_variables,
-            variables,
-            states,
-            logpsi,
-            tuple(term.operator for term in terms),
-            tuple(term.coefficient for term in terms),
-            mesh=plan.mesh,
-            operator_axis=plan.operator_axis,
-            sample_axis=plan.sample_axis if plan.uses_sample_axis else None,
-            chunk_size=chunk_size,
-            stream=stream,
-            connection_chunk_size=resolved_chunk_size,
-            squared=False,
-            profile_indices=profile_indices,
-        )
-
-    term_indices = _place_term_indices(plan)
-    branches = tuple(
-        _operator_term_branch(
-            term,
-            term_index=index if profile_indices is None else profile_indices[index],
-            apply_variables=apply_variables,
-            matrix_element_dtype=common_dtype,
-            stream=stream,
-            chunk_size=resolved_chunk_size,
-            model_chunk_size=chunk_size,
-        )
-        for index, term in enumerate(terms)
-    )
-    branches = (
-        *branches,
-        _zero_operator_term_branch(),
+    tensor = has_tensor_workers(plan.mesh)
+    evaluate = tensor_term_values if tensor else _mapped_term_values
+    return evaluate(
+        apply_variables,
+        variables,
+        work_states,
+        logpsi,
+        tuple(term.operator for term in terms),
+        tuple(term.coefficient for term in terms),
+        mesh=plan.mesh,
+        operator_axis=plan.operator_axis,
+        sample_axis=plan.sample_axis if plan.uses_sample_axis else None,
+        chunk_size=chunk_size,
+        stream=stream,
+        connection_chunk_size=resolved_chunk_size,
+        squared=False,
+        profile_indices=profile_indices,
+        **({} if tensor else {"indices": _place_term_indices(plan)}),
     )
 
-    def local_term_values(
-        local_term_indices, local_states, local_logpsi, local_variables
-    ):
-        # Different workers select different branches. Establish local copies
-        # before control flow so reverse mode reduces shared cotangents once.
-        local_states, local_logpsi = varying_over(
-            (local_states, local_logpsi), plan.operator_axis
-        )
-        # Sample workers may also execute different target tiles. The VJP
-        # must sum shared parameter cotangents outside both levels of control
-        # flow, where every participating worker reaches the same collective.
-        axes = (plan.operator_axis,)
-        if plan.uses_sample_axis:
-            axes += (plan.sample_axis,)
-        local_variables = varying_over(local_variables, axes)
 
-        def one_term(index):
-            return jax.lax.switch(
-                index,
-                branches,
-                local_states,
-                local_logpsi,
-                local_variables,
+@partial(
+    jax.jit,
+    static_argnames=(
+        "apply_variables",
+        "mesh",
+        "operator_axis",
+        "sample_axis",
+        "chunk_size",
+        "stream",
+        "connection_chunk_size",
+        "squared",
+        "profile_indices",
+    ),
+)
+def _mapped_term_values(
+    apply_variables,
+    variables,
+    states,
+    logs,
+    operators,
+    coefficients,
+    *,
+    indices,
+    mesh,
+    operator_axis,
+    sample_axis,
+    chunk_size,
+    stream,
+    connection_chunk_size,
+    squared,
+    profile_indices=None,
+):
+    """Compile the whole work map once per layout and operator structure.
+
+    Slot assignments, operator leaves and coefficients remain dynamic. Construct
+    the branches inside the trace so eager calls reuse the same executable.
+    """
+    axes = (operator_axis,) if sample_axis is None else (operator_axis, sample_axis)
+
+    def local(params, batch, source, ops, weights, slots):
+        # A different branch or tile count can run on every shard. Reduce
+        # shared cotangents only outside that divergent control flow.
+        batch, source = varying_over((batch, source), operator_axis)
+        params, ops, weights = varying_over((params, ops, weights), axes)
+        zero = jnp.zeros_like(source.real if squared else source)
+
+        def branch(index, op):
+            evaluate = _operator_term_branch(
+                op,
+                weights[index],
+                term_index=index if profile_indices is None else profile_indices[index],
+                apply_variables=apply_variables,
+                matrix_element_dtype=source.dtype,
+                stream=stream,
+                chunk_size=connection_chunk_size,
+                model_chunk_size=chunk_size,
             )
 
-        return jax.lax.map(one_term, local_term_indices)
+            def action(variables):
+                values = evaluate(batch, source, variables)
+                return jnp.abs(values) ** 2 if squared else values
 
-    state_spec, logpsi_spec, out_spec = _dispatch_specs(plan)
-    mapped = shard_map(
-        local_term_values,
-        mesh=plan.mesh,
+            return action
+
+        branches = (*(branch(i, op) for i, op in enumerate(ops)), lambda _: zero)
+
+        def step(total, index):
+            return total + jax.lax.switch(index, branches, params), None
+
+        # Accumulate one vector per worker, even with many scheduled slots.
+        total, _ = jax.lax.scan(step, zero, slots)
+        return jax.lax.psum(total, operator_axis)
+
+    return shard_map(
+        local,
+        mesh=mesh,
         in_specs=(
-            PartitionSpec(plan.operator_axis),
-            state_spec,
-            logpsi_spec,
             PartitionSpec(),
+            PartitionSpec(sample_axis),
+            PartitionSpec(sample_axis),
+            PartitionSpec(),
+            PartitionSpec(),
+            PartitionSpec(operator_axis),
         ),
-        out_specs=out_spec,
-    )
-    term_values = mapped(term_indices, states, logpsi, variables)
-    return jnp.sum(term_values, axis=0)
+        out_specs=PartitionSpec(sample_axis),
+    )(variables, states, logs, operators, coefficients, indices)
 
 
 def _scheduled_operator_term_indices(
@@ -270,25 +277,9 @@ def _place_logpsi(logpsi: jax.Array, plan: DistributedPlan) -> jax.Array:
     return place_global_array(logpsi, sharding)
 
 
-def _dispatch_specs(
-    plan: DistributedPlan,
-) -> tuple[PartitionSpec, PartitionSpec, PartitionSpec]:
-    if not plan.uses_sample_axis:
-        return (
-            PartitionSpec(None, None),
-            PartitionSpec(None),
-            PartitionSpec(plan.operator_axis, None),
-        )
-    assert plan.sample_axis is not None
-    return (
-        PartitionSpec(plan.sample_axis, None),
-        PartitionSpec(plan.sample_axis),
-        PartitionSpec(plan.operator_axis, plan.sample_axis),
-    )
-
-
 def _operator_term_branch(
-    term: Any,
+    operator: Any,
+    coefficient: Any,
     *,
     term_index: int = 0,
     apply_variables: Any,
@@ -298,8 +289,6 @@ def _operator_term_branch(
     model_chunk_size: int | None,
 ):
     """Build one same-shape operator branch for sharded term dispatch."""
-    operator = term.operator
-    coefficient = term.coefficient
 
     def branch(states_2d, logpsi, variables):
         with jax.named_scope(f"operator[{term_index}]/{type(operator).__name__}"):
@@ -329,16 +318,6 @@ def _operator_term_branch(
                 jnp.zeros_like(ratios, dtype=contrib_dtype),
             )
             return jnp.sum(contrib, axis=-1)
-
-    return branch
-
-
-def _zero_operator_term_branch():
-    """Return a padding branch with zero local-value contribution."""
-
-    def branch(states_2d, logpsi, variables):
-        del states_2d, variables
-        return jnp.zeros_like(logpsi)
 
     return branch
 

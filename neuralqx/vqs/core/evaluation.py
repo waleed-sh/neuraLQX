@@ -42,7 +42,6 @@ def flatten_state_batch(
     return arr.reshape((-1, int(hilbert_size))), arr.shape[:-1]
 
 
-@partial(jax.jit, static_argnames=("apply_variables", "chunk_size"))
 def evaluate_log_values(
     apply_variables: Any,
     variables: Any,
@@ -51,11 +50,25 @@ def evaluate_log_values(
     chunk_size: int | None,
 ) -> jax.Array:
     """Evaluate model log-amplitudes over a rank-2 state batch."""
+    from neuralqx.vqs.estimators.sharded import chunked_model_layout
+
+    return _evaluate_log_values(
+        apply_variables,
+        variables,
+        states_2d,
+        chunk_size=chunk_size,
+        layout=chunked_model_layout(states_2d, variables, chunk_size),
+    )
+
+
+@partial(jax.jit, static_argnames=("apply_variables", "chunk_size", "layout"))
+def _evaluate_log_values(apply_variables, variables, states_2d, *, chunk_size, layout):
     return apply_batched(
         apply_variables,
         variables,
         states_2d,
         chunk_size=chunk_size,
+        layout=layout,
     )
 
 

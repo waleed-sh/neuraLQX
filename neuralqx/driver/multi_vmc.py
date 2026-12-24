@@ -32,6 +32,7 @@ from neuralqx.profile._instrumentation import region
 from neuralqx.sampler.importance import WeightedLocalEstimators
 from neuralqx.utils.errors import NeuralqxValueError
 from neuralqx.utils.stats import Stats
+from neuralqx.vqs.estimators.sharded import model_work_layout
 from neuralqx.vqs.estimators.utils import flatten_samples
 from neuralqx.vqs.estimators.utils import validate_operator_hilbert
 
@@ -252,6 +253,19 @@ def fidelity_expect_and_grad_joint(state_i: Any, state_j: Any) -> tuple[Stats, A
     sigma_j = state_j.samples
     measure_i = state_i.sampling_measure_for(sigma_i)
     measure_j = state_j.sampling_measure_for(sigma_j)
+    layout = None
+    if (state_i.chunk_size or state_j.chunk_size) and sigma_i.size == sigma_j.size:
+        # Both models evaluate both batches. Only pin matching work layouts,
+        # leaving truncation of unequal chains and placement changes to JAX.
+        variables = (
+            state_i.parameters,
+            state_i.model_state,
+            state_j.parameters,
+            state_j.model_state,
+        )
+        work = model_work_layout(sigma_i, variables)
+        if work is not None and work == model_work_layout(sigma_j, variables):
+            layout = work
     return _fidelity_expect_and_grad_joint_kernel(
         state_i.apply_variables_kernel,
         state_i.merge_variables_kernel,
@@ -270,6 +284,7 @@ def fidelity_expect_and_grad_joint(state_i: Any, state_j: Any) -> tuple[Stats, A
         state_j.chunk_size,
         None if measure_i is None else measure_i.log_density,
         None if measure_j is None else measure_j.log_density,
+        layout=layout,
     )
 
 
@@ -283,6 +298,7 @@ def fidelity_expect_and_grad_joint(state_i: Any, state_j: Any) -> tuple[Stats, A
         "hilbert_size",
         "chunk_size_i",
         "chunk_size_j",
+        "layout",
     ),
 )
 def _fidelity_expect_and_grad_joint_kernel(
@@ -303,6 +319,8 @@ def _fidelity_expect_and_grad_joint_kernel(
     chunk_size_j: int | None,
     log_density_i: Any | None = None,
     log_density_j: Any | None = None,
+    *,
+    layout=None,
 ) -> tuple[Stats, Any]:
     flat_i, shape_i = flatten_samples(sigma_i, hilbert_size)
     flat_j, shape_j = flatten_samples(sigma_j, hilbert_size)
@@ -321,11 +339,15 @@ def _fidelity_expect_and_grad_joint_kernel(
 
     def logpsi_i(params: Any, states: Any) -> jax.Array:
         variables = merge_i(params, model_state_i)
-        return apply_batched(apply_i, variables, states, chunk_size=chunk_size_i)
+        return apply_batched(
+            apply_i, variables, states, chunk_size=chunk_size_i, layout=layout
+        )
 
     def logpsi_j(params: Any, states: Any) -> jax.Array:
         variables = merge_j(params, model_state_j)
-        return apply_batched(apply_j, variables, states, chunk_size=chunk_size_j)
+        return apply_batched(
+            apply_j, variables, states, chunk_size=chunk_size_j, layout=layout
+        )
 
     def objective_for_params(params: Any):
         li_x = logpsi_i(params["i"], flat_i)

@@ -113,7 +113,11 @@ def check_tensor_estimator(squared, stream, power):
         return values, logs.real[labels]
 
     expected, anchor = local(p)
-    opts = dict(operator_streaming=stream, operator_streaming_chunk_size=3)
+    opts = dict(
+        operator_streaming=stream,
+        operator_streaming_chunk_size=3,
+        chunk_size=5 if stream else None,
+    )
     assert_owned(v.local_estimators(op, **opts).data, expected, atol=1e-5)
     stats, gradient = v.expect_and_grad(op, use_covariance=False, **opts)
     np.testing.assert_allclose(stats.mean, expected.mean(), atol=1e-5)

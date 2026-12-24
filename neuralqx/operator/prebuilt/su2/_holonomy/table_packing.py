@@ -17,6 +17,7 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
 from functools import partial
 
 import jax.numpy as jnp
@@ -94,9 +95,7 @@ def _pack_uniform_table_connections(data, states, values, count, *, capacity, cu
     return jnp.where(active[:, None], targets, source), mels, owners
 
 
-def pack_table_connections(kernels, states, values, count, *, capacity):
-    """Pack exact nonzeros, retaining row order, duplicates and valid padding."""
-
+def _uniform_data(kernels):
     def signature(kernel):
         return (
             kernel.cutoff,
@@ -113,18 +112,50 @@ def pack_table_connections(kernels, states, values, count, *, capacity):
             data = tuple(
                 (k.target_layout, k.channels, k.shifts, k.choices) for k in kernels
             )
-            return _pack_uniform_table_connections(
-                data, states, values, count, capacity=capacity, cutoff=kernels[0].cutoff
-            )
+            return data
+    return None
+
+
+def pack_table_connections(kernels, states, values, count, *, capacity):
+    """Pack exact nonzeros, retaining row order, duplicates and valid padding."""
+    data = _uniform_data(kernels)
+    if data is not None:
+        return _pack_uniform_table_connections(
+            data, states, values, count, capacity=capacity, cutoff=kernels[0].cutoff
+        )
     # Heterogeneous loop lengths or valences retain the existing evaluator.
     return _pack_table_connections_unrolled(
         kernels, states, values, count, capacity=capacity
     )
 
 
+def _count_table(kernels, coefficient, weights, states):
+    return table_amplitudes(kernels, states, coefficient, weights)
+
+
+@lru_cache(maxsize=32)
+def _uniform_packer(cutoff):
+    return partial(_pack_uniform_table_connections, cutoff=cutoff)
+
+
+def _use_compact_table(kernels, rows):
+    return rows * sum(k.capacity for k in kernels) >= 512
+
+
+def compact_table_kernels(kernels, coefficient, weights, rows):
+    """Bind array inputs separately from the static table layout."""
+    if not _use_compact_table(kernels, rows):
+        return None
+    count = jax.tree_util.Partial(_count_table, kernels, coefficient, weights)
+    data = _uniform_data(kernels)
+    if data is None:
+        return count, jax.tree_util.Partial(_pack_table_connections_unrolled, kernels)
+    return count, jax.tree_util.Partial(_uniform_packer(kernels[0].cutoff), data)
+
+
 def compact_table_connections(kernels, states, coefficient, weights):
     # Tiny rows use the original padded path without an extra count transfer.
-    if len(states) * sum(k.capacity for k in kernels) < 512:
+    if not _use_compact_table(kernels, len(states)):
         return None
     values, count = table_amplitudes(kernels, states, coefficient, weights)
     capacity = 1 << (max(int(count), 1) - 1).bit_length()

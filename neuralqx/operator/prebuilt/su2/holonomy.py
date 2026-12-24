@@ -36,6 +36,7 @@ from ._holonomy.table_packing import (
     _pack_uniform_table_connections as _pack_uniform_table_connections,
 )
 from ._holonomy.table_packing import compact_table_connections
+from ._holonomy.table_packing import compact_table_kernels
 from ._holonomy.table_packing import pack_table_connections as pack_table_connections
 from ._holonomy.table_packing import table_amplitudes as table_amplitudes
 from ._holonomy.vertices import adjoint_table as adjoint_table
@@ -138,6 +139,15 @@ class HolonomyOperator(SU2Operator):
         if hasattr(self._kernel, "special"):
             return self._kernel.apply_batch(states_2d)
         return super()._get_conn_padded_direct(states_2d)
+
+    def _compact_connection_kernels(self, rows):
+        if (
+            hasattr(self._kernel, "special")
+            or not self._kernel.edges
+            or not self._kernel.cutoff
+        ):
+            return None
+        return compact_table_kernels((self._kernel,), 1.0, (1.0,), rows)
 
     def get_conn_compact(self, states):
         """Collect the nonzero transitions of an eager batch of loop rows.

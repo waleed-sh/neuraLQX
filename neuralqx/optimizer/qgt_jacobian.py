@@ -29,6 +29,7 @@ from neuralqx.jax.differentiation import split_tree_to_real
 from neuralqx.jax.streaming import apply_batched
 from neuralqx.utils.errors import NeuralqxValueError
 from neuralqx.utils.struct import field
+from neuralqx.vqs.estimators.sharded import chunked_model_layout
 from neuralqx.vqs.estimators.utils import flatten_samples
 
 from ._qgt_solve import _RealCoordinateQGT
@@ -123,6 +124,9 @@ class QGTJacobianDense(_RealCoordinateQGT):
             flat_weights,
             model_chunk_size,
             resolved_mode,
+            layout=chunked_model_layout(
+                flat_samples, (vstate.parameters, vstate.model_state), model_chunk_size
+            ),
         )
         return cls(
             jacobian=jacobian,
@@ -186,7 +190,13 @@ class QGTJacobianDense(_RealCoordinateQGT):
 
 @partial(
     jax.jit,
-    static_argnames=("apply_variables", "merge_variables", "chunk_size", "mode"),
+    static_argnames=(
+        "apply_variables",
+        "merge_variables",
+        "chunk_size",
+        "mode",
+        "layout",
+    ),
 )
 def _dense_centered_jacobian(
     apply_variables: Any,
@@ -197,6 +207,8 @@ def _dense_centered_jacobian(
     flat_weights: jax.Array | None,
     chunk_size: int | None,
     mode: str,
+    *,
+    layout=None,
 ) -> jax.Array:
     flat_parameters, unravel = ravel_pytree(parameters)
 
@@ -234,6 +246,7 @@ def _dense_centered_jacobian(
         coordinates,
         flat_samples,
         chunk_size=chunk_size,
+        layout=layout,
     )
 
     if flat_weights is None:

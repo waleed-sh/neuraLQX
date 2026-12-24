@@ -26,6 +26,7 @@ import jax
 from neuralqx.config import config
 from neuralqx.jax.differentiation import vjp as neuralqx_vjp
 from neuralqx.jax.differentiation.real import split_tree_to_real
+from neuralqx.jax.sharding.operators.tensor_values import has_tensor_workers
 from neuralqx.jax.streaming import apply_batched
 from neuralqx.jax.streaming import apply_connected
 from neuralqx.jax.streaming.connections import padded_log_values
@@ -52,7 +53,8 @@ from neuralqx.vqs.estimators.operators import is_operator_sequence
 from neuralqx.vqs.estimators.operators import linear_operator_terms
 from neuralqx.vqs.estimators.operators import needs_nodal_residual
 from neuralqx.vqs.estimators.options import LocalEstimatorOptions
-from neuralqx.vqs.estimators.sharded import sample_layout
+from neuralqx.vqs.estimators.sharded import chunked_model_layout
+from neuralqx.vqs.estimators.sharded import model_work_layout
 from neuralqx.vqs.estimators.utils import flatten_samples
 from neuralqx.vqs.estimators.utils import validate_operator_hilbert
 
@@ -244,16 +246,20 @@ def _expect_and_grad_noncovariance(
                     )
                 )
         connections = tuple(connections)
-        layout = sample_layout(flat_samples)
-        if layout is not None and any(
-            isinstance(a, jax.Array)
-            and len(a.devices()) > 1
-            and not a.sharding.is_fully_replicated
-            for a in jax.tree_util.tree_leaves((vstate.parameters, vstate.model_state))
+        layout = model_work_layout(
+            flat_samples, (vstate.parameters, vstate.model_state)
+        )
+        if len(connections) > 1 and any(
+            owner is not None for _, _, owner in connections
         ):
-            # Preserve a caller's model-parallel placement instead of silently
-            # replicating a parameter tree that may not fit on one device.
-            layout = None
+            return _compact_squares(
+                vstate,
+                flat_samples,
+                connections,
+                sample_shape,
+                model_chunk_size,
+                layout,
+            )
         evaluate = (
             _squared_expect_and_grad
             if layout is None
@@ -274,6 +280,9 @@ def _expect_and_grad_noncovariance(
         )
 
     coordinates, reassemble = split_tree_to_real(vstate.parameters)
+    layout = chunked_model_layout(
+        flat_samples, (vstate.parameters, vstate.model_state), model_chunk_size
+    )
 
     def values_for_params(real_parameters):
         parameters = reassemble(real_parameters)
@@ -304,6 +313,7 @@ def _expect_and_grad_noncovariance(
             variables,
             flat_samples,
             chunk_size=model_chunk_size,
+            layout=layout,
         )
         return jnp.asarray(vstate.machine_pow) * jnp.real(logpsi)
 
@@ -394,7 +404,6 @@ def _sharded_squared_expect_and_grad(
     chunk_size,
     layout,
 ):
-    from jax.sharding import NamedSharding
     from jax.sharding import PartitionSpec as P
     from neuralqx.jax.shard_map import shard_map
 
@@ -419,9 +428,9 @@ def _sharded_squared_expect_and_grad(
             power,
             chunk_size=chunk_size,
             axis_name=axes,
+            tensor=has_tensor_workers(layout.mesh),
         )
 
-    replicated = NamedSharding(layout.mesh, P())
     mapped = shard_map(
         local,
         mesh=layout.mesh,
@@ -438,11 +447,7 @@ def _sharded_squared_expect_and_grad(
         out_specs=(P(axis), P()),
     )
     values, gradient = mapped(
-        jax.device_put(parameters, replicated),
-        jax.device_put(model_state, replicated),
-        samples,
-        connections,
-        jax.device_put(machine_pow, replicated),
+        parameters, model_state, samples, connections, machine_pow
     )
     return statistics(values.reshape(sample_shape)), gradient
 
@@ -451,6 +456,176 @@ def _vary(values, axes):
     if hasattr(jax.lax, "pcast"):
         return jax.lax.pcast(values, axes, to="varying")
     return jax.lax.pvary(values, axes)
+
+
+def _squared_target(
+    apply_variables,
+    merge_variables,
+    parameters,
+    model_state,
+    samples,
+    logpsi,
+    connection,
+    chunk_size,
+    tensor,
+):
+    """Differentiate the complete target amplitude of one independent square."""
+    targets, mels, owners = connection
+
+    def target_loss(params):
+        variables = merge_variables(params, model_state)
+        # Rebuild source features inside this derivative. Their parameter
+        # dependence belongs to the target amplitude, even though the
+        # source denominator below is differentiated separately.
+        if owners is None:
+            target_values = padded_log_values(
+                apply_variables,
+                variables,
+                samples,
+                targets,
+                mels,
+                chunk_size=chunk_size,
+                local=False if tensor else None,
+            )
+            delta = target_values - logpsi[:, None]
+        else:
+            safe = jnp.where((mels != 0)[:, None], targets, samples[owners])
+            target_values = apply_connected(
+                apply_variables,
+                variables,
+                samples,
+                safe,
+                owners,
+                chunk_size=chunk_size,
+            )
+            delta = target_values - logpsi[owners]
+        contributions = mels * jnp.exp(jnp.where(mels != 0, delta, 0))
+        if owners is None:
+            local = jnp.sum(contributions, axis=-1)
+        else:
+            local = (
+                jnp.zeros(len(samples), contributions.dtype)
+                .at[owners]
+                .add(contributions)
+            )
+        values = jnp.abs(local) ** 2
+        return jnp.mean(values), values
+
+    (_, values), target_gradient = jax.value_and_grad(target_loss, has_aux=True)(
+        parameters
+    )
+    return values, target_gradient
+
+
+def _compact_squares(vstate, samples, connections, sample_shape, chunk_size, layout):
+    """Reuse a target program per capacity instead of per tuple of capacities.
+
+    Compact parents can cross padding boundaries independently at every step.
+    Keep the common reference pullback and the final reduction independent of
+    those shapes. Each target finishes its backward pass before the next one.
+    """
+    model = (
+        vstate.apply_variables_kernel,
+        vstate.merge_variables_kernel,
+        vstate.parameters,
+        vstate.model_state,
+        samples,
+    )
+    logs, pullback = _square_sources(*model, chunk_size=chunk_size, layout=layout)
+    total = None
+    for connection in connections:
+        term = _square_contribution(
+            *model, logs, connection, chunk_size=chunk_size, layout=layout
+        )
+        total = term if total is None else _add_contributions(total, term)
+    return _compact_summary(
+        *total,
+        vstate.machine_pow,
+        logs,
+        pullback,
+        sample_shape=sample_shape,
+        sharded=layout is not None,
+    )
+
+
+@partial(jax.jit, static_argnames=("apply", "merge", "chunk_size", "layout"))
+def _square_sources(apply, merge, parameters, state, samples, *, chunk_size, layout):
+    def log_value(p):
+        return apply_batched(
+            apply, merge(p, state), samples, chunk_size=chunk_size, layout=layout
+        )
+
+    return jax.vjp(log_value, parameters)
+
+
+@partial(jax.jit, static_argnames=("apply", "merge", "chunk_size", "layout"))
+def _square_contribution(
+    apply, merge, parameters, state, samples, logs, connection, *, chunk_size, layout
+):
+    if layout is None:
+        return _squared_target(
+            apply,
+            merge,
+            parameters,
+            state,
+            samples,
+            logs,
+            connection,
+            chunk_size,
+            False,
+        )
+
+    from jax.sharding import PartitionSpec as P
+    from neuralqx.jax.shard_map import shard_map
+
+    axis = layout.spec[0]
+    axes = axis if isinstance(axis, tuple) else (axis,)
+
+    def local(params, state, batch, source, rows):
+        targets, mels, owners = rows
+        if owners is not None:
+            index = 0
+            for name in axes:
+                index = index * layout.mesh.shape[name] + jax.lax.axis_index(name)
+            rows = targets, mels, owners - index * len(batch)
+        values, gradient = _squared_target(
+            apply,
+            merge,
+            _vary(params, axes),
+            state,
+            batch,
+            source,
+            rows,
+            chunk_size,
+            has_tensor_workers(layout.mesh),
+        )
+        # A leading work axis keeps exactly one local gradient per worker.
+        # Only the final sum needs communication across sample partitions.
+        return values, jax.tree.map(lambda g: g[None], gradient)
+
+    spec = P(axis)
+    rows = (spec, spec, None if connection[2] is None else spec)
+    return shard_map(
+        local,
+        mesh=layout.mesh,
+        in_specs=(P(), P(), spec, spec, rows),
+        out_specs=(spec, spec),
+    )(parameters, state, samples, logs, connection)
+
+
+@jax.jit
+def _add_contributions(total, term):
+    return jax.tree.map(jnp.add, total, term)
+
+
+@partial(jax.jit, static_argnames=("sample_shape", "sharded"))
+def _compact_summary(
+    values, gradient, machine_pow, logs, pullback, *, sample_shape, sharded
+):
+    if sharded:
+        gradient = jax.tree.map(lambda g: jnp.mean(g, axis=0), gradient)
+    gradient = _finish_squares(values, gradient, machine_pow, logs, pullback)
+    return statistics(values.reshape(sample_shape)), gradient
 
 
 def _squared_values_and_grad(
@@ -464,6 +639,7 @@ def _squared_values_and_grad(
     *,
     chunk_size,
     axis_name=None,
+    tensor=False,
 ):
     local_parameters = parameters
     if axis_name is not None:
@@ -498,48 +674,16 @@ def _squared_values_and_grad(
 
     def term_gradient(carry, connection):
         total, gradient = carry
-        targets, mels, owners = connection
-
-        def target_loss(params):
-            variables = merge_variables(params, model_state)
-            # Rebuild source features inside this derivative. Their parameter
-            # dependence belongs to the target amplitude, even though the
-            # source denominator below is differentiated separately.
-            if owners is None:
-                target_values = padded_log_values(
-                    apply_variables,
-                    variables,
-                    samples,
-                    targets,
-                    mels,
-                    chunk_size=chunk_size,
-                )
-                delta = target_values - logpsi[:, None]
-            else:
-                safe = jnp.where((mels != 0)[:, None], targets, samples[owners])
-                target_values = apply_connected(
-                    apply_variables,
-                    variables,
-                    samples,
-                    safe,
-                    owners,
-                    chunk_size=chunk_size,
-                )
-                delta = target_values - logpsi[owners]
-            contributions = mels * jnp.exp(jnp.where(mels != 0, delta, 0))
-            if owners is None:
-                local = jnp.sum(contributions, axis=-1)
-            else:
-                local = (
-                    jnp.zeros(len(samples), contributions.dtype)
-                    .at[owners]
-                    .add(contributions)
-                )
-            values = jnp.abs(local) ** 2
-            return jnp.mean(values), values
-
-        (_, values), target_gradient = jax.value_and_grad(target_loss, has_aux=True)(
-            parameters
+        values, target_gradient = _squared_target(
+            apply_variables,
+            merge_variables,
+            parameters,
+            model_state,
+            samples,
+            logpsi,
+            connection,
+            chunk_size,
+            tensor,
         )
         return (total + values, _tree_add(gradient, target_gradient)), None
 
@@ -548,6 +692,14 @@ def _squared_values_and_grad(
         carry, _ = jax.lax.scan(term_gradient, carry, stacked)
 
     values, gradient = carry
+    return values, _finish_squares(
+        values, gradient, machine_pow, logpsi, source_pullback, axis_name
+    )
+
+
+def _finish_squares(
+    values, gradient, machine_pow, logpsi, source_pullback, axis_name=None
+):
     mean = jnp.mean(values)
     if axis_name is not None:
         mean = jax.lax.pmean(mean, axis_name)
@@ -560,7 +712,7 @@ def _squared_values_and_grad(
     gradient = jax.tree_util.tree_map(jnp.conjugate, gradient)
     if axis_name is not None:
         gradient = jax.lax.pmean(gradient, axis_name)
-    return values, gradient
+    return gradient
 
 
 @instrument("gradient.biadjoint", detail="developer", category="neuralqx.gradient")
@@ -608,11 +760,17 @@ def _expect_and_grad_biadjoint(
         values - stats.mean,
         adjoint_values - jnp.mean(adjoint_values),
         chunk_size=options.chunk_size,
+        layout=chunked_model_layout(
+            flat_samples, (vstate.parameters, vstate.model_state), options.chunk_size
+        ),
     )
     return stats, gradient
 
 
-@partial(jax.jit, static_argnames=("apply_variables", "merge_variables", "chunk_size"))
+@partial(
+    jax.jit,
+    static_argnames=("apply_variables", "merge_variables", "chunk_size", "layout"),
+)
 def _biadjoint_gradient(
     apply_variables,
     merge_variables,
@@ -623,6 +781,7 @@ def _biadjoint_gradient(
     adjoint_centered,
     *,
     chunk_size,
+    layout=None,
 ):
     """Pull back amplitude and phase contributions on the sampled states once."""
     coordinates, reassemble = split_tree_to_real(parameters)
@@ -630,7 +789,7 @@ def _biadjoint_gradient(
     def log_channels(real_parameters):
         variables = merge_variables(reassemble(real_parameters), model_state)
         logpsi = apply_batched(
-            apply_variables, variables, samples, chunk_size=chunk_size
+            apply_variables, variables, samples, chunk_size=chunk_size, layout=layout
         )
         return logpsi.real, logpsi.imag
 
@@ -682,6 +841,9 @@ def _local_values_for_params(
     operator_streaming_chunk_size: int | None,
 ) -> jax.Array:
     variables = vstate.merge_variables_kernel(parameters, vstate.model_state)
+    # Traced coordinates hide Auto mesh placement. Read only the layout from
+    # the current state and evaluate with the differentiable variables above.
+    placement = (vstate.parameters, vstate.model_state)
     terms = discrete_linear_terms(operator)
     if terms is not None and (is_operator_sequence(operator) or len(terms) > 1):
         return discrete_operator_terms_local_values(
@@ -689,6 +851,7 @@ def _local_values_for_params(
             variables,
             samples,
             terms,
+            layout_variables=placement,
             chunk_size=chunk_size,
             operator_sharding=operator_sharding,
             operator_streaming=operator_streaming,
@@ -716,6 +879,7 @@ def _local_values_for_params(
             variables,
             samples,
             operator,
+            layout_variables=placement,
             chunk_size=chunk_size,
             operator_streaming=operator_streaming,
             operator_streaming_chunk_size=operator_streaming_chunk_size,
@@ -726,6 +890,7 @@ def _local_values_for_params(
             variables,
             samples,
             operator,
+            layout_variables=placement,
             chunk_size=chunk_size,
             operator_streaming=operator_streaming,
             operator_streaming_chunk_size=operator_streaming_chunk_size,

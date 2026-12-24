@@ -20,7 +20,7 @@ from functools import partial
 import jax.numpy as jnp
 
 import jax
-from neuralqx.jax.streaming import apply_batched
+from neuralqx.vqs.core.evaluation import evaluate_log_values
 from neuralqx.vqs.estimators.connectivity import prepare_connections
 from neuralqx.vqs.estimators.kernels import _prepare_local_connections
 
@@ -121,7 +121,9 @@ def _local(spec, operators, apply, variables, samples, exponent, key, model_chun
                 spec.probability,
             )
             result = jnp.where((chosen == i)[:, None], moved, result)
-        logs = apply_batched(apply, variables, result, chunk_size=model_chunk_size).real
+        logs = evaluate_log_values(
+            apply, variables, result, chunk_size=model_chunk_size
+        ).real
         dtype = jnp.result_type(logs, exponent)
         terms, derivatives = [], []
         for incoming, outgoing in operators:
@@ -144,7 +146,7 @@ def _local(spec, operators, apply, variables, samples, exponent, key, model_chun
                 # Evaluate each distinct reverse source once. Padding uses a
                 # valid state and never contributes to the density.
                 reverse_degree = _degrees(outgoing, plan.states, spec.chunk_size)
-                neighbor_logs = apply_batched(
+                neighbor_logs = evaluate_log_values(
                     apply, variables, plan.states, chunk_size=model_chunk_size
                 ).real
                 incoming_log, incoming_score = _incoming(

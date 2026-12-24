@@ -120,6 +120,7 @@ def host_operator_term_values(
     operator_streaming: bool | None,
     operator_streaming_chunk_size: int | None,
     profile_indices: tuple[int, ...] | None = None,
+    layout_variables=None,
 ) -> jax.Array | None:
     """Compute fallback term values with the historical host-dispatch model.
 
@@ -176,7 +177,14 @@ def host_operator_term_values(
         from neuralqx.vqs.estimators.kernels import (
             local_values_from_operator_term_buckets,
         )
+        from neuralqx.vqs.estimators.sharded import model_work_layout
 
+        # A generic operator can already own a partition of the term axis.
+        # Otherwise keep each worker's sample rows through all model chunks.
+        # Tensor axes stay compiler managed in either layout.
+        placed = variables if layout_variables is None else layout_variables
+        term_layout = model_work_layout(x_buckets[0], placed)
+        layout = term_layout or model_work_layout(states_2d, placed)
         with region(
             "operators.shared_network",
             detail="detailed",
@@ -190,6 +198,8 @@ def host_operator_term_values(
                 tuple(x_buckets),
                 tuple(mel_buckets),
                 chunk_size=chunk_size,
+                layout=layout,
+                shard_terms=term_layout is not None,
             )
     if diagonal_total is not None:
         values = diagonal_total if values is None else values + diagonal_total

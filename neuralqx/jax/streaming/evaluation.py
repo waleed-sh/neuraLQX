@@ -18,11 +18,16 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from functools import partial
 from typing import Any
 
 import jax.numpy as jnp
 
 import jax
+from jax.sharding import NamedSharding
+from jax.sharding import PartitionSpec as P
+from neuralqx.jax.shard_map import shard_map
+from neuralqx.jax.shard_map import varying_over
 from neuralqx.utils.errors import NeuralqxValueError
 
 
@@ -32,8 +37,9 @@ def apply_batched(
     states: Any,
     *,
     chunk_size: int | None = None,
+    layout: NamedSharding | None = None,
 ) -> jax.Array:
-    """Evaluate ``apply_fn(parameters, states)`` with optional leading-axis chunks."""
+    """Evaluate a batch, chunking within each known sample partition."""
     arr = jnp.asarray(states)
     if chunk_size is None:
         return jnp.asarray(apply_fn(parameters, arr))
@@ -41,7 +47,26 @@ def apply_batched(
         raise NeuralqxValueError("chunk_size must be positive.")
     if arr.shape[0] <= int(chunk_size):
         return jnp.asarray(apply_fn(parameters, arr))
+    if layout is not None:
+        return _apply_partitioned(apply_fn, parameters, arr, int(chunk_size), layout)
     return _apply_batched_chunked(apply_fn, parameters, arr, int(chunk_size))
+
+
+@partial(jax.jit, static_argnames=("apply_fn", "chunk_size", "layout"))
+def _apply_partitioned(apply_fn, parameters, states, chunk_size, layout):
+    # Partition before padding and scanning. Otherwise even aligned global
+    # chunks can cause every device to evaluate the entire sample batch.
+    axis = layout.spec[0]
+
+    def local(params, batch):
+        # Sum parameter cotangents once, outside the local chunk loop.
+        return apply_batched(
+            apply_fn, varying_over(params, axis), batch, chunk_size=chunk_size
+        )
+
+    return shard_map(
+        local, mesh=layout.mesh, in_specs=(P(), P(axis)), out_specs=P(axis)
+    )(parameters, states)
 
 
 def _apply_batched_chunked(

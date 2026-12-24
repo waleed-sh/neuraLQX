@@ -22,7 +22,6 @@ across the operator axis. Tensor axes remain compiler managed.
 """
 
 from functools import partial
-from types import SimpleNamespace
 
 import jax.numpy as jnp
 
@@ -30,8 +29,6 @@ import jax
 from jax.sharding import NamedSharding
 from jax.sharding import PartitionSpec as P
 from neuralqx.jax.distributed import plan_distributed_execution
-from neuralqx.jax.shard_map import shard_map
-from neuralqx.jax.shard_map import varying_over
 from neuralqx.jax.sharding.arrays import place_global_array
 from neuralqx.operator import ComputationalOperator
 from neuralqx.operator._policy import resolve_streaming_policy
@@ -39,6 +36,7 @@ from neuralqx.profile._instrumentation import instrument
 from neuralqx.utils.typing import DistributedPhase
 from neuralqx.utils.typing import DistributedWorkload
 
+from .dispatch import _mapped_term_values
 from .dispatch import _operator_reference_logs
 from .dispatch import _operator_term_branch
 from .tensor_values import has_tensor_workers
@@ -91,7 +89,8 @@ def parent_branch(
 ):
     """Reuse linear dispatch for one whole amplitude, before taking its square."""
     return _operator_term_branch(
-        SimpleNamespace(operator=parent, coefficient=1.0),
+        parent,
+        1.0,
         term_index=index,
         apply_variables=apply_variables,
         matrix_element_dtype=dtype,
@@ -156,58 +155,21 @@ def _squared_values(
     )
     dtype = amplitude_dtype(logpsi, parents)
     logpsi = logpsi.astype(dtype)
-    if has_tensor_workers(mesh):
-        return tensor_term_values(
-            apply_variables,
-            variables,
-            samples,
-            logpsi,
-            parents,
-            (1,) * len(parents),
-            mesh=mesh,
-            operator_axis=operator_axis,
-            sample_axis=sample_axis,
-            chunk_size=chunk_size,
-            stream=stream,
-            connection_chunk_size=connection_chunk_size,
-            squared=True,
-        )
-
-    def local(local_variables, batch, logs, operators, slots):
-        batch, logs = varying_over((batch, logs), operator_axis)
-        # Each work axis can select different target tiles. Keep cotangent
-        # reductions outside the operator switch and the local tile scans.
-        axes = (operator_axis,) if sample_axis is None else (operator_axis, sample_axis)
-        local_variables = varying_over(local_variables, axes)
-
-        def make_branch(parent, index):
-            evaluate = parent_branch(
-                parent,
-                index,
-                apply_variables,
-                dtype,
-                chunk_size=chunk_size,
-                stream=stream,
-                connection_chunk_size=connection_chunk_size,
-            )
-            return lambda variables: jnp.abs(evaluate(batch, logs, variables)) ** 2
-
-        zero = jnp.zeros_like(logs.real)
-        branches = (
-            *(make_branch(op, i) for i, op in enumerate(operators)),
-            lambda _: zero,
-        )
-
-        def step(total, index):
-            values = jax.lax.switch(index, branches, local_variables)
-            return total + values, None
-
-        total, _ = jax.lax.scan(step, zero, slots)
-        return jax.lax.psum(total, operator_axis)
-
-    return shard_map(
-        local,
+    tensor = has_tensor_workers(mesh)
+    evaluate = tensor_term_values if tensor else _mapped_term_values
+    return evaluate(
+        apply_variables,
+        variables,
+        samples,
+        logpsi,
+        parents,
+        (1,) * len(parents),
         mesh=mesh,
-        in_specs=(P(), P(sample_axis), P(sample_axis), P(), P(operator_axis)),
-        out_specs=P(sample_axis),
-    )(variables, samples, logpsi, parents, indices)
+        operator_axis=operator_axis,
+        sample_axis=sample_axis,
+        chunk_size=chunk_size,
+        stream=stream,
+        connection_chunk_size=connection_chunk_size,
+        squared=True,
+        **({} if tensor else {"indices": indices}),
+    )

@@ -21,6 +21,8 @@ import pytest
 import jax
 from neuralqx.hilbert import SU2Hilbert
 from neuralqx.operator import symbolic as s
+from neuralqx.operator._connect import _stream_shards
+from neuralqx.operator._connect import streamed_connected_components
 from neuralqx.operator.prebuilt.su2 import AreaOperator
 from neuralqx.operator.prebuilt.su2 import HolonomyOperator
 from tests.operators.prebuilt.su2.reference import triangle_graph
@@ -30,11 +32,30 @@ from tests.operators.reference import C
 from tests.operators.reference import assemble
 from tests.operators.reference import matrices
 from tests.operators.symbolic.reference import fock_space
+from tests.sharding.layouts import check_slices
 from tests.sharding.layouts import execution
 from tests.sharding.layouts import place
 from tests.sharding.layouts import work_mesh
 
 pytestmark = [pytest.mark.multidevice, pytest.mark.jaxjit]
+
+
+def test_streaming_chunks_stay_on_their_sample_worker():
+    mesh = work_mesh(reverse=True)
+    labels = np.arange(mesh.size * 11, dtype=np.int32) % 3
+    states = place(labels[:, None], mesh, "chains")
+    op = matrices()[0].replace(matrix=place(A, mesh))
+    options = dict(layout=states.sharding, chunk_size=4)
+    compiled = _stream_shards.lower(op, states, **options).compile()
+    assert "all-gather(" not in compiled.as_text()
+    _stream_shards(op, states, **options)
+    # The public entry point should reuse the local program, including
+    # when each shard ends with a partially filled chunk.
+    with jax.no_tracing():
+        targets, weights = streamed_connected_components(op, states, chunk_size=4)
+    expected = np.where(A[labels] != 0, np.arange(3), labels[:, None])
+    check_slices(targets, expected[..., None], partitions=mesh.size)
+    check_slices(weights, A[labels], partitions=mesh.size)
 
 
 @pytest.mark.parametrize(

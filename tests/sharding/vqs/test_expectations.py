@@ -20,18 +20,29 @@ import pytest
 import jax
 from neuralqx.jax.tensor_parallel import tensor_mesh
 from tests.sharding.layouts import execution
+from tests.sharding.layouts import needs_tensor_group
 from tests.sharding.nn.expectations import MODE_IDS
 from tests.sharding.nn.expectations import MODES
 from tests.sharding.nn.expectations import global_values
 from tests.sharding.nn.expectations import mode_context
 from tests.vqs.adaptation import check_adaptation
 from tests.vqs.projected import check_projected_penalties
+from tests.vqs.test_exact_derivatives import check_compact_squares
 
 from .checks import check_layout
 from .checks import check_tempered
 from .residual import check_leakage
 
 pytestmark = [pytest.mark.multidevice, pytest.mark.jaxjit]
+
+
+@pytest.mark.parametrize("tensor", [1, 2])
+@pytest.mark.parametrize("mixed", [False, True])
+def test_compact_squares_reuse_target_programs_across_workers(tensor, mixed):
+    if tensor > 1:
+        needs_tensor_group()
+    with execution(tensor=tensor):
+        check_compact_squares(tensor, mixed)
 
 
 @pytest.mark.parametrize("mode", MODES, ids=MODE_IDS)

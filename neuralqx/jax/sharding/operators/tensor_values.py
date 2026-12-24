@@ -22,6 +22,7 @@ import jax.numpy as jnp
 import jax
 from jax.sharding import NamedSharding
 from jax.sharding import PartitionSpec as P
+from neuralqx.jax.shard_map import shard_map
 from neuralqx.jax.shard_map import varying_over
 from neuralqx.jax.streaming import apply_connected
 from neuralqx.jax.streaming import stream_flattened_kernel
@@ -150,25 +151,49 @@ def tensor_term_values(
             in_specs=(P(operator_axis), P(sample_axis)),
             out_specs=(P(operator_axis, sample_axis), P(operator_axis, sample_axis)),
         )
-        owners = jnp.repeat(jnp.arange(len(states)), width)
 
-        def action(targets, weights):
-            targets = jnp.where((weights != 0)[..., None], targets, states[:, None, :])
+        def action(params, batch, source, targets, weights):
+            targets = jnp.where((weights != 0)[..., None], targets, batch[:, None, :])
             log_targets = apply_connected(
                 apply_variables,
-                variables,
-                states,
-                targets.reshape((-1, states.shape[-1])),
-                owners,
+                params,
+                batch,
+                targets.reshape((-1, batch.shape[-1])),
+                jnp.repeat(jnp.arange(len(batch)), width),
                 chunk_size=chunk_size,
             ).reshape(weights.shape)
-            delta = jnp.where(weights != 0, log_targets - logs[:, None], 0)
+            delta = jnp.where(weights != 0, log_targets - source[:, None], 0)
             return jnp.sum(weights * jnp.exp(delta), axis=-1)
+
+        def local_action(params, batch, source, targets, weights):
+            # Keep tensor collectives in lockstep, including padding slots.
+            # Only the work axes are manual, so a scan never gathers other
+            # sample groups' connected states into this tensor group.
+            params = varying_over(params, work_axes)
+            batch, source = varying_over((batch, source), operator_axis)
+            return action(params, batch, source, targets[0], weights[0])[None]
+
+        if (
+            sample_axis is not None
+            and chunk_size is not None
+            and len(states) * width > chunk_size
+        ):
+            spec = P(operator_axis, sample_axis)
+            evaluate = shard_map(
+                local_action,
+                mesh=mesh,
+                in_specs=(P(), P(sample_axis), P(sample_axis), spec, spec),
+                out_specs=spec,
+            )
+        else:
+            evaluate = jax.vmap(action, in_axes=(None, None, None, 0, 0))
 
         def step(accumulator, slot):
             targets, weights = connect(slot, states)
             actions = (
-                weights.sum(-1) if diagonal else jax.vmap(action)(targets, weights)
+                weights.sum(-1)
+                if diagonal
+                else evaluate(variables, states, logs, targets, weights)
             )
             values = jnp.abs(actions) ** 2 if squared else actions
             return accumulator + values.sum(axis=0), None

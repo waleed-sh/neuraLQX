@@ -29,6 +29,7 @@ from neuralqx.utils.struct import field
 from ._holonomy.cycles import minimal_vertex_loops
 from ._holonomy.table_kernel import compile_loop
 from ._holonomy.table_packing import compact_table_connections
+from ._holonomy.table_packing import compact_table_kernels
 from ._runtime_holonomy.compiler import compile_sector_loop
 from ._runtime_holonomy.factors import cached_vertex_factors
 from ._runtime_holonomy.inputs import state_path
@@ -277,6 +278,17 @@ class EuclideanVertexConstraint(SU2Operator):
             states.append(xp)
             values.append(self._coefficient * weight * mels)
         return jnp.concatenate(states, axis=1), jnp.concatenate(values, axis=1)
+
+    def _compact_connection_kernels(self, rows):
+        if (
+            not self._kernels
+            or hasattr(self._kernels[0], "special")
+            or not self.hilbert.two_j_max
+        ):
+            return None
+        return compact_table_kernels(
+            self._kernels, self._coefficient, self._weights, rows
+        )
 
     def get_conn_compact(self, states):
         """Pack transitions from a batch of constraint rows for eager evaluation.

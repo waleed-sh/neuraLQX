@@ -24,27 +24,14 @@ from jax.sharding import PartitionSpec as P
 from neuralqx.jax.differentiation import split_tree_to_real
 from neuralqx.jax.shard_map import shard_map
 from neuralqx.jax.shard_map import varying_over
-from neuralqx.jax.tensor_parallel import network_sharding_enabled
-from neuralqx.jax.tensor_parallel import tensor_axis_name
-from neuralqx.vqs.estimators.sharded import local_model_layout
-from neuralqx.vqs.estimators.sharded import sample_layout
+from neuralqx.vqs.estimators.sharded import model_work_layout
 
 
 def scaled_diagonal(qgt):
     """Compute one diagonal correction per parameter coordinate for a solve."""
     if qgt.diag_scale is None:
         return None
-    layout = local_model_layout(qgt.samples, (qgt.parameters, qgt.model_state))
-    if layout is None and network_sharding_enabled():
-        # The tensor group cooperates on the same samples. Only the work
-        # axes are manual, so tensor-sharded parameters retain global shapes.
-        work = sample_layout(qgt.samples, allow_replicas=True)
-        if (
-            work is not None
-            and not work.is_fully_replicated
-            and tensor_axis_name() in work.mesh.axis_names
-        ):
-            layout = work
+    layout = model_work_layout(qgt.samples, (qgt.parameters, qgt.model_state))
     return _diagonal(qgt, layout=layout)
 
 

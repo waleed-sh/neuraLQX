@@ -26,9 +26,12 @@ from jax.sharding import NamedSharding
 from jax.sharding import PartitionSpec as P
 from neuralqx.jax.sharding.operators.dispatch import sharded_operator_term_values
 from neuralqx.jax.sharding.operators.planning import plan_operator_dispatch
+from neuralqx.vqs.core.evaluation import evaluate_log_values
 from neuralqx.vqs.estimators.kernels import _sharded_local_values_from_connections
+from neuralqx.vqs.estimators.kernels import local_values_from_operator_term_buckets
 from neuralqx.vqs.estimators.kernels import prepare_discrete_connections
 from neuralqx.vqs.estimators.operators import OperatorTerm
+from neuralqx.vqs.estimators.sharded import chunked_model_layout
 from neuralqx.vqs.expectation.forces import _statistics_and_forces
 from tests.operators.reference import MatrixRows
 from tests.operators.reference import levels
@@ -106,20 +109,83 @@ def test_independent_tile_schedules_preserve_ownership(chunk):
     check_connection_tiles(chunk)
 
 
-def test_covariance_summary_reduces_moments_and_forces_without_gathering_samples():
+@pytest.mark.parametrize("shard_terms", [False, True])
+@pytest.mark.parametrize("chunk", [None, 7])
+def test_stacked_rows_and_pullback_keep_uneven_buckets_local(shard_terms, chunk):
+    mesh = work_mesh(reverse=True)
+    n = mesh.size
+    axis = mesh.axis_names[0]
+    layout = NamedSharding(mesh, P(axis))
+    replicated = NamedSharding(mesh, P())
+    owners = replicated if shard_terms else layout
+    buckets = layout if shard_terms else NamedSharding(mesh, P(None, axis))
+    labels = np.repeat(np.arange(n, dtype=np.int32) % 3, 5)
+    samples = jax.device_put(labels[:, None], owners)
+    p = jax.device_put(np.float32(0.125), replicated)
+    targets, weights = [], []
+    expected, derivative = np.zeros(len(labels)), 0.0
+    for width in (2, 5):
+        y = np.arange(n * len(labels) * width).reshape(n, len(labels), width) % 3
+        w = (np.arange(n)[:, None, None] + 1) * (y < labels[None, :, None])
+        delta = y - labels[None, :, None]
+        terms = w * np.exp(0.125 * delta)
+        expected += terms.sum(axis=(0, 2))
+        derivative += (terms * delta).sum()
+        # A nonphysical padding value must never reach the model.
+        targets.append(
+            jax.device_put(np.where(w, y, -999).astype(np.int32)[..., None], buckets)
+        )
+        weights.append(jax.device_put(w.astype(np.float32), buckets))
+
+    def evaluate(param, x, y, w):
+        return local_values_from_operator_term_buckets(
+            _model,
+            param,
+            x,
+            y,
+            w,
+            chunk_size=chunk,
+            layout=layout,
+            shard_terms=shard_terms,
+        )
+
+    args = (p, samples, tuple(targets), tuple(weights))
+    fwd = jax.jit(evaluate).lower(*args).compile()
+    bwd = jax.jit(jax.grad(lambda *xs: evaluate(*xs).sum())).lower(*args).compile()
+    calls = _COLLECTIVE.findall(fwd.as_text())
+    assert calls == (["all-reduce"] if shard_terms else [])
+    assert set(_COLLECTIVE.findall(bwd.as_text())) <= {"all-reduce"}
+    check_slices(fwd(*args), expected, partitions=1 if shard_terms else n, rtol=2e-5)
+    check_slices(bwd(*args), derivative, partitions=1, rtol=2e-5)
+
+
+@pytest.mark.parametrize("chunk", [None, 13])
+def test_covariance_summary_reduces_moments_and_forces_without_gathering_samples(chunk):
     mesh = work_mesh(reverse=True)
     layout = NamedSharding(mesh, P("chains"))
     rng = np.random.default_rng(42)
     x = rng.normal(size=(jax.device_count() * 5, 17, 7)).astype(np.float32)
     e = (0.25 * x[..., 0] + x[..., 1]).astype(np.float32)
     p = jax.device_put(np.float32(0.125), NamedSharding(mesh, P()))
+    samples = jax.device_put(x, layout)
+    work = chunked_model_layout(samples, p, chunk)
+    flat = samples.reshape(-1, x.shape[-1])
+    logs = evaluate_log_values(_model, p, flat, chunk_size=chunk)
+    check_slices(logs, 0.125 * x[..., 0].reshape(-1), partitions=mesh.size)
 
     def covariance(w, samples, values):
         return _statistics_and_forces(
-            _model, lambda params, state: params, w, {}, samples, values, None
+            _model,
+            lambda params, state: params,
+            w,
+            {},
+            samples,
+            values,
+            chunk,
+            layout=work,
         )
 
-    args = p, jax.device_put(x, layout), jax.device_put(e, layout)
+    args = p, samples, jax.device_put(e, layout)
     executable = jax.jit(covariance).lower(*args).compile()
     calls = _COLLECTIVE.findall(executable.as_text())
     assert calls and set(calls) == {"all-reduce"}, calls

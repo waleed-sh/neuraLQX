@@ -43,6 +43,7 @@ from neuralqx.vqs.estimators.kernels import local_values_from_connections
 from neuralqx.vqs.estimators.operators import discrete_linear_terms
 from neuralqx.vqs.estimators.operators import is_operator_sequence
 from neuralqx.vqs.estimators.operators import sequence_is_hermitian
+from neuralqx.vqs.estimators.sharded import chunked_model_layout
 from neuralqx.vqs.estimators.utils import flatten_samples
 
 from .penalties import penalty_expect_and_forces
@@ -139,6 +140,9 @@ def _expect_and_forces_discrete(
     # Local estimator dispatch owns Hilbert space validation and registered
     # operator overrides. Only fuse the standard summary and its pullback.
     estimators = local_estimators(vstate, operator, samples=samples, options=options)
+    layout = chunked_model_layout(
+        samples, (vstate.parameters, vstate.model_state), options.chunk_size
+    )
     if type(estimators) is LocalEstimators:
         return _statistics_and_forces(
             vstate.apply_variables_kernel,
@@ -148,6 +152,7 @@ def _expect_and_forces_discrete(
             jnp.asarray(samples),
             jnp.asarray(estimators.data),
             options.chunk_size,
+            layout=layout,
         )
     flat_samples, _sample_shape = flatten_samples(samples, operator.hilbert.size)
     stats = estimators.to_stats()
@@ -160,6 +165,7 @@ def _expect_and_forces_discrete(
         estimators.data.reshape((-1,)),
         stats.mean,
         options.chunk_size,
+        layout=layout,
     )
     return stats, forces
 
@@ -167,7 +173,10 @@ def _expect_and_forces_discrete(
 @instrument(
     "gradient.statistics_and_forces", detail="detailed", category="neuralqx.gradient"
 )
-@partial(jax.jit, static_argnames=("apply_variables", "merge_variables", "chunk_size"))
+@partial(
+    jax.jit,
+    static_argnames=("apply_variables", "merge_variables", "chunk_size", "layout"),
+)
 def _statistics_and_forces(
     apply_variables,
     merge_variables,
@@ -176,6 +185,8 @@ def _statistics_and_forces(
     samples,
     values,
     chunk_size,
+    *,
+    layout=None,
 ):
     # Only the model consumes flattened configurations. Preserve chain
     # boundaries for diagnostics and use their same global mean in the VJP.
@@ -190,6 +201,7 @@ def _statistics_and_forces(
         values.reshape((-1,)),
         stats.mean,
         chunk_size,
+        layout=layout,
     )
     return stats, forces
 
@@ -274,6 +286,7 @@ def forces_from_local_values(
         stats = statistics(local_values)
     flat_samples = place_sample_batch(flat_samples)
     flat_values = place_sample_batch(flat_values)
+    chunk_size = vstate.chunk_size if chunk_size is None else chunk_size
     return _forces_from_local_values_kernel(
         vstate.apply_variables_kernel,
         vstate.merge_variables_kernel,
@@ -282,7 +295,10 @@ def forces_from_local_values(
         flat_samples,
         flat_values,
         stats.mean,
-        vstate.chunk_size if chunk_size is None else chunk_size,
+        chunk_size,
+        layout=chunked_model_layout(
+            flat_samples, (vstate.parameters, vstate.model_state), chunk_size
+        ),
     )
 
 
@@ -305,12 +321,15 @@ def forces_from_cotangent(
         flat_samples,
         flat_cotangent,
         vstate.chunk_size,
+        layout=chunked_model_layout(
+            flat_samples, (vstate.parameters, vstate.model_state), vstate.chunk_size
+        ),
     )
 
 
 @partial(
     jax.jit,
-    static_argnames=("apply_variables", "merge_variables", "chunk_size"),
+    static_argnames=("apply_variables", "merge_variables", "chunk_size", "layout"),
 )
 def _forces_from_local_values_kernel(
     apply_variables: Any,
@@ -321,6 +340,8 @@ def _forces_from_local_values_kernel(
     flat_values: jax.Array,
     mean: Any,
     chunk_size: int | None,
+    *,
+    layout=None,
 ) -> Any:
     with jax.named_scope("gradient.center_cotangent"):
         centered = flat_values - mean
@@ -334,12 +355,13 @@ def _forces_from_local_values_kernel(
             flat_samples,
             cotangent,
             chunk_size,
+            layout=layout,
         )
 
 
 @partial(
     jax.jit,
-    static_argnames=("apply_variables", "merge_variables", "chunk_size"),
+    static_argnames=("apply_variables", "merge_variables", "chunk_size", "layout"),
 )
 def _forces_from_cotangent_kernel(
     apply_variables: Any,
@@ -349,6 +371,8 @@ def _forces_from_cotangent_kernel(
     flat_samples: jax.Array,
     cotangent: jax.Array,
     chunk_size: int | None,
+    *,
+    layout=None,
 ) -> Any:
 
     def logpsi_params(params):
@@ -358,6 +382,7 @@ def _forces_from_cotangent_kernel(
             variables,
             flat_samples,
             chunk_size=chunk_size,
+            layout=layout,
         )
         # A real wavefunction can have complex local energies. Embed its logs
         # in the complex output space before taking the pullback. This keeps

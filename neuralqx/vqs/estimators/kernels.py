@@ -24,6 +24,7 @@ import jax.numpy as jnp
 
 import jax
 from neuralqx.jax.sharding.operators.dispatch import sharded_operator_term_values
+from neuralqx.jax.sharding.operators.tensor_values import has_tensor_workers
 from neuralqx.jax.streaming import apply_batched
 from neuralqx.jax.streaming import apply_connected
 from neuralqx.jax.streaming.connections import padded_log_values
@@ -36,7 +37,7 @@ from neuralqx.utils.errors import NeuralqxTypeError
 from neuralqx.utils.errors import NeuralqxValueError
 from neuralqx.vqs.estimators.operators import OperatorTerm
 
-from .sharded import local_model_layout
+from .sharded import model_work_layout
 from .utils import flatten_samples
 from .utils import host_operator_term_values
 from .utils import is_computational_operator
@@ -161,7 +162,6 @@ def local_values_from_compact_connections(
 def _sharded_local_values_from_connections(
     apply_variables, variables, samples, connected, mels, owners, *, chunk_size, layout
 ):
-    from jax.sharding import NamedSharding
     from jax.sharding import PartitionSpec as P
     from neuralqx.jax.shard_map import shard_map
     from neuralqx.jax.shard_map import varying_over
@@ -180,6 +180,7 @@ def _sharded_local_values_from_connections(
                 connected,
                 mels,
                 chunk_size=chunk_size,
+                local=False if has_tensor_workers(layout.mesh) else None,
             )
         index = 0
         for name in axes:
@@ -200,13 +201,7 @@ def _sharded_local_values_from_connections(
         in_specs=(P(), P(axis), P(axis), P(axis), None if owners is None else P(axis)),
         out_specs=P(axis),
     )
-    return mapped(
-        jax.device_put(variables, NamedSharding(layout.mesh, P())),
-        samples,
-        connected,
-        mels,
-        owners,
-    )
+    return mapped(variables, samples, connected, mels, owners)
 
 
 @partial(jax.jit, static_argnames=("apply_variables", "chunk_size"))
@@ -230,7 +225,10 @@ def local_values_from_operator_terms(
     )
 
 
-@partial(jax.jit, static_argnames=("apply_variables", "chunk_size"))
+@partial(
+    jax.jit,
+    static_argnames=("apply_variables", "chunk_size", "layout", "shard_terms"),
+)
 def local_values_from_operator_term_buckets(
     apply_variables: Any,
     variables: Any,
@@ -239,8 +237,63 @@ def local_values_from_operator_term_buckets(
     mels_buckets: tuple[Any, ...],
     *,
     chunk_size: int | None,
+    layout=None,
+    shard_terms=False,
 ) -> jax.Array:
     """Compute local values for same-size term buckets sharing base log-amplitudes."""
+    if layout is None:
+        return _evaluate_term_buckets(
+            apply_variables,
+            variables,
+            samples_2d,
+            x_primes_buckets,
+            mels_buckets,
+            chunk_size,
+        )
+
+    from jax.sharding import PartitionSpec as P
+    from neuralqx.jax.shard_map import shard_map
+    from neuralqx.jax.shard_map import varying_over
+
+    # Stacked connections are (term, sample, slot, site). Flattening before
+    # partitioning turns a chunked model call into a scan of the global batch.
+    axis = layout.spec[0]
+    sample_spec = P() if shard_terms else P(axis)
+    bucket_spec = P(axis) if shard_terms else P(None, axis)
+
+    def local(params, batch, targets, weights):
+        params = varying_over(params, axis)
+        if shard_terms:
+            batch = varying_over(batch, axis)
+        values = _evaluate_term_buckets(
+            apply_variables,
+            params,
+            batch,
+            targets,
+            weights,
+            chunk_size,
+            local=False if has_tensor_workers(layout.mesh) else None,
+        )
+        return jax.lax.psum(values, axis) if shard_terms else values
+
+    return shard_map(
+        local,
+        mesh=layout.mesh,
+        in_specs=(P(), sample_spec, bucket_spec, bucket_spec),
+        out_specs=sample_spec,
+    )(variables, samples_2d, x_primes_buckets, mels_buckets)
+
+
+def _evaluate_term_buckets(
+    apply_variables,
+    variables,
+    samples_2d,
+    x_primes_buckets,
+    mels_buckets,
+    chunk_size,
+    *,
+    local=None,
+):
     logpsi = apply_batched(
         apply_variables,
         variables,
@@ -257,6 +310,7 @@ def local_values_from_operator_term_buckets(
             xp,
             mel,
             chunk_size=chunk_size,
+            local=local,
         )
         total = values if total is None else total + values
     assert total is not None
@@ -272,6 +326,7 @@ def _local_values_from_operator_terms_with_logpsi(
     mels_terms: Any,
     *,
     chunk_size: int | None,
+    local: bool | None = None,
 ) -> jax.Array:
     """Compute one same-size operator-term bucket with precomputed base values."""
     with jax.named_scope("operators.shared_connected_evaluation"):
@@ -294,6 +349,7 @@ def _local_values_from_operator_terms_with_logpsi(
             xp,
             mel,
             chunk_size=chunk_size,
+            local=local,
         )
         ratios = jnp.exp(
             jnp.where(mel != 0, logpsi_connected - logpsi[None, :, None], 0)
@@ -318,6 +374,7 @@ def discrete_operator_terms_local_values(
     operator_sharding: bool | None,
     operator_streaming: bool | None,
     operator_streaming_chunk_size: int | None,
+    layout_variables=None,
 ) -> jax.Array:
     """Local values for a flattened sequence of discrete operator terms."""
     flat, sample_shape = flatten_samples(samples, terms[0].operator.hilbert.size)
@@ -360,6 +417,7 @@ def discrete_operator_terms_local_values(
         operator_streaming=operator_streaming,
         operator_streaming_chunk_size=operator_streaming_chunk_size,
         profile_indices=tuple(term_positions[id(term)] for term in fallback_terms),
+        layout_variables=layout_variables,
     )
     values = fallback_total
     if device_total is not None:
@@ -378,6 +436,7 @@ def discrete_operator_local_values(
     chunk_size: int | None,
     operator_streaming: bool | None,
     operator_streaming_chunk_size: int | None,
+    layout_variables=None,
 ) -> jax.Array:
     """Local values for a neuraLQX discrete algorithmic operator."""
     flat, sample_shape = flatten_samples(samples, operator.hilbert.size)
@@ -387,7 +446,9 @@ def discrete_operator_local_values(
         operator_streaming=operator_streaming,
         operator_streaming_chunk_size=operator_streaming_chunk_size,
     )
-    layout = local_model_layout(flat, variables)
+    layout = model_work_layout(
+        flat, variables if layout_variables is None else layout_variables
+    )
     if layout is not None:
         values = _sharded_local_values_from_connections(
             apply_variables,
@@ -439,8 +500,13 @@ def prepare_discrete_connections(
     Only operators offering native variable-length connectivity may need to
     agree on a common capacity across ranks.
     """
+    from .sharded import prepare_parallel_compact
     from .sharded import prepare_sharded_connections
 
+    if not operator_streaming and operator_streaming_chunk_size is None:
+        packed = prepare_parallel_compact(operator, flat)
+        if packed is not None:
+            return packed
     packed = prepare_sharded_connections(
         operator,
         flat,
@@ -510,6 +576,7 @@ def squared_operator_local_values(
     chunk_size: int | None,
     operator_streaming: bool | None,
     operator_streaming_chunk_size: int | None,
+    layout_variables=None,
 ) -> jax.Array:
     """Local values for the semantic ``A.adjoint @ A`` wrapper."""
     parent = operator.operator
@@ -523,6 +590,7 @@ def squared_operator_local_values(
         samples,
         parent,
         chunk_size=chunk_size,
+        layout_variables=layout_variables,
         operator_streaming=operator_streaming,
         operator_streaming_chunk_size=operator_streaming_chunk_size,
     )

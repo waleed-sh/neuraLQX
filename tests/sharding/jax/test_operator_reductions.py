@@ -56,6 +56,47 @@ class DiagonalRows(MatrixRows):
         return state[None], self.matrix[state[0], state[0]][None]
 
 
+@pytest.mark.parametrize("samples", [False, True])
+def test_eager_dispatch_reuses_trace_with_new_model_samples_matrices_and_weights(
+    samples,
+):
+    n = jax.device_count()
+    a, b, _ = matrices()
+    labels = np.tile([0, 1, 2, 0, 2], n)
+    options = dict(
+        enabled=True,
+        chunk_size=7,
+        operator_streaming=True,
+        operator_streaming_chunk_size=3,
+    )
+
+    def inputs(first, second, weight, logs, states):
+        terms = (
+            SimpleNamespace(operator=first, coefficient=jnp.array(weight)),
+            SimpleNamespace(operator=second, coefficient=jnp.array(0.5j)),
+        )
+        return (
+            table_log,
+            {"table": jnp.asarray(logs[:, None])},
+            terms,
+            jnp.asarray(states[:, None]),
+        )
+
+    with execution(samples=samples, operators=True):
+        initial = inputs(a, b, 0.4, LOGS[0], labels)
+        changed = inputs(b, a, -0.75, LOGS[1], labels[::-1])
+        first = sharded_operator_term_values(*initial, **options)
+        # An outer jit would conceal repeated tracing in the eager VMC loop.
+        with jax.no_tracing(), jax.transfer_guard_device_to_host("disallow_explicit"):
+            second = sharded_operator_term_values(*changed, **options)
+        for rows, logs, indices, matrix in (
+            (first, LOGS[0], labels, 0.4 * A + 0.5j * B),
+            (second, LOGS[1], labels[::-1], -0.75 * B + 0.5j * A),
+        ):
+            psi = np.exp(logs)
+            check_owned(rows, (matrix @ psi / psi)[indices])
+
+
 @pytest.mark.parametrize("operation", ["diagonal", "mixed", "squares"])
 @pytest.mark.parametrize(
     "layout", ["operators", "samples-operators", "operators-tensor"]

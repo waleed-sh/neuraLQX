@@ -53,7 +53,7 @@ def check_blur(kind, tensor):
     if tensor > 1:
         mesh = tensor_mesh()
         table = jax.device_put(table, NamedSharding(mesh, P(mesh.axis_names[-1])))
-    result, density, score = blur_samples(
+    arguments = (
         spec,
         blur_operators(spec, op.hilbert),
         log_table_values,
@@ -63,6 +63,15 @@ def check_blur(kind, tensor):
         jax.random.key(211),
         None,
     )
+    result, density, score = blur_samples(*arguments)
+    if kind == "padded" and tensor == 1:
+        with jax.no_tracing():
+            replay = blur_samples(*arguments)
+        for expected, actual in zip((result, density, score), replay, strict=True):
+            for a, b in zip(
+                expected.addressable_shards, actual.addressable_shards, strict=True
+            ):
+                np.testing.assert_array_equal(a.data, b.data)
     q = transport(DIRECTED, 0.63)
     measure = np.exp(1.3 * LOGS) @ q
     deriv = (np.exp(1.3 * LOGS) * LOGS) @ q / measure - LOGS[labels].mean()

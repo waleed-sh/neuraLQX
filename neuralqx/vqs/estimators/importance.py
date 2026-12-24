@@ -64,12 +64,13 @@ def prepare_importance(vstate, operator, samples, options):
     measure = vstate.sampling_measure_for(samples)
     if measure is None:
         from neuralqx.sampler.importance import SamplingMeasure
+        from neuralqx.vqs.core.evaluation import evaluate_log_values
 
         if vstate.machine_pow != 2:
             raise NeuralqxValueError(
                 "Embedded residuals require Born sampling or an explicit importance sampling measure."
             )
-        logs = apply_batched(
+        logs = evaluate_log_values(
             vstate.apply_variables_kernel,
             vstate.variables,
             samples.reshape((-1, vstate.hilbert.size)),
