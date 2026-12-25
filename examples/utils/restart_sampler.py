@@ -35,7 +35,11 @@ def main():
     space = nqx.hilbert.U1GaugeInvariantHilbert(graph, cutoff=2, auto_constraint=True)
     # Represent the log amplitude by a real two-layer network.
     network = nqx.nn.MLP(
-        space.size, hidden_features=(12, 12), activation="tanh", complex_output=False, rngs=7
+        space.size,
+        hidden_features=(12, 12),
+        activation="tanh",
+        complex_output=False,
+        rngs=7,
     )
     # Update one free flux and reconstruct the dependent charges.
     sampler = nqx.sampler.MetropolisU1Gauge(space, n_chains=16, n_edges=1, sweep_size=2)
@@ -50,9 +54,13 @@ def main():
         # Keep the network and its original sampler description together.
         path = state.save(Path(directory) / "pilot.nqx")
         # Double the number of chains used for production measurements.
-        sampler = nqx.sampler.MetropolisU1Gauge(space, n_chains=32, n_edges=1, sweep_size=2)
+        sampler = nqx.sampler.MetropolisU1Gauge(
+            space, n_chains=32, n_edges=1, sweep_size=2
+        )
         # Construct a compatible target using the new sampler.
-        production = nqx.vqs.VariationalState(sampler, network, n_samples=512, sampler_seed=17)
+        production = nqx.vqs.VariationalState(
+            sampler, network, n_samples=512, sampler_seed=17
+        )
         # Load the parameters and initialise new chains from a separate seed.
         production.load(path, sampler_mode="restart", sampler_seed=29)
 
@@ -65,7 +73,9 @@ def main():
     # Report the pilot and production estimates for the same wavefunction.
     print(f"Pilot <q²> = {pilot:.4f}    production <q²> = {per_chain.mean():.4f}")
     # Describe variation across chains separately from the pooled mean.
-    print(f"Standard deviation of {len(per_chain)} chain means = {per_chain.std(ddof=1):.4f}")
+    print(
+        f"Standard deviation of {len(per_chain)} chain means = {per_chain.std(ddof=1):.4f}"
+    )
 
 
 if __name__ == "__main__":

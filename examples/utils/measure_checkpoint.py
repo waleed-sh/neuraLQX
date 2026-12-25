@@ -40,7 +40,11 @@ def train_plaquette():
     space = nqx.hilbert.U1GaugeInvariantHilbert(graph, cutoff=2, auto_constraint=True)
     # Represent the log amplitude by a real two-layer network.
     network = nqx.nn.MLP(
-        space.size, hidden_features=(12, 12), activation="silu", complex_output=False, rngs=7
+        space.size,
+        hidden_features=(12, 12),
+        activation="silu",
+        complex_output=False,
+        rngs=7,
     )
     # Update one free flux and reconstruct the dependent charges.
     sampler = nqx.sampler.MetropolisU1Gauge(space, n_chains=16, n_edges=1, sweep_size=2)
@@ -68,7 +72,9 @@ def main():
     # Accept the checkpoint of a single U(1) plaquette with one free flux.
     parser = argparse.ArgumentParser(description=__doc__)
     # Leave the path optional so the first run also prepares a state.
-    parser.add_argument("checkpoint", nargs="?", type=Path, help="Path to a saved plaquette state")
+    parser.add_argument(
+        "checkpoint", nargs="?", type=Path, help="Path to a saved plaquette state"
+    )
     # Read the filename supplied on the command line.
     path = parser.parse_args().checkpoint
     # Build the demonstration state only when no path was supplied.

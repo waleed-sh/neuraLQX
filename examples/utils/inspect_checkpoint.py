@@ -33,7 +33,9 @@ def main():
     # Allow a checkpoint from any of the other examples.
     parser = argparse.ArgumentParser(description=__doc__)
     # Default to a demonstration file if the reader has no saved run.
-    parser.add_argument("checkpoint", nargs="?", type=Path, help="Path to a .nqx archive")
+    parser.add_argument(
+        "checkpoint", nargs="?", type=Path, help="Path to a .nqx archive"
+    )
     # Resolve the optional command-line argument.
     path = parser.parse_args().checkpoint
     # Scope the example file to this invocation.
@@ -43,7 +45,9 @@ def main():
             # Create a square with one plaquette and four oriented links.
             graph = nqx.graph.Grid2D(2, 2)
             # Solve the cyclic Gauss relations before sampling the physical space.
-            space = nqx.hilbert.U1GaugeInvariantHilbert(graph, cutoff=2, auto_constraint=True)
+            space = nqx.hilbert.U1GaugeInvariantHilbert(
+                graph, cutoff=2, auto_constraint=True
+            )
             # Represent the log amplitude by a real two-layer network.
             network = nqx.nn.MLP(
                 space.size,
@@ -53,7 +57,9 @@ def main():
                 rngs=7,
             )
             # Update one free flux and reconstruct the dependent charges.
-            sampler = nqx.sampler.MetropolisU1Gauge(space, n_chains=16, n_edges=1, sweep_size=2)
+            sampler = nqx.sampler.MetropolisU1Gauge(
+                space, n_chains=16, n_edges=1, sweep_size=2
+            )
             # Retain 32 samples per chain after equilibration.
             state = nqx.vqs.VariationalState(
                 sampler, network, n_samples=512, n_discard_per_chain=24, sampler_seed=11
@@ -74,7 +80,9 @@ def main():
     # Recover the runtime information recorded at the time of saving.
     runtime = metadata["runtime"]
     # Identify the archive and the software versions used to prepare it.
-    print(f"{path.name}    format {manifest['format_version']}    {runtime['created_utc']}")
+    print(
+        f"{path.name}    format {manifest['format_version']}    {runtime['created_utc']}"
+    )
     # Report library versions that matter when reconstructing a calculation.
     print("Software", runtime["versions"])
     # Display the annotations supplied by the researcher.

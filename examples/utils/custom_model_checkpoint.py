@@ -53,7 +53,12 @@ def main():
     sampler = nqx.sampler.MetropolisU1Gauge(space, n_chains=16, n_edges=1, sweep_size=2)
     # Wrap the custom Linen model with fixed initialisation and sampling seeds.
     state = nqx.vqs.VariationalState(
-        sampler, FluxEnvelope(), n_samples=512, n_discard_per_chain=16, seed=8, sampler_seed=11
+        sampler,
+        FluxEnvelope(),
+        n_samples=512,
+        n_discard_per_chain=16,
+        seed=8,
+        sampler_seed=11,
     )
     # Construct the Abelian plaquette observables.
     model = nqx.lqx.LqxWCL1D(space)
@@ -74,7 +79,11 @@ def main():
         restored = nqx.vqs.VariationalState.from_file(path, model=FluxEnvelope())
 
     # Start with the vacuum and a unit excitation of the free link.
-    seeds = jnp.zeros((2, space.size), dtype=space.dtype).at[1, space.topology.free[0]].set(1)
+    seeds = (
+        jnp.zeros((2, space.size), dtype=space.dtype)
+        .at[1, space.topology.free[0]]
+        .set(1)
+    )
     # Close the unit loop by solving for its other three charges.
     configurations = space.reimpose_gauge_fixing(seeds)
     # Evaluate both log amplitudes in the restored wavefunction.

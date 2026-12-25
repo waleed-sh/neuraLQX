@@ -71,7 +71,11 @@ def initial_state():
     space = nqx.hilbert.U1GaugeInvariantHilbert(graph, cutoff=2, auto_constraint=True)
     # Represent the log amplitude by a real two-layer network.
     network = nqx.nn.MLP(
-        space.size, hidden_features=(12, 12), activation="silu", complex_output=False, rngs=7
+        space.size,
+        hidden_features=(12, 12),
+        activation="silu",
+        complex_output=False,
+        rngs=7,
     )
     # Update one free flux and reconstruct the dependent charges.
     sampler = nqx.sampler.MetropolisU1Gauge(space, n_chains=16, n_edges=1, sweep_size=2)
@@ -108,10 +112,15 @@ def main():
     # Choose one stage when running in separate processes.
     stage = parser.add_mutually_exclusive_group()
     # Stop at the checkpoint instead of immediately reopening it.
-    stage.add_argument("--save-only", action="store_true", help="Stop after writing both files")
+    stage.add_argument(
+        "--save-only", action="store_true", help="Stop after writing both files"
+    )
     # Start directly from a previously saved pair.
     stage.add_argument(
-        "--resume", type=Path, metavar="DIRECTORY", help="Directory printed by the first stage"
+        "--resume",
+        type=Path,
+        metavar="DIRECTORY",
+        help="Directory printed by the first stage",
     )
     # Read the selected mode.
     args = parser.parse_args()

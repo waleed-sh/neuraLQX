@@ -37,7 +37,11 @@ def main():
     space = nqx.hilbert.U1GaugeInvariantHilbert(graph, cutoff=2, auto_constraint=True)
     # Represent the log amplitude by a real two-layer network.
     network = nqx.nn.MLP(
-        space.size, hidden_features=(12, 12), activation="tanh", complex_output=False, rngs=7
+        space.size,
+        hidden_features=(12, 12),
+        activation="tanh",
+        complex_output=False,
+        rngs=7,
     )
     # Update one free flux and reconstruct the dependent charges.
     sampler = nqx.sampler.MetropolisU1Gauge(space, n_chains=16, n_edges=1, sweep_size=2)
@@ -59,7 +63,9 @@ def main():
     )
 
     # Prepare a zero array with one entry per link for each observable.
-    target = {key: jnp.zeros(space.size, dtype=jnp.float32) for key in ("mean", "second")}
+    target = {
+        key: jnp.zeros(space.size, dtype=jnp.float32) for key in ("mean", "second")
+    }
     # Load the moments without constructing a new variational state.
     saved = load_pytree(path, target)
     # Subtract the squared first moment to obtain the connected fluctuation.

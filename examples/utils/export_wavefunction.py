@@ -35,7 +35,11 @@ def main():
     space = nqx.hilbert.U1Hilbert(graph, cutoff=1)
     # Give the wavefunction independent log-magnitude and phase outputs.
     network = nqx.nn.MLP(
-        space.size, hidden_features=(8, 8), activation="tanh", complex_output=True, rngs=7
+        space.size,
+        hidden_features=(8, 8),
+        activation="tanh",
+        complex_output=True,
+        rngs=7,
     )
     # Use exact enumeration for the small product basis.
     state = nqx.vqs.VariationalState(hilbert=space, model=network, seed=10)
