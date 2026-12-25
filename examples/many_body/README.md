@@ -21,7 +21,7 @@ These finite systems keep the basis small enough to inspect a whole spectrum or 
 From the repository root, run
 
 ```sh
-python examples_GH/many_body/ising_correlations.py
+python examples/many_body/ising_correlations.py
 ```
 
 Look at the sign of the energies and the probability on the end sites in [the dimerised chain](ssh_edge_modes.py). The two states nearest zero have support concentrated at the boundaries.

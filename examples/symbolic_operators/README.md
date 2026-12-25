@@ -21,7 +21,7 @@ Build operators by specifying which configurations a term acts on, how it change
 From the repository root, run
 
 ```sh
-python examples_GH/symbolic_operators/boson_ladder.py
+python examples/symbolic_operators/boson_ladder.py
 ```
 
 For a lattice gauge calculation, follow [the electric string](gauss_sources.py) from one endpoint to the other, then [vary the coupling of a plaquette](kogut_susskind.py) and compare the electric fluctuations with the excitation gap.

@@ -21,7 +21,7 @@ Use the [CPU setup guide](../../docs/distributed/cpu.md) or install this checkou
 From the repository root, run
 
 ```sh
-python examples_GH/parallelism/sample_sharding.py
+python examples/parallelism/sample_sharding.py
 ```
 
 The first three scripts use four logical devices. The hybrid run uses eight, with two positions along each of three axes. Tensor partners process the same samples. Count each global draw once when interpreting the reported uncertainty. These examples demonstrate how work is placed on devices sharing one CPU host.

@@ -21,7 +21,7 @@ A strip of two plaquettes has seven links. At cutoff one, specifying two indepen
 From the repository root, run
 
 ```sh
-python examples_GH/hilbert_spaces/independent_fluxes.py
+python examples/hilbert_spaces/independent_fluxes.py
 ```
 
 When comparing charge counts, pay attention to the conservation rule. At cutoff one, an imbalance of three vanishes modulo three but violates integer conservation. Changing the cutoff changes the cyclic group as well as the range of labels.

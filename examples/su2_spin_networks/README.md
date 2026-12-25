@@ -21,7 +21,7 @@ Begin by counting the states on the complete graph with five vertices. At a spin
 From the repository root, run
 
 ```sh
-python examples_GH/su2_spin_networks/intertwiner_multiplicities.py
+python examples/su2_spin_networks/intertwiner_multiplicities.py
 ```
 
 Read [the two factor orderings](thiemann_orderings.py) before exploring [area in the kernel](area_in_kernel.py). The latter calculation restricts the area operator to a space of zero modes. This gives the range of expectations allowed within that space without selecting a particular linear combination of zero modes.

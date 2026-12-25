@@ -21,7 +21,7 @@ The Abelian BF example has a known solution. At cutoff two there are five possib
 From the repository root, run
 
 ```sh
-python examples_GH/variational_monte_carlo/abelian_bf.py
+python examples/variational_monte_carlo/abelian_bf.py
 ```
 
 For a second starting point, [the Ising chain](ising_chain.py) reports both a Monte Carlo estimate and the energy of the same network evaluated over the full basis. Sampling fluctuations can place an estimate below the ground energy. The full-basis expectation is the quantity subject to the variational bound.

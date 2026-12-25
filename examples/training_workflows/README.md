@@ -21,7 +21,7 @@ Start by recording the total energy and its electric contribution during a plaqu
 From the repository root, run
 
 ```sh
-python examples_GH/training_workflows/energy_history.py
+python examples/training_workflows/energy_history.py
 ```
 
 The energy trace describes samples drawn before each recorded update. A state saved after an update has different parameters. For a measurement of that state, draw a fresh batch as in [state_checkpoint.py](state_checkpoint.py). Its checkpoint stays in a new `bf_run_*` directory.

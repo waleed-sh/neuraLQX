@@ -21,7 +21,7 @@ The first calculation groups local energy estimates by the magnitude of the circ
 From the repository root, run
 
 ```sh
-python examples_GH/measurements/local_energy_distribution.py
+python examples/measurements/local_energy_distribution.py
 ```
 
 Two estimators can have the same expectation and different variances. In [squared_estimators.py](squared_estimators.py), the wavefunction has full support and both estimators use the same configurations. This lets you compare their fluctuations directly.

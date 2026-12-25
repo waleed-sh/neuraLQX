@@ -30,10 +30,10 @@ From the repository root, use a Python 3.11 or newer environment. To run the exa
 python -m pip install -e .
 
 # Solve the square plaquette in the gauge invariant basis.
-python examples_GH/u1_gauge_theory/bf_ground_state.py
+python examples/u1_gauge_theory/bf_ground_state.py
 
 # Learn the same distribution by variational Monte Carlo.
-python examples_GH/variational_monte_carlo/abelian_bf.py
+python examples/variational_monte_carlo/abelian_bf.py
 ```
 
 The [exact calculation](u1_gauge_theory/bf_ground_state.py) gives five equally likely circulations. The [variational calculation](variational_monte_carlo/abelian_bf.py) reports how the curvature changes during training and estimates each probability from samples. Look for values near 0.2. The two scripts orient their links differently, so the signs of individual link labels can differ around the same loop.

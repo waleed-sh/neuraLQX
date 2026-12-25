@@ -21,7 +21,7 @@ Start with a small rotor. With no arguments, the example trains a wavefunction, 
 From the repository root, run
 
 ```sh
-python examples_GH/utils/measure_checkpoint.py
+python examples/utils/measure_checkpoint.py
 ```
 
 ## Reuse a checkpoint
@@ -33,10 +33,10 @@ Copy the absolute path printed by the first command into the shell variable belo
 checkpoint="/path/to/rotor.nqx"
 
 # Read the software versions, annotations and array counts.
-python examples_GH/utils/inspect_checkpoint.py "$checkpoint"
+python examples/utils/inspect_checkpoint.py "$checkpoint"
 
 # Recover the flux probabilities in another process.
-python examples_GH/utils/measure_checkpoint.py "$checkpoint"
+python examples/utils/measure_checkpoint.py "$checkpoint"
 ```
 
 The same commands accept the one-plaquette state saved by [state_checkpoint.py](../training_workflows/state_checkpoint.py) or [periodic_checkpoints.py](periodic_checkpoints.py). The inspection script also accepts measurement archives. The flux calculation assumes a single U(1) plaquette with one independent charge.
@@ -51,10 +51,10 @@ To pause and resume in separate processes, use the directory printed after the f
 
 ```sh
 # Pause at update 15 and leave both files on disk.
-python examples_GH/utils/resume_adam.py --save-only
+python examples/utils/resume_adam.py --save-only
 
 # Supply the printed directory to finish the remaining 25 updates.
-python examples_GH/utils/resume_adam.py --resume "/path/to/adam_directory"
+python examples/utils/resume_adam.py --resume "/path/to/adam_directory"
 ```
 
 The scripts that retain files print their locations. Each launch creates a separate directory for its output. The remaining examples use temporary files or work entirely in memory.

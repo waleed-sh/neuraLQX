@@ -21,7 +21,7 @@ Start by plotting the radial triad and volume profiles of a spherically symmetri
 From the repository root, run
 
 ```sh
-python examples_GH/reduced_gravity/radial_geometry.py
+python examples/reduced_gravity/radial_geometry.py
 ```
 
 In the quantum-reduced loop gravity (QRLG) examples, shifts stop at the edge of the allowed flux range. Inspect the resulting boundary terms before comparing the Euclidean and Lorentzian contributions.

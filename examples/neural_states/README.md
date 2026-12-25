@@ -21,7 +21,7 @@ Start with a Gaussian on one link. Varying its phase changes a holonomy expectat
 From the repository root, run
 
 ```sh
-python examples_GH/neural_states/analytic_flux_packet.py
+python examples/neural_states/analytic_flux_packet.py
 ```
 
 For a comparison of architectures, the [convolutional example](convolutional_structure_factor.py) learns staggered order on a ring. The [graph network](graph_network_strings.py) learns a preference for two occupied links that meet at a vertex. The [autoregressive fit](autoregressive_ising_fit.py) generates fresh spin strings and measures their density of domain walls.

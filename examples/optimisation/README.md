@@ -21,7 +21,7 @@ An additive shift of all log amplitudes rescales a wavefunction and disappears o
 From the repository root, run
 
 ```sh
-python examples_GH/optimisation/metric_zero_mode.py
+python examples/optimisation/metric_zero_mode.py
 ```
 
 For a larger parameter count, compare the small dense calculation in [spectral_regularisation.py](spectral_regularisation.py) with [matrix_free_sr.py](matrix_free_sr.py). The latter applies the metric to vectors inside a conjugate gradient solve.

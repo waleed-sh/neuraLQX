@@ -21,7 +21,7 @@ A projection selects part of a wavefunction. Start by decomposing a complex stat
 From the repository root, run
 
 ```sh
-python examples_GH/symmetry/charge_parity.py
+python examples/symmetry/charge_parity.py
 ```
 
 Distinguish the probability of passing a selection from the probability of an outcome after selection. In [nonvacuum_area.py](nonvacuum_area.py), spin networks can have zero area on the chosen surface even if other links carry spin.

@@ -21,7 +21,7 @@ A flux translation along one link can leave charge defects at its endpoints. A t
 From the repository root, run
 
 ```sh
-python examples_GH/u1_gauge_theory/open_and_closed_paths.py
+python examples/u1_gauge_theory/open_and_closed_paths.py
 ```
 
 The first three calculations use one charge per link. The geometry examples use three internal components. In [spatial_volume.py](spatial_volume.py), compare networks with equal puncture areas and track what happens to the volume as the third flux changes direction.

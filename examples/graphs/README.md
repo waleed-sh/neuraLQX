@@ -21,7 +21,7 @@ Start with a square split along its diagonal. The first example writes each tria
 From the repository root, run
 
 ```sh
-python examples_GH/graphs/oriented_plaquettes.py
+python examples/graphs/oriented_plaquettes.py
 ```
 
 For a visual example, run [edge_neighbours.py](edge_neighbours.py) and open `edge_neighbours.png`. The green vertices belong to the original graph. Each orange point represents a link. Dashed lines join links that share a vertex.

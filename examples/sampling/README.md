@@ -21,7 +21,7 @@ Start with a discrete Gaussian whose probability decreases with the square of th
 From the repository root, run
 
 ```sh
-python examples_GH/sampling/charge_histogram.py
+python examples/sampling/charge_histogram.py
 ```
 
 A frequently accepted proposal can still move a chain very little. Compare the squared jump distance in [proposal_distances.py](proposal_distances.py) with the correlation between successive draws in [sweep_autocorrelation.py](sweep_autocorrelation.py). When changing the sampling distribution, keep the weights with the samples.
