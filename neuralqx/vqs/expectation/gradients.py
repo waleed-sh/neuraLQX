@@ -27,6 +27,9 @@ from neuralqx.config import config
 from neuralqx.jax.differentiation import vjp as neuralqx_vjp
 from neuralqx.jax.differentiation.real import split_tree_to_real
 from neuralqx.jax.sharding.operators.tensor_values import has_tensor_workers
+from neuralqx.jax.sharding.placement import local_model_view
+from neuralqx.jax.sharding.placement import place_operands
+from neuralqx.jax.sharding.placement import replicas_for
 from neuralqx.jax.streaming import apply_batched
 from neuralqx.jax.streaming import apply_connected
 from neuralqx.jax.streaming.connections import padded_log_values
@@ -55,6 +58,7 @@ from neuralqx.vqs.estimators.operators import needs_nodal_residual
 from neuralqx.vqs.estimators.options import LocalEstimatorOptions
 from neuralqx.vqs.estimators.sharded import chunked_model_layout
 from neuralqx.vqs.estimators.sharded import model_work_layout
+from neuralqx.vqs.estimators.utils import estimator_samples
 from neuralqx.vqs.estimators.utils import flatten_samples
 from neuralqx.vqs.estimators.utils import validate_operator_hilbert
 
@@ -100,9 +104,7 @@ def expect_and_grad(
             )
         stats, grad = importance_expect_and_grad(vstate, operator, kwargs)
     else:
-        covariance_valid = can_use_covariance(
-            operator, machine_pow=_dispatch_power(vstate)
-        )
+        covariance_valid = can_use_covariance(operator, machine_pow=_dispatch_power(vstate))
         if use_covariance is None:
             use_covariance = covariance_valid
         elif use_covariance and not covariance_valid:
@@ -115,6 +117,11 @@ def expect_and_grad(
             stats, grad = covariance_gradient(vstate, operator, dict(kwargs))
         else:
             stats, grad = _expect_and_grad_noncovariance(vstate, operator, dict(kwargs))
+    # Different terms may have used independent workers. Compose penalties,
+    # overlap corrections and preconditioners on the model's own layout.
+    workers = getattr(vstate, "_operator_layout", None)
+    if workers is not None:
+        grad = local_model_view(grad, workers)
     if preconditioner is not None:
         grad = preconditioner(vstate, grad, step=step, samples=kwargs.get("samples"))
     return stats, grad
@@ -142,8 +149,7 @@ def _expect_and_grad_noncovariance(
         )
 
     samples = kwargs.pop("samples", None)
-    if samples is None:
-        samples = vstate.samples
+    samples = estimator_samples(vstate, samples)
     flat_samples, sample_shape = flatten_samples(samples, vstate.hilbert.size)
     options = LocalEstimatorOptions.resolve(
         vstate,
@@ -162,10 +168,7 @@ def _expect_and_grad_noncovariance(
     validate_operator_hilbert(vstate, operator)
     if expectation_transform is None and (
         options.operator_sharding is True
-        or (
-            options.operator_sharding is None
-            and config.get("operator_sharding_enabled")
-        )
+        or (options.operator_sharding is None and config.get("operator_sharding_enabled"))
     ):
         from .squared import operator_squared_expect_and_grad
 
@@ -242,19 +245,10 @@ def _expect_and_grad_noncovariance(
                     )
                 )
         connections = tuple(connections)
-        layout = model_work_layout(
-            flat_samples, (vstate.parameters, vstate.model_state)
-        )
-        if len(connections) > 1 and any(
-            owner is not None for _, _, owner in connections
-        ):
+        layout = model_work_layout(flat_samples, (vstate.parameters, vstate.model_state))
+        if len(connections) > 1 and any(owner is not None for _, _, owner in connections):
             return _compact_squares(
-                vstate,
-                flat_samples,
-                connections,
-                sample_shape,
-                model_chunk_size,
-                layout,
+                vstate, flat_samples, connections, sample_shape, model_chunk_size, layout
             )
         evaluate = (
             _squared_expect_and_grad
@@ -275,15 +269,22 @@ def _expect_and_grad_noncovariance(
             **extra,
         )
 
-    coordinates, reassemble = split_tree_to_real(vstate.parameters)
-    layout = chunked_model_layout(
-        flat_samples, (vstate.parameters, vstate.model_state), model_chunk_size
-    )
+    parameters, model_state, power = vstate.parameters, vstate.model_state, vstate.machine_pow
+    workers = getattr(vstate, "_operator_layout", None)
+    if workers is not None and options.operator_sharding is not False and plan is None:
+        # Stage both the action and the score before the VJP hides their devices.
+        parameters, model_state, power, samples = place_operands(
+            (parameters, model_state, power, samples), workers
+        )
+        flat_samples, _ = flatten_samples(samples, vstate.hilbert.size)
+    coordinates, reassemble = split_tree_to_real(parameters)
+    placement = (parameters, model_state)
+    layout = chunked_model_layout(flat_samples, placement, model_chunk_size)
 
     def values_for_params(real_parameters):
         parameters = reassemble(real_parameters)
         if plan is not None:
-            variables = vstate.merge_variables_kernel(parameters, vstate.model_state)
+            variables = vstate.merge_variables_kernel(parameters, model_state)
             return plan.evaluate(
                 vstate.apply_variables_kernel,
                 variables,
@@ -295,6 +296,7 @@ def _expect_and_grad_noncovariance(
             operator,
             samples,
             parameters,
+            placement=placement,
             chunk_size=model_chunk_size,
             operator_sharding=options.operator_sharding,
             operator_streaming=options.operator_streaming,
@@ -303,7 +305,7 @@ def _expect_and_grad_noncovariance(
 
     def log_pdf_for_params(real_parameters):
         parameters = reassemble(real_parameters)
-        variables = vstate.merge_variables_kernel(parameters, vstate.model_state)
+        variables = vstate.merge_variables_kernel(parameters, model_state)
         logpsi = apply_batched(
             vstate.apply_variables_kernel,
             variables,
@@ -311,7 +313,7 @@ def _expect_and_grad_noncovariance(
             chunk_size=model_chunk_size,
             layout=layout,
         )
-        return jnp.asarray(vstate.machine_pow) * jnp.real(logpsi)
+        return jnp.asarray(power) * jnp.real(logpsi)
 
     def objective_for_params(real_parameters):
         values = values_for_params(real_parameters)
@@ -442,9 +444,7 @@ def _sharded_squared_expect_and_grad(
         ),
         out_specs=(P(axis), P()),
     )
-    values, gradient = mapped(
-        parameters, model_state, samples, connections, machine_pow
-    )
+    values, gradient = mapped(parameters, model_state, samples, connections, machine_pow)
     return statistics(values.reshape(sample_shape)), gradient
 
 
@@ -499,17 +499,11 @@ def _squared_target(
         if owners is None:
             local = jnp.sum(contributions, axis=-1)
         else:
-            local = (
-                jnp.zeros(len(samples), contributions.dtype)
-                .at[owners]
-                .add(contributions)
-            )
+            local = jnp.zeros(len(samples), contributions.dtype).at[owners].add(contributions)
         values = jnp.abs(local) ** 2
         return jnp.mean(values), values
 
-    (_, values), target_gradient = jax.value_and_grad(target_loss, has_aux=True)(
-        parameters
-    )
+    (_, values), target_gradient = jax.value_and_grad(target_loss, has_aux=True)(parameters)
     return values, target_gradient
 
 
@@ -530,9 +524,7 @@ def _compact_squares(vstate, samples, connections, sample_shape, chunk_size, lay
     logs, pullback = _square_sources(*model, chunk_size=chunk_size, layout=layout)
     total = None
     for connection in connections:
-        term = _square_contribution(
-            *model, logs, connection, chunk_size=chunk_size, layout=layout
-        )
+        term = _square_contribution(*model, logs, connection, chunk_size=chunk_size, layout=layout)
         total = term if total is None else _add_contributions(total, term)
     return _compact_summary(
         *total,
@@ -547,9 +539,7 @@ def _compact_squares(vstate, samples, connections, sample_shape, chunk_size, lay
 @partial(jax.jit, static_argnames=("apply", "merge", "chunk_size", "layout"))
 def _square_sources(apply, merge, parameters, state, samples, *, chunk_size, layout):
     def log_value(p):
-        return apply_batched(
-            apply, merge(p, state), samples, chunk_size=chunk_size, layout=layout
-        )
+        return apply_batched(apply, merge(p, state), samples, chunk_size=chunk_size, layout=layout)
 
     return jax.vjp(log_value, parameters)
 
@@ -560,15 +550,7 @@ def _square_contribution(
 ):
     if layout is None:
         return _squared_target(
-            apply,
-            merge,
-            parameters,
-            state,
-            samples,
-            logs,
-            connection,
-            chunk_size,
-            False,
+            apply, merge, parameters, state, samples, logs, connection, chunk_size, False
         )
 
     from jax.sharding import PartitionSpec as P
@@ -615,9 +597,7 @@ def _add_contributions(total, term):
 
 
 @partial(jax.jit, static_argnames=("sample_shape", "sharded"))
-def _compact_summary(
-    values, gradient, machine_pow, logs, pullback, *, sample_shape, sharded
-):
+def _compact_summary(values, gradient, machine_pow, logs, pullback, *, sample_shape, sharded):
     if sharded:
         gradient = jax.tree.map(lambda g: jnp.mean(g, axis=0), gradient)
     gradient = _finish_squares(values, gradient, machine_pow, logs, pullback)
@@ -693,9 +673,7 @@ def _squared_values_and_grad(
     )
 
 
-def _finish_squares(
-    values, gradient, machine_pow, logpsi, source_pullback, axis_name=None
-):
+def _finish_squares(values, gradient, machine_pow, logpsi, source_pullback, axis_name=None):
     mean = jnp.mean(values)
     if axis_name is not None:
         mean = jax.lax.pmean(mean, axis_name)
@@ -747,26 +725,28 @@ def _expect_and_grad_biadjoint(
     values = jnp.asarray(estimators.data).reshape((-1,))
     adjoint_values = jnp.asarray(adjoint_estimators.data).reshape((-1,))
     flat_samples, _ = flatten_samples(samples, vstate.hilbert.size)
+    parameters, state = vstate.parameters, vstate.model_state
+    if getattr(vstate, "_replica_layout", None) is None and jax.device_count() > 1:
+        parameters, state, flat_samples = place_operands(
+            (parameters, state, flat_samples), replicas_for(values)
+        )
     gradient = _biadjoint_gradient(
         vstate.apply_variables_kernel,
         vstate.merge_variables_kernel,
-        vstate.parameters,
-        vstate.model_state,
+        parameters,
+        state,
         flat_samples,
         values - stats.mean,
         adjoint_values - jnp.mean(adjoint_values),
         chunk_size=options.chunk_size,
         layout=chunked_model_layout(
-            flat_samples, (vstate.parameters, vstate.model_state), options.chunk_size
+            flat_samples, (parameters, state), options.chunk_size
         ),
     )
     return stats, gradient
 
 
-@partial(
-    jax.jit,
-    static_argnames=("apply_variables", "merge_variables", "chunk_size", "layout"),
-)
+@partial(jax.jit, static_argnames=("apply_variables", "merge_variables", "chunk_size", "layout"))
 def _biadjoint_gradient(
     apply_variables,
     merge_variables,
@@ -831,15 +811,13 @@ def _local_values_for_params(
     samples: Any,
     parameters: Any,
     *,
+    placement: Any,
     chunk_size: int | None,
     operator_sharding: bool | None,
     operator_streaming: bool | None,
     operator_streaming_chunk_size: int | None,
 ) -> jax.Array:
-    variables = vstate.merge_variables_kernel(parameters, vstate.model_state)
-    # Traced coordinates hide Auto mesh placement. Read only the layout from
-    # the current state and evaluate with the differentiable variables above.
-    placement = (vstate.parameters, vstate.model_state)
+    variables = vstate.merge_variables_kernel(parameters, placement[1])
     terms = discrete_linear_terms(operator)
     if terms is not None and (is_operator_sequence(operator) or len(terms) > 1):
         return discrete_operator_terms_local_values(
@@ -861,6 +839,7 @@ def _local_values_for_params(
                 item,
                 samples,
                 parameters,
+                placement=placement,
                 chunk_size=chunk_size,
                 operator_sharding=operator_sharding,
                 operator_streaming=operator_streaming,

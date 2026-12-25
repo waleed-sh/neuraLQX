@@ -90,12 +90,8 @@ def tensor_term_values(
         groups.setdefault(key, []).append(index)
 
     workers = mesh.shape[operator_axis]
-    work_axes = (
-        (operator_axis,) if sample_axis is None else (operator_axis, sample_axis)
-    )
-    weights_dtype = jnp.result_type(
-        logs, *coefficients, *(op.dtype for op in operators)
-    )
+    work_axes = (operator_axis,) if sample_axis is None else (operator_axis, sample_axis)
+    weights_dtype = jnp.result_type(logs, *coefficients, *(op.dtype for op in operators))
     sample_layout = NamedSharding(mesh, P(sample_axis))
     logs = jax.lax.with_sharding_constraint(logs, sample_layout)
     states = jax.lax.with_sharding_constraint(states, sample_layout)
@@ -112,8 +108,10 @@ def tensor_term_values(
         return varying_over(x, missing) if missing else x
 
     def add_group(total, diagonal, width, indices):
-        def branch(index):
-            op = operators[index]
+        group_ops = tuple(operators[i] for i in indices)
+        group_weights = tuple(coefficients[i] for i in indices)
+
+        def branch(index, op, coefficient):
             name = index if profile_indices is None else profile_indices[index]
 
             def rows(batch):
@@ -122,22 +120,21 @@ def tensor_term_values(
                         op, batch, stream=stream, chunk_size=connection_chunk_size
                     )
                     return worker_value(xp), worker_value(
-                        mel.astype(weights_dtype) * coefficients[index]
+                        mel.astype(weights_dtype) * coefficient
                     )
 
             return rows
 
         def padding(batch):
-            targets = jnp.broadcast_to(
-                batch[:, None, :], (len(batch), width, batch.shape[-1])
-            )
+            targets = jnp.broadcast_to(batch[:, None, :], (len(batch), width, batch.shape[-1]))
             return worker_value(targets), worker_value(
                 jnp.zeros((len(batch), width), dtype=weights_dtype)
             )
 
-        branches = (*map(branch, indices), padding)
-
-        def select(slot, batch):
+        def select(slot, batch, ops, scales):
+            # Bind the row kernels here. Closing over global arrays would
+            # carry their Auto mesh inside a fully manual shard_map.
+            branches = (*map(branch, indices, ops, scales), padding)
             xp, mel = jax.lax.switch(slot[0], branches, batch)
             return xp[None], mel[None]
 
@@ -148,7 +145,7 @@ def tensor_term_values(
             select,
             mesh=mesh,
             axis_names=set(mesh.axis_names),
-            in_specs=(P(operator_axis), P(sample_axis)),
+            in_specs=(P(operator_axis), P(sample_axis), P(), P()),
             out_specs=(P(operator_axis, sample_axis), P(operator_axis, sample_axis)),
         )
 
@@ -185,11 +182,9 @@ def tensor_term_values(
             evaluate = jax.vmap(action, in_axes=(None, None, None, 0, 0))
 
         def step(accumulator, slot):
-            targets, weights = connect(slot, states)
+            targets, weights = connect(slot, states, group_ops, group_weights)
             actions = (
-                weights.sum(-1)
-                if diagonal
-                else evaluate(variables, states, logs, targets, weights)
+                weights.sum(-1) if diagonal else evaluate(variables, states, logs, targets, weights)
             )
             values = jnp.abs(actions) ** 2 if squared else actions
             return accumulator + values.sum(axis=0), None

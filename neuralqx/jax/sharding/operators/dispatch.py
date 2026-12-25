@@ -29,6 +29,8 @@ from neuralqx.jax.distributed.coordinator import plan_distributed_execution
 from neuralqx.jax.shard_map import shard_map
 from neuralqx.jax.shard_map import varying_over
 from neuralqx.jax.sharding.arrays import place_global_array
+from neuralqx.jax.sharding.placement import place_operands
+from neuralqx.jax.sharding.placement import place_operator
 from neuralqx.jax.sharding.samples import place_sample_batch
 from neuralqx.jax.streaming import apply_batched
 from neuralqx.jax.streaming.connections import padded_log_values
@@ -46,13 +48,9 @@ from .tensor_values import term_connections
 
 
 @partial(jax.jit, static_argnames=("apply", "mesh", "sample_axis", "chunk_size"))
-def _operator_reference_logs(
-    apply, variables, states, *, mesh, sample_axis, chunk_size
-):
+def _operator_reference_logs(apply, variables, states, *, mesh, sample_axis, chunk_size):
     """Chunk reference states within their work partition, preserving tensor layout."""
-    layout = (
-        None if sample_axis is None else NamedSharding(mesh, PartitionSpec(sample_axis))
-    )
+    layout = None if sample_axis is None else NamedSharding(mesh, PartitionSpec(sample_axis))
     return apply_batched(apply, variables, states, chunk_size=chunk_size, layout=layout)
 
 
@@ -115,13 +113,16 @@ def sharded_operator_term_values(
         chunk_size=operator_streaming_chunk_size,
     )
 
+    shared = NamedSharding(plan.mesh, PartitionSpec())
+    operators = tuple(place_operator(t.operator, shared) for t in terms)
+    variables, coefficients = place_operands(
+        (variables, tuple(t.coefficient for t in terms)), shared
+    )
     work_states = _place_states(states, plan)
     if any(not bool(getattr(term.operator, "is_diagonal", False)) for term in terms):
         logpsi_states = work_states
         if plan.uses_sample_axis and (
-            has_tensor_workers(plan.mesh)
-            or chunk_size is None
-            or len(states) <= chunk_size
+            has_tensor_workers(plan.mesh) or chunk_size is None or len(states) <= chunk_size
         ):
             logpsi_states = place_sample_batch(states)
         logpsi = _operator_reference_logs(
@@ -134,7 +135,7 @@ def sharded_operator_term_values(
         )
         common_dtype = jnp.result_type(common_dtype, logpsi.dtype)
     else:
-        logpsi = jnp.zeros((states.shape[0],), dtype=common_dtype)
+        logpsi = jnp.zeros((states.shape[0],), dtype=common_dtype, device=shared)
     logpsi = _place_logpsi(logpsi.astype(common_dtype), plan)
     tensor = has_tensor_workers(plan.mesh)
     evaluate = tensor_term_values if tensor else _mapped_term_values
@@ -143,8 +144,8 @@ def sharded_operator_term_values(
         variables,
         work_states,
         logpsi,
-        tuple(term.operator for term in terms),
-        tuple(term.coefficient for term in terms),
+        operators,
+        coefficients,
         mesh=plan.mesh,
         operator_axis=plan.operator_axis,
         sample_axis=plan.sample_axis if plan.uses_sample_axis else None,
@@ -258,12 +259,14 @@ def _scheduled_operator_term_indices(
 
 def _place_term_indices(plan: DistributedPlan) -> jax.Array:
     sharding = NamedSharding(plan.mesh, PartitionSpec(plan.operator_axis))
+    if getattr(plan.term_indices, "sharding", None) == sharding:
+        return plan.term_indices
     return place_global_array(plan.term_indices, sharding)
 
 
 def _place_states(states: jax.Array, plan: DistributedPlan) -> jax.Array:
     if not plan.uses_sample_axis:
-        return states
+        return place_operands(states, NamedSharding(plan.mesh, PartitionSpec()))
     assert plan.sample_axis is not None
     sharding = NamedSharding(plan.mesh, PartitionSpec(plan.sample_axis, None))
     return place_global_array(states, sharding)
@@ -308,9 +311,7 @@ def _operator_term_branch(
                 mels,
                 chunk_size=model_chunk_size,
             )
-            ratios = jnp.exp(
-                jnp.where(mels != 0, logpsi_connected - logpsi[:, None], 0)
-            )
+            ratios = jnp.exp(jnp.where(mels != 0, logpsi_connected - logpsi[:, None], 0))
             contrib_dtype = jnp.result_type(mels, ratios)
             contrib = jnp.where(
                 mels != 0,

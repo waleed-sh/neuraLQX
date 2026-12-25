@@ -24,8 +24,59 @@ import jax.numpy as jnp
 import optax
 
 import jax
+from neuralqx.jax.sharding.arrays import place_global_array
+from neuralqx.jax.sharding.placement import place_operands
+from neuralqx.jax.sharding.placement import place_shared
 from neuralqx.optimizer import identity_preconditioner
 from neuralqx.profile._instrumentation import instrument
+
+
+def place_optimizer_state(state, history):
+    """Keep parameter-shaped optimizer slots on their owners and share counters.
+
+    Match complete parameter subtrees, including their structure and every
+    shape. A factored accumulator need not have the shape of any parameter.
+    Never call a user-supplied optimizer initializer a second time.
+    """
+    layout = getattr(state, "_replica_layout", None) or getattr(state, "_operator_layout", None)
+    if layout is None:
+        return history
+    if getattr(state, "_operator_layout", None) is not None:
+        return place_operands(history, layout)
+    parameters, tree = jax.tree.flatten(state.parameters)
+    if not any(
+        isinstance(p, jax.Array)
+        and not isinstance(p, jax.core.Tracer)
+        and not p.sharding.is_fully_replicated
+        for p in parameters
+    ):
+        return place_shared(history, layout)
+
+    slots, structure = jax.tree.flatten(history)
+
+    def align(node, start):
+        if node == tree:
+            values = slots[start : start + node.num_leaves]
+            if all(
+                hasattr(v, "shape") and v.shape == getattr(p, "shape", None)
+                for v, p in zip(values, parameters, strict=True)
+            ):
+                for i, (v, p) in enumerate(zip(values, parameters, strict=True), start):
+                    if (
+                        isinstance(p, jax.Array)
+                        and not isinstance(p, jax.core.Tracer)
+                        and not p.sharding.is_fully_replicated
+                        and not isinstance(v, jax.core.Tracer)
+                        and getattr(v, "sharding", None) != p.sharding
+                    ):
+                        slots[i] = place_global_array(jnp.asarray(v), p.sharding)
+                return
+        for child in node.children():
+            align(child, start)
+            start += child.num_leaves
+
+    align(structure, 0)
+    return place_shared(structure.unflatten(slots), layout)
 
 
 @instrument("optimizer.cast_update", detail="developer", category="neuralqx.optimizer")
@@ -50,8 +101,12 @@ def apply_optax_update(
     optimizer_state: Any,
     parameters: Any,
     gradient: Any,
+    *,
+    worker_layout=None,
 ) -> tuple[Any, Any]:
     """Apply one Optax-style update and return ``(new_state, new_parameters)``."""
+    if worker_layout is not None:
+        parameters, gradient = place_operands((parameters, gradient), worker_layout)
     return _apply_optax_update(optimizer.update, optimizer_state, parameters, gradient)
 
 

@@ -22,8 +22,10 @@ import numpy as np
 import jax
 from neuralqx.jax.random import as_prng_key
 from neuralqx.jax.sharding import sample_batch_sharding
+from neuralqx.jax.sharding import sample_mesh
 from neuralqx.jax.sharding import sample_partition_count
 from neuralqx.jax.sharding.arrays import place_global_array
+from neuralqx.jax.sharding.placement import place_shared
 from neuralqx.utils.errors import NeuralqxValueError
 from neuralqx.utils.frameworks import FrameworkApply
 from neuralqx.utils.frameworks import static_training_kwargs
@@ -283,7 +285,16 @@ def _array_template(item, sharding):
 def _restore_template(state, manifest, sampler_mode):
     description = _state_description(manifest)
     leaves = {item["path"]: item for item in manifest["metadata"]["tree"]["leaves"]}
-    replica = replicated_sharding()
+    # Restored scalar controls and keys take part in the next sampling step.
+    # Replicating them on the sample mesh preserves its tensor and operator axes.
+    mesh = sample_mesh()
+    replica = state._replica_layout or (
+        replicated_sharding()
+        if mesh is None
+        else jax.sharding.NamedSharding(mesh, jax.sharding.PartitionSpec())
+    )
+    if state._operator_layout is not None:
+        replica = jax.sharding.SingleDeviceSharding(state._operator_layout.mesh.devices.flat[0])
     payload = {
         "variables": state.variables,
         "sampler_key": _array_template(leaves["['sampler_key']"], replica),
@@ -358,7 +369,7 @@ def _restore_template(state, manifest, sampler_mode):
             for name in ("log_density", "exponent_score", "exponent"):
                 item = leaves[f"['importance']['measure']['{name}']"]
                 placement = replica
-                if name != "exponent":
+                if name != "exponent" and isinstance(payload["samples"].sharding, jax.sharding.NamedSharding):
                     layout = payload["samples"].sharding
                     placement = jax.sharding.NamedSharding(
                         layout.mesh,
@@ -516,7 +527,7 @@ def load_variational_state(
         from neuralqx.sampler.importance import SamplingMeasure
         from neuralqx.sampler.importance.measure import TemperedApply
 
-        variables = payload["variables"]
+        variables = state._place_variables(payload["variables"])
         parameters, model_state = state.framework.split_variables(variables)
         apply_kernel = FrameworkApply(
             state.framework, static_training_kwargs(settings["training_kwargs"])
@@ -569,9 +580,14 @@ def load_variational_state(
                     raw, impl=str(jax.random.key_impl(importance_key))
                 )
             config = getattr(state.sampler, "importance_sampling", None)
-            importance_exponent = jax.numpy.asarray(
-                2.0 if config is None else config.exponent
+            importance_exponent = place_shared(
+                state.machine_pow if config is None else jax.numpy.asarray(
+                    config.exponent, dtype=jax.numpy.result_type(float)
+                ),
+                state._replica_layout,
             )
+            if state.importance_sampling_enabled:
+                importance_key = place_shared(importance_key, state._replica_layout)
             function = apply_kernel if config is None else sampling_apply
             inputs = variables if config is None else (variables, importance_exponent)
             sampler_state = state.sampler.reset(function, inputs, key=sampler_key)

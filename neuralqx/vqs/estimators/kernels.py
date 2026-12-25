@@ -26,6 +26,9 @@ import jax
 from neuralqx.config import config
 from neuralqx.jax.sharding.operators.dispatch import sharded_operator_term_values
 from neuralqx.jax.sharding.operators.tensor_values import has_tensor_workers
+from neuralqx.jax.sharding.placement import place_operands
+from neuralqx.jax.sharding.placement import place_operator
+from neuralqx.jax.sharding.placement import replica_layout
 from neuralqx.jax.streaming import apply_batched
 from neuralqx.jax.streaming import apply_connected
 from neuralqx.jax.streaming.connections import padded_log_values
@@ -75,9 +78,7 @@ def local_values_from_connections(
         raise NeuralqxValueError("Connected-state batch and sample batch disagree.")
 
     with jax.named_scope("model.reference"):
-        logpsi = apply_batched(
-            apply_variables, variables, samples_2d, chunk_size=chunk_size
-        )
+        logpsi = apply_batched(apply_variables, variables, samples_2d, chunk_size=chunk_size)
     with jax.named_scope("model.connected"):
         logpsi_connected = padded_log_values(
             apply_variables,
@@ -114,9 +115,7 @@ def compact_connections(
     capacity = 1 << (max(count, 1) - 1).bit_length()
     if capacity >= mel.size:
         return None
-    return _materialize_connections(
-        jnp.asarray(x_primes), mel, count, capacity=capacity
-    )
+    return _materialize_connections(jnp.asarray(x_primes), mel, count, capacity=capacity)
 
 
 @partial(jax.jit, static_argnames=("capacity",))
@@ -247,12 +246,7 @@ def local_values_from_operator_term_buckets(
     """Compute local values for same-size term buckets sharing base log-amplitudes."""
     if layout is None:
         return _evaluate_term_buckets(
-            apply_variables,
-            variables,
-            samples_2d,
-            x_primes_buckets,
-            mels_buckets,
-            chunk_size,
+            apply_variables, variables, samples_2d, x_primes_buckets, mels_buckets, chunk_size
         )
 
     from jax.sharding import PartitionSpec as P
@@ -385,18 +379,14 @@ def _can_fuse_terms(terms, samples, operator_sharding):
         cls = type(term.operator)
         if (
             cls.get_conn_padded is not ComputationalOperator.get_conn_padded
-            or cls._get_conn_padded_direct
-            is not ComputationalOperator._get_conn_padded_direct
+            or cls._get_conn_padded_direct is not ComputationalOperator._get_conn_padded_direct
         ):
             return False
         for leaf in jax.tree.leaves((term.operator, term.coefficient)):
             if isinstance(leaf, jax.core.Tracer) or (
                 isinstance(leaf, jax.Array)
                 and leaf.committed
-                and (
-                    not leaf.sharding.is_fully_replicated
-                    or leaf.devices() != samples.devices()
-                )
+                and (not leaf.sharding.is_fully_replicated or leaf.devices() != samples.devices())
             ):
                 return False
     return True
@@ -404,13 +394,7 @@ def _can_fuse_terms(terms, samples, operator_sharding):
 
 @partial(
     jax.jit,
-    static_argnames=(
-        "apply_variables",
-        "layout",
-        "chunk_size",
-        "stream",
-        "connection_chunk",
-    ),
+    static_argnames=("apply_variables", "layout", "chunk_size", "stream", "connection_chunk"),
 )
 def _compiled_term_values(
     apply_variables,
@@ -471,12 +455,8 @@ def discrete_operator_terms_local_values(
     flat, sample_shape = flatten_samples(samples, terms[0].operator.hilbert.size)
     device_total = None
     fallback_terms = []
-    computational_terms = tuple(
-        term for term in terms if is_computational_operator(term.operator)
-    )
-    generic_terms = tuple(
-        term for term in terms if not is_computational_operator(term.operator)
-    )
+    computational_terms = tuple(term for term in terms if is_computational_operator(term.operator))
+    generic_terms = tuple(term for term in terms if not is_computational_operator(term.operator))
     term_positions = {id(term): index for index, term in enumerate(terms)}
     if computational_terms:
         device_values = sharded_operator_term_values(
@@ -488,9 +468,7 @@ def discrete_operator_terms_local_values(
             enabled=operator_sharding,
             operator_streaming=operator_streaming,
             operator_streaming_chunk_size=operator_streaming_chunk_size,
-            profile_indices=tuple(
-                term_positions[id(term)] for term in computational_terms
-            ),
+            profile_indices=tuple(term_positions[id(term)] for term in computational_terms),
         )
         if (
             device_values is None
@@ -503,15 +481,19 @@ def discrete_operator_terms_local_values(
                 network_sharding_enabled() and flat.sharding.is_fully_replicated
             ):
                 stream, connection_chunk = resolve_streaming_policy(
-                    use_streaming=operator_streaming,
-                    chunk_size=operator_streaming_chunk_size,
+                    use_streaming=operator_streaming, chunk_size=operator_streaming_chunk_size
+                )
+                shared = replica_layout()
+                operators = tuple(place_operator(t.operator, shared) for t in computational_terms)
+                coefficients = place_operands(
+                    tuple(term.coefficient for term in computational_terms), shared
                 )
                 device_values = _compiled_term_values(
                     apply_variables,
                     variables,
                     flat,
-                    tuple(term.operator for term in computational_terms),
-                    tuple(term.coefficient for term in computational_terms),
+                    operators,
+                    coefficients,
                     layout=layout,
                     chunk_size=chunk_size,
                     stream=stream,
@@ -562,9 +544,7 @@ def discrete_operator_local_values(
         operator_streaming=operator_streaming,
         operator_streaming_chunk_size=operator_streaming_chunk_size,
     )
-    layout = model_work_layout(
-        flat, variables if layout_variables is None else layout_variables
-    )
+    layout = model_work_layout(flat, variables if layout_variables is None else layout_variables)
     if layout is not None:
         values = _sharded_local_values_from_connections(
             apply_variables,
@@ -637,9 +617,21 @@ def prepare_discrete_connections(
     )
     if packed is not None:
         return packed
+    # A fallback consumer with one local batch cannot use a second mesh
+    # introduced by the public streaming API. The distributed term planner
+    # has already had the opportunity to split independent operators.
+    local = (
+        jax.device_count() > 1
+        and not isinstance(flat, jax.core.Tracer)
+        and isinstance(flat, jax.Array)
+        and isinstance(flat.sharding, jax.sharding.SingleDeviceSharding)
+        and isinstance(operator, ComputationalOperator)
+        and type(operator).get_conn_padded is ComputationalOperator.get_conn_padded
+    )
     return _prepare_local_connections(
         operator,
         flat,
+        local=local,
         operator_streaming=operator_streaming,
         operator_streaming_chunk_size=operator_streaming_chunk_size,
     )

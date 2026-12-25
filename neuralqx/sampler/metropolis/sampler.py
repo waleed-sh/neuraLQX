@@ -30,6 +30,9 @@ from neuralqx.hilbert.su2 import SU2GaugeInvariantHilbert
 from neuralqx.hilbert.u1 import U1GaugeInvariantHilbert
 from neuralqx.jax.sharding import place_sample_batch
 from neuralqx.jax.sharding import sample_mesh
+from neuralqx.jax.sharding.placement import model_layout
+from neuralqx.jax.sharding.placement import place_operands
+from neuralqx.jax.sharding.placement import place_shared
 from neuralqx.profile._instrumentation import instrument
 from neuralqx.sampler._samples import n_batches as resolve_n_batches
 from neuralqx.sampler._samples import n_chains_per_device as resolve_n_chains_per_device
@@ -151,6 +154,11 @@ class MetropolisSampler(AbstractSampler):
         object.__setattr__(self, "sweep_size", sweep_size)
         object.__setattr__(self, "n_chains", n_chains)
         object.__setattr__(self, "n_chains_per_device", n_chains_per_device)
+        # Direct sampler users do not necessarily construct a VariationalState.
+        layout = model_layout()
+        if layout is not None:
+            object.__setattr__(self, "machine_pow", place_shared(self.machine_pow, layout))
+            object.__setattr__(self, "rule", place_shared(self.rule, layout))
 
     def replace(self, **updates: Any) -> MetropolisSampler:
         """Copy the sampler, accepting either chain-count convention."""
@@ -178,6 +186,8 @@ class MetropolisSampler(AbstractSampler):
         parameters: Any,
         key: jax.Array,
     ) -> MetropolisSamplerState:
+        if jax.device_count() > 1:
+            parameters = place_operands(parameters, model_layout())
         if use_sample_shard_map(self):
             return self._init_state_sharded(apply_fn, parameters, key)
         return self._init_state_local(apply_fn, parameters, key)
@@ -236,9 +246,7 @@ class MetropolisSampler(AbstractSampler):
             # A completed chain returns a replicated count. Start with that
             # placement so the first and all later resets share a signature.
             n_steps=jnp.zeros(
-                (),
-                dtype=jnp.int32,
-                device=NamedSharding(sample_mesh(), PartitionSpec()),
+                (), dtype=jnp.int32, device=NamedSharding(sample_mesh(), PartitionSpec())
             ),
             n_accepted_per_chain=accepted,
         )
@@ -254,6 +262,8 @@ class MetropolisSampler(AbstractSampler):
         parameters: Any,
         state: AbstractSamplerState,
     ) -> MetropolisSamplerState:
+        if jax.device_count() > 1:
+            parameters = place_operands(parameters, model_layout())
         if use_sample_shard_map(self):
             return reset_sharded(
                 self,
@@ -299,11 +309,14 @@ class MetropolisSampler(AbstractSampler):
         state: MetropolisSamplerState,
     ) -> tuple[MetropolisSamplerState, tuple[jax.Array, jax.Array]]:
         """Sample one stored chain point after ``sweep_size`` proposals."""
+        if jax.device_count() > 1:
+            parameters = place_operands(parameters, model_layout())
         if use_sample_shard_map(self):
             (samples, logs), following = sample_chain_sharded(
                 self, apply_fn, parameters, state, chain_length=1
             )
-            return following, (samples[:, 0], logs[:, 0])
+            # A static squeeze avoids materialising an index on a single device.
+            return following, (samples.squeeze(1), logs.squeeze(1))
         return self._sample_next(apply_fn, parameters, state)
 
     def _sample_next(
@@ -328,6 +341,8 @@ class MetropolisSampler(AbstractSampler):
         return_log_probabilities: bool = False,
         discard: int = 0,
     ):
+        if jax.device_count() > 1:
+            parameters = place_operands(parameters, model_layout())
         if use_sample_shard_map(self):
             (samples, log_probabilities), state = sample_chain_sharded(
                 self,
@@ -352,12 +367,7 @@ class MetropolisSampler(AbstractSampler):
 
     @partial(
         jax.jit,
-        static_argnames=(
-            "apply_fn",
-            "chain_length",
-            "return_log_probabilities",
-            "discard",
-        ),
+        static_argnames=("apply_fn", "chain_length", "return_log_probabilities", "discard"),
     )
     def _sample_chain_local(
         self,

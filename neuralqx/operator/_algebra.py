@@ -36,6 +36,9 @@ def is_scalar_like(value: Any) -> bool:
 
 def is_known_real_scalar(value: Any) -> bool:
     """Return ``True`` only when a scalar is concretely known to be real."""
+    if isinstance(value, jax.Array) and not isinstance(value, jax.core.Tracer):
+        if value.ndim == 0 and value.dtype.kind in "biuf":
+            return True
     try:
         array = np.asarray(value)
     except Exception:

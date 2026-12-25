@@ -26,6 +26,8 @@ import jax.numpy as jnp
 import jax
 from neuralqx.jax.sharding import place_connected_outputs
 from neuralqx.jax.sharding.connected import place_operator_batch
+from neuralqx.jax.sharding.placement import place_operator
+from neuralqx.jax.sharding.placement import replicas_for
 from neuralqx.jax.vectorization import vmap_connected_kernel
 from neuralqx.operator._algebra import is_scalar_like
 from neuralqx.operator._algebra import is_zero_scalar_like
@@ -198,14 +200,16 @@ class ComputationalOperator(DiscreteOperator):
         if stream:
             flat = place_operator_batch(flat)
 
+        operator = place_operator(self, replicas_for(flat)) if jax.device_count() > 1 else self
+
         if stream:
             x_primes, mels = streamed_connected_components(
-                self,
+                operator,
                 flat,
                 chunk_size=resolved_chunk_size,
             )
         else:
-            x_primes, mels = self._get_conn_padded_direct(flat)
+            x_primes, mels = operator._get_conn_padded_direct(flat)
 
         _validate_connected_shapes(
             self,

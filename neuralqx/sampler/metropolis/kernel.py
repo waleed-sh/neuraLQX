@@ -179,9 +179,7 @@ def sample_chain(
 ) -> tuple[MetropolisSamplerState, tuple[jax.Array, jax.Array]]:
     """Find support, then retain one point from each sweep."""
     state = ensure_finite_support(sampler, apply_fn, parameters, state)
-    return scan_chain(
-        sampler, apply_fn, parameters, state, chain_length, discard=discard
-    )
+    return scan_chain(sampler, apply_fn, parameters, state, chain_length, discard=discard)
 
 
 def scan_chain(sampler, apply_fn, parameters, state, chain_length, *, discard=0):

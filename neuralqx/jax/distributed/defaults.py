@@ -17,7 +17,11 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
+
 import jax
+from jax.sharding import NamedSharding
+from jax.sharding import PartitionSpec as P
 from neuralqx.config import config
 from neuralqx.jax.mesh import create_device_mesh
 from neuralqx.jax.mesh import logical_axis_name
@@ -33,6 +37,18 @@ from neuralqx.utils.typing import DistributionRequest
 from .coordinator import DistributedCoordinator
 from .coordinator import distributed_planner
 from .scheduling import schedule_balanced_slots
+
+
+@lru_cache(maxsize=128)
+def _worker_slots(costs, mesh, axis):
+    """Keep the default immutable schedule on its workers across VMC steps."""
+    from neuralqx.jax.sharding.arrays import place_global_array
+
+    # Planning may run under a surrounding jit. Only physical layout and
+    # Python integer costs determine the slots, never an operator's values.
+    with jax.ensure_compile_time_eval():
+        slots = schedule_balanced_slots(costs, int(mesh.shape[axis]))
+        return place_global_array(slots, NamedSharding(mesh, P(axis)))
 
 
 @distributed_planner(DistributedPhase.SAMPLING)
@@ -153,10 +169,7 @@ def _operator_local_values_plan(
         mesh=plan.mesh,
         axis_names=plan.axis_names,
         axis_partitions=plan.axis_partitions,
-        term_indices=schedule_balanced_slots(
-            workload.operator_costs,
-            operator_partitions,
-        ),
+        term_indices=_worker_slots(workload.operator_costs, plan.mesh, plan.operator_axis),
     )
 
 
@@ -262,7 +275,7 @@ def _tensor_operator_plan(workload):
             (DistributedAxis.OPERATORS, op_count),
             (DistributedAxis.TENSOR, int(mesh.shape[tensor])),
         ),
-        term_indices=schedule_balanced_slots(workload.operator_costs, op_count),
+        term_indices=_worker_slots(workload.operator_costs, mesh, operator),
         batch_axes=(sample,) if use_samples else (),
     )
 

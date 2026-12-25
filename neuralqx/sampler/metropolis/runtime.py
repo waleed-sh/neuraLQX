@@ -153,17 +153,13 @@ def initialize_sharded_rule_state(sampler, apply_fn, parameters, key):
 
 
 def _place_rule_state(state, rule_state, mesh):
-    if rule_state is None or jax.tree.structure(rule_state) != jax.tree.structure(
-        state.rule_state
-    ):
+    if rule_state is None or jax.tree.structure(rule_state) != jax.tree.structure(state.rule_state):
         return rule_state
     # A reset can fill a buffer with a constant. Preserve both the independent
     # chains and any tensor-partitioned features inside each chain's buffer.
     return jax.tree.map(
         lambda spec, value: (
-            jax.lax.with_sharding_constraint(value, NamedSharding(mesh, spec))
-            if spec
-            else value
+            jax.lax.with_sharding_constraint(value, NamedSharding(mesh, spec)) if spec else value
         ),
         state.rule_state_partition_specs(),
         rule_state,
@@ -377,13 +373,7 @@ def sample_chain_sharded(
 
 @partial(
     jax.jit,
-    static_argnames=(
-        "apply_fn",
-        "chain_length",
-        "mesh",
-        "discard",
-        "return_log_probabilities",
-    ),
+    static_argnames=("apply_fn", "chain_length", "mesh", "discard", "return_log_probabilities"),
 )
 def _sample_chain_sharded_generic(
     sampler: Any,
@@ -409,9 +399,7 @@ def _sample_chain_sharded_generic(
             n_steps=n_steps,
             n_accepted_per_chain=accepted,
         )
-        local_state = repair_finite_support(
-            local_sampler, apply_fn, params, local_state
-        )
+        local_state = repair_finite_support(local_sampler, apply_fn, params, local_state)
         supported = jnp.all(jnp.isfinite(local_state.log_prob))[None]
         new_state, (samples, log_probabilities) = scan_chain(
             local_sampler,
@@ -490,13 +478,7 @@ def _sample_chain_sharded_generic(
 
 @partial(
     jax.jit,
-    static_argnames=(
-        "apply_fn",
-        "chain_length",
-        "mesh",
-        "discard",
-        "return_log_probabilities",
-    ),
+    static_argnames=("apply_fn", "chain_length", "mesh", "discard", "return_log_probabilities"),
 )
 def _sample_chain_sharded_exchange(
     sampler: Any,
@@ -541,9 +523,7 @@ def _sample_chain_sharded_exchange(
             n_steps=n_steps,
             n_accepted_per_chain=accepted,
         )
-        local_state = repair_finite_support(
-            local_sampler, apply_fn, params, local_state
-        )
+        local_state = repair_finite_support(local_sampler, apply_fn, params, local_state)
         supported = jnp.all(jnp.isfinite(local_state.log_prob))[None]
         new_state, (samples, log_probabilities) = scan_chain(
             local_sampler,

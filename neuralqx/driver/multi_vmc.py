@@ -39,6 +39,7 @@ from neuralqx.vqs.estimators.utils import validate_operator_hilbert
 from .base import AbstractVariationalDriver
 from .optim import apply_optax_update
 from .optim import cast_gradient_like_parameters
+from .optim import place_optimizer_state
 from .optim import resolve_preconditioner
 
 
@@ -85,6 +86,18 @@ class MultiVMCDriver(AbstractVariationalDriver):
         self._last_energies: list[Any] = []
 
         self._last_overlaps: dict[tuple[int, int], Any] = {}
+
+    @property
+    def optimizer_states(self):
+        """Optimizer histories in variational state order."""
+        return self._optimizer_states
+
+    @optimizer_states.setter
+    def optimizer_states(self, values):
+        self._optimizer_states = [
+            place_optimizer_state(state, value)
+            for state, value in zip(self.states, values, strict=True)
+        ]
 
     @property
     def states(self) -> tuple[Any, ...]:
@@ -166,6 +179,7 @@ class MultiVMCDriver(AbstractVariationalDriver):
                     self.optimizer_states[idx],
                     state.parameters,
                     state_update,
+                    worker_layout=getattr(state, "_operator_layout", None),
                 )
             new_optimizer_states.append(opt_state)
             new_parameters.append(parameters)
@@ -173,7 +187,7 @@ class MultiVMCDriver(AbstractVariationalDriver):
         # before committing the parameters and momentum histories together.
         for state, parameters in zip(self.states, new_parameters, strict=True):
             state.parameters = parameters
-        self.optimizer_states = new_optimizer_states
+        self._optimizer_states = new_optimizer_states
 
     def estimate(self, observables: dict[str, Any] | None = None) -> dict[str, Any]:
         """Estimate each named observable with a separate region for every state."""
@@ -339,15 +353,11 @@ def _fidelity_expect_and_grad_joint_kernel(
 
     def logpsi_i(params: Any, states: Any) -> jax.Array:
         variables = merge_i(params, model_state_i)
-        return apply_batched(
-            apply_i, variables, states, chunk_size=chunk_size_i, layout=layout
-        )
+        return apply_batched(apply_i, variables, states, chunk_size=chunk_size_i, layout=layout)
 
     def logpsi_j(params: Any, states: Any) -> jax.Array:
         variables = merge_j(params, model_state_j)
-        return apply_batched(
-            apply_j, variables, states, chunk_size=chunk_size_j, layout=layout
-        )
+        return apply_batched(apply_j, variables, states, chunk_size=chunk_size_j, layout=layout)
 
     def objective_for_params(params: Any):
         li_x = logpsi_i(params["i"], flat_i)
@@ -394,13 +404,11 @@ def _fidelity_expect_and_grad_joint_kernel(
             # There is no single time axis through several independent
             # groups. Only use the moments here and estimate the uncertainty
             # from the independent group sums, including the shorter tail.
-            stats = WeightedLocalEstimators(numerator, denominator).to_stats(
-                method="iid"
-            )
+            stats = WeightedLocalEstimators(numerator, denominator).to_stats(method="iid")
             centered = numerator - stats.mean * denominator
             whole = centered[:-tail].reshape((groups, group_size)).sum(axis=1)
             # Weight each independent group's influence by its actual draw count.
-            error = jnp.sqrt(jnp.sum(whole**2) + centered[-tail:].sum() ** 2)
+            error = jnp.sqrt(jnp.sum(whole**2) + centered[-tail:].sum()**2)
             error = error / denominator.sum()
             variance = stats.variance
             tau = jnp.where(

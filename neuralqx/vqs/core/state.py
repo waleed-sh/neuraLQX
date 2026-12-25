@@ -21,10 +21,17 @@ from math import isfinite
 from typing import Any
 
 import jax.numpy as jnp
+import numpy as np
 
 import jax
 from neuralqx.hilbert import DiscreteHilbertSpace
 from neuralqx.jax.random import as_prng_key
+from neuralqx.jax.sharding import place_sample_batch
+from neuralqx.jax.sharding.placement import local_model_view
+from neuralqx.jax.sharding.placement import model_layout
+from neuralqx.jax.sharding.placement import place_operands
+from neuralqx.jax.sharding.placement import place_shared
+from neuralqx.jax.sharding.placement import replica_layout
 from neuralqx.jax.tensor_parallel import network_sharding_enabled
 from neuralqx.jax.tree import tree_size
 from neuralqx.profile._instrumentation import enabled as profiling_enabled
@@ -182,7 +189,9 @@ class VariationalState(AbstractVariationalState):
         elif hilbert is not None and sampler.hilbert != hilbert:
             raise NeuralqxValueError("sampler.hilbert and hilbert disagree.")
 
-        self._sampler = sampler
+        self._replica_layout = model_layout()
+        self._operator_layout = replica_layout() if self._replica_layout is None else None
+        self._sampler = place_shared(sampler, self._replica_layout)
 
         # Choosing the covariance identity is a Python dispatch decision.
         # Read the immutable, dtype-normalized exponent once at setup. A
@@ -251,7 +260,7 @@ class VariationalState(AbstractVariationalState):
             )
         self._parameters_structure = None
 
-        self._variables = framework.place_variables(variables)
+        self._variables = self._place_variables(variables)
 
         self._parameters, self._model_state = framework.split_variables(self._variables)
 
@@ -277,6 +286,13 @@ class VariationalState(AbstractVariationalState):
         self._initialize_importance()
         if not _defer_sampler_initialization:
             self.reset()
+
+    def _place_variables(self, variables):
+        """Apply framework layouts before filling in unplaced model collections."""
+        variables = self.framework.place_variables(variables)
+        if self._operator_layout is not None:
+            return local_model_view(variables, self._operator_layout)
+        return place_shared(variables, self._replica_layout)
 
     def transfer_weights(
         self,
@@ -483,9 +499,7 @@ class VariationalState(AbstractVariationalState):
         To restore into an existing model with chosen parameter shardings, call
         that state's :meth:`load` instead.
         """
-        from neuralqx.utils.io.serialization.variational import (
-            variational_state_from_file,
-        )
+        from neuralqx.utils.io.serialization.variational import variational_state_from_file
 
         return variational_state_from_file(
             cls,
@@ -685,7 +699,7 @@ class VariationalState(AbstractVariationalState):
             raise NeuralqxValueError(
                 "New parameters do not match the original pytree structure."
             )
-        variables = self.framework.place_variables(
+        variables = self._place_variables(
             self.framework.merge_variables(value, self.model_state)
         )
         value, model_state = self.framework.split_variables(variables)
@@ -708,7 +722,7 @@ class VariationalState(AbstractVariationalState):
     @model_state.setter
     def model_state(self, value: Any) -> None:
         """Replace non-trainable collections and invalidate sampling caches."""
-        variables = self.framework.place_variables(
+        variables = self._place_variables(
             self.framework.merge_variables(self.parameters, value)
         )
         self._parameters, self._model_state = self.framework.split_variables(variables)
@@ -727,7 +741,7 @@ class VariationalState(AbstractVariationalState):
     @variables.setter
     def variables(self, value: Any) -> None:
         """Replace all variables while preserving the parameter tree structure."""
-        value = self.framework.place_variables(value)
+        value = self._place_variables(value)
         parameters, model_state = self.framework.split_variables(value)
         structure = jax.tree_util.tree_structure(parameters)
         if (
@@ -773,8 +787,19 @@ class VariationalState(AbstractVariationalState):
             raise NeuralqxValueError(
                 "Samples have the wrong trailing Hilbert dimension."
             )
-        self._samples = arr
+        self._samples = self._place_batch(arr, has_rows=arr.ndim > 1)
         self._sample_measure = None
+
+    def _place_batch(self, array, *, has_rows=True):
+        """Split external rows when possible, keeping indivisible batches intact."""
+        if self._replica_layout is None or isinstance(array, jax.core.Tracer):
+            return array
+        array = jnp.asarray(array)
+        if array.committed:
+            return array
+        if has_rows:
+            array = place_sample_batch(array)
+        return place_shared(array, self._replica_layout)
 
     @property
     def n_parameters(self) -> int:
@@ -805,6 +830,11 @@ class VariationalState(AbstractVariationalState):
             directly without reshaping or chunking the input. It does not
             replace the state's variables or invalidate samples.
         """
+        if self._replica_layout is not None:
+            if variables is not self.variables:
+                variables = place_operands(variables, self._replica_layout)
+            if isinstance(states, (jax.Array, np.ndarray)):
+                states = self._place_batch(states, has_rows=states.ndim > 1)
         return self.apply_variables_kernel(variables, states)
 
     def apply(self, states: Any, *, mutable: Any | None = None) -> Any:
@@ -860,7 +890,7 @@ class VariationalState(AbstractVariationalState):
         values = evaluate_log_values(
             self.apply_variables_kernel,
             self.variables,
-            flat,
+            self._place_batch(flat),
             chunk_size=self.chunk_size if chunk_size is None else chunk_size,
         )
         return restore_log_values(values, state_shape)
@@ -897,7 +927,7 @@ class VariationalState(AbstractVariationalState):
         log_values = evaluate_log_values(
             self.apply_variables_kernel,
             self.variables,
-            states,
+            self._place_batch(states),
             chunk_size=self.chunk_size if chunk_size is None else chunk_size,
         )
         return amplitudes_from_log_values(log_values, normalize=bool(normalize))
@@ -1046,12 +1076,7 @@ class VariationalState(AbstractVariationalState):
 
         if "samples" in kwargs:
             raise NeuralqxValueError("expect_to_precision requires fresh samples.")
-        if not (
-            isfinite(atol)
-            and isfinite(rtol)
-            and min(atol, rtol) >= 0
-            and max(atol, rtol) > 0
-        ):
+        if not (isfinite(atol) and isfinite(rtol) and min(atol, rtol) >= 0 and max(atol, rtol) > 0):
             raise NeuralqxValueError(
                 "atol and rtol must be finite and nonnegative, with one positive."
             )
@@ -1061,18 +1086,13 @@ class VariationalState(AbstractVariationalState):
             ("max_lag", 511 if max_lag is None else max_lag, 1),
         ):
             if isinstance(value, bool) or not isinstance(value, int) or value < lower:
-                raise NeuralqxValueError(
-                    f"{name} must be an integer of at least {lower}."
-                )
+                raise NeuralqxValueError(f"{name} must be an integer of at least {lower}.")
         validate_operator_hilbert(self, operator)
         if (
             self.importance_sampling_enabled
             or contains_residual(operator)
             or needs_nodal_residual(self, operator)
-            or any(
-                isinstance(t.operator, PenaltyCost)
-                for t in linear_operator_terms(operator)
-            )
+            or any(isinstance(t.operator, PenaltyCost) for t in linear_operator_terms(operator))
         ):
             # A mean of batch ratios or nonlinear costs is generally biased.
             raise NeuralqxNotImplementedError(
@@ -1200,6 +1220,8 @@ class VariationalState(AbstractVariationalState):
             raise NeuralqxValueError(
                 "The sampling density must be finite on every supplied sample."
             )
+        values = self._place_batch(values)
+        density = self._place_batch(density)
         self._samples = values
         self._importance_weight_cache = None
         self._sample_measure = SamplingMeasure(
@@ -1216,6 +1238,9 @@ class VariationalState(AbstractVariationalState):
             self.machine_pow
             if config is None
             else jnp.asarray(config.exponent, dtype=jnp.result_type(float))
+        )
+        self._importance_exponent = place_shared(
+            self._importance_exponent, self._replica_layout
         )
         self._sample_measure = None
         self._importance_weight_cache = None
@@ -1235,13 +1260,16 @@ class VariationalState(AbstractVariationalState):
             self._importance_key = jax.random.wrap_key_data(
                 raw, impl=str(jax.random.key_impl(self._importance_key))
             )
+        if self.importance_sampling_enabled:
+            self._importance_key = place_shared(self._importance_key, self._replica_layout)
         self._sampling_apply = TemperedApply(self.apply_variables_kernel)
         self._blur_operators = None
         if getattr(self.sampler, "operator_blur", None) is not None:
             from neuralqx.sampler.importance.blur import blur_operators
 
-            self._blur_operators = blur_operators(
-                getattr(self.sampler, "operator_blur", None), self.hilbert
+            self._blur_operators = place_operands(
+                blur_operators(self.sampler.operator_blur, self.hilbert),
+                self._replica_layout,
             )
 
     @instrument(

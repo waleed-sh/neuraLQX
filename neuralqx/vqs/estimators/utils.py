@@ -32,6 +32,19 @@ from neuralqx.utils.errors import NeuralqxValueError
 from neuralqx.vqs.estimators.operators import OperatorTerm
 
 
+def estimator_samples(state, samples):
+    """Keep cached batches intact and place externally supplied configurations."""
+    if samples is None:
+        return state.samples
+    if (
+        samples is getattr(state, "_samples", None)
+        or getattr(state, "_replica_layout", None) is None
+    ):
+        return samples
+    array = jnp.asarray(samples)
+    return state._place_batch(array, has_rows=array.ndim > 1)
+
+
 def flatten_samples(
     samples: Any, hilbert_size: int
 ) -> tuple[jax.Array, tuple[int, ...]]:
@@ -174,9 +187,7 @@ def host_operator_term_values(
         mel_buckets.append(mel_terms)
 
     if x_buckets:
-        from neuralqx.vqs.estimators.kernels import (
-            local_values_from_operator_term_buckets,
-        )
+        from neuralqx.vqs.estimators.kernels import local_values_from_operator_term_buckets
         from neuralqx.vqs.estimators.sharded import model_work_layout
 
         # A generic operator can already own a partition of the term axis.

@@ -23,6 +23,11 @@ from typing import Any
 
 import jax.numpy as jnp
 
+import jax
+from neuralqx.jax.sharding.placement import cached_array
+from neuralqx.jax.sharding.placement import model_layout
+from neuralqx.jax.sharding.placement import replica_layout
+from neuralqx.jax.sharding.placement import shared_operand
 from neuralqx.operator import AbstractOperator
 from neuralqx.operator import DiscreteOperator
 from neuralqx.operator import ScaledOperator
@@ -130,6 +135,12 @@ def needs_nodal_residual(vstate, operator):
     return False
 
 
+def _unit_weights(coefficients, layout):
+    """Split a shared immutable vector once, preserving the original weak promotion."""
+    weights = coefficients if layout is None else shared_operand(coefficients, layout)
+    return tuple(1.0 * weights[i] for i in range(len(weights)))
+
+
 def _linear_operator_terms(
     operator: Any, *, coefficient: Any
 ) -> tuple[OperatorTerm, ...]:
@@ -140,14 +151,30 @@ def _linear_operator_terms(
             for term in _linear_operator_terms(item, coefficient=coefficient)
         )
     if isinstance(operator, ScaledOperator):
+        scale = operator.coefficient
+        if jax.device_count() > 1 and (layout := model_layout()) is not None:
+            scale = shared_operand(scale, layout)
         return _linear_operator_terms(
-            operator.operator, coefficient=coefficient * operator.coefficient
+            operator.operator, coefficient=coefficient * scale
         )
     if isinstance(operator, SumOperator):
         coefficients = jnp.asarray(operator.coefficients)
+        layout = model_layout() if jax.device_count() > 1 else None
+        unit = (
+            jax.device_count() > 1
+            and type(coefficient) is float
+            and coefficient == 1.0
+            and (layout is not None or replica_layout() is not None)
+        )
+        if unit:
+            coefficients = cached_array(coefficients, layout, _unit_weights)
+        elif layout is not None:
+            coefficients = shared_operand(coefficients, layout)
         terms: list[OperatorTerm] = []
         for idx, child in enumerate(operator.operators):
-            child_coeff = jnp.asarray(coefficient) * coefficients[idx]
+            child_coeff = (
+                coefficients[idx] if unit else jnp.asarray(coefficient) * coefficients[idx]
+            )
             terms.extend(_linear_operator_terms(child, coefficient=child_coeff))
         return tuple(terms)
     if isinstance(operator, PenaltyCost):

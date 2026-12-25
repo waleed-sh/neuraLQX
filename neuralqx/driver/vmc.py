@@ -25,6 +25,7 @@ from neuralqx.vqs.estimators.utils import validate_operator_hilbert
 from .base import AbstractVariationalDriver
 from .optim import apply_optax_update
 from .optim import cast_gradient_like_parameters
+from .optim import place_optimizer_state
 from .optim import resolve_preconditioner
 
 
@@ -51,6 +52,15 @@ class VMC(AbstractVariationalDriver):
         self.preconditioner = resolve_preconditioner(preconditioner)
 
     @property
+    def optimizer_state(self):
+        """Current optimizer history, including any restored slots."""
+        return self._optimizer_state
+
+    @optimizer_state.setter
+    def optimizer_state(self, value):
+        self._optimizer_state = place_optimizer_state(self.state, value)
+
+    @property
     def energy(self) -> Any:
         return self.loss_stats
 
@@ -70,11 +80,12 @@ class VMC(AbstractVariationalDriver):
 
     def update_parameters(self, update: Any) -> None:
         """Apply the optimizer update and invalidate dependent sample caches."""
-        self.optimizer_state, parameters = apply_optax_update(
+        self._optimizer_state, parameters = apply_optax_update(
             self.optimizer,
             self.optimizer_state,
             self.state.parameters,
             update,
+            worker_layout=getattr(self.state, "_operator_layout", None),
         )
         self.state.parameters = parameters
 

@@ -111,12 +111,14 @@ class SumOperator(ComputationalOperator):
     @property
     def is_hermitian(self) -> bool:
         """Whether this operator is known to equal its conjugate transpose."""
-        return bool(
-            all(operator.is_hermitian for operator in self.operators)
-            and all(
-                is_known_real_scalar(coefficient) for coefficient in self.coefficients
-            )
-        )
+        if not all(operator.is_hermitian for operator in self.operators):
+            return False
+        if (
+            not isinstance(self.coefficients, jax.core.Tracer)
+            and self.coefficients.dtype.kind in "biuf"
+        ):
+            return True
+        return all(is_known_real_scalar(c) for c in self.coefficients)
 
     @property
     def is_diagonal(self) -> bool:
