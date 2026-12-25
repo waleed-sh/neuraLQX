@@ -12,7 +12,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-
 """Operator interfaces, algebra wrappers, and prebuilt model operators.
 
 Computational operators expose matrix rows for local Monte Carlo estimators.
@@ -24,6 +23,15 @@ from .abstract import AbstractOperator
 from .computational import ComputationalOperator
 from .connectivity import coalesce_connections
 from .discrete import DiscreteOperator
+from .embedding import EmbeddedOperator
+from .embedding import FullResidual
+from .embedding import embed_operator
+from .embedding import outgoing_residual
+from .residual_proposal import DefensiveProposal
+from .residual_proposal import OutputSupport
+from .residual_proposal import ReciprocalSupport
+from .residual_proposal import SiteSupport
+from .sparse_matrix import SparseMatrixOperator
 from .wrappers import ComputationalWrappedOperator
 from .wrappers import InverseExpectationCost
 from .wrappers import PenaltyCost
@@ -39,10 +47,6 @@ from .wrappers import penalty_expectation_value
 from .wrappers import penalty_is_linear
 from .wrappers import penalty_linear_scale
 from .wrappers import penalty_local_value_coefficients
-from .embedding import EmbeddedOperator
-from .embedding import FullResidual
-from .embedding import embed_operator
-from .embedding import outgoing_residual
 
 # Prebuilt operators import the public base classes above.
 from . import prebuilt  # isort: skip
@@ -52,13 +56,18 @@ __all__ = [
     "AbstractOperator",
     "ComputationalOperator",
     "ComputationalWrappedOperator",
+    "DefensiveProposal",
     "DiscreteOperator",
     "EmbeddedOperator",
     "FullResidual",
     "InverseExpectationCost",
+    "OutputSupport",
     "PenaltyCost",
     "ProductOperator",
+    "ReciprocalSupport",
     "ScaledOperator",
+    "SiteSupport",
+    "SparseMatrixOperator",
     "Squared",
     "SumOfSquares",
     "SumOperator",

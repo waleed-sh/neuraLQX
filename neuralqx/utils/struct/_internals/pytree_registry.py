@@ -12,7 +12,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-
 """
 Process-local storage and JAX registration for pytree type adapters.
 
@@ -31,6 +30,9 @@ Both caches are module-level dicts. In CPython the GIL makes individual dict
 operations effectively atomic, so the common single-threaded class-definition
 path is safe without explicit locking.
 """
+
+from __future__ import annotations
+
 
 from typing import Any
 

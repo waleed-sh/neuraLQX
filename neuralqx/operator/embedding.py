@@ -104,6 +104,19 @@ class EmbeddedOperator(ComputationalOperator):
         r"""Return $E^\dagger A^\dagger E$."""
         return EmbeddedOperator(self.operator.adjoint, self.embedding)
 
+    def residual_output_support(self):
+        """Project the parent output cover back into the source basis, preserving its draw weights."""
+        from .residual_proposal import EmbeddedSupport
+        from .residual_proposal import OutputSupport
+        from .residual_proposal import ReciprocalSupport
+
+        p = self.operator.residual_output_support()
+        if isinstance(p, ReciprocalSupport):
+            return p
+        return (
+            EmbeddedSupport(p, self.embedding) if isinstance(p, OutputSupport) else None
+        )
+
     def _get_conn_padded_kernel(self, state):
         """Return one restricted matrix row."""
         x, m = self._get_conn_padded_batch_kernel(state[None])
@@ -131,33 +144,55 @@ class EmbeddedOperator(ComputationalOperator):
 
 
 class FullResidual(AbstractOperator):
-    r"""Measure the complete action of a larger operator on an embedded state.
+    r"""Measure the squared norm of an operator acting on a zero-extended state.
 
-    For an action $A$ and isometry $E$, this objective is
-    $E^\dagger A^\dagger A E$. Passing ``Squared(A)`` has the same meaning
-    as passing ``A``. In particular, ``Squared(H.adjoint)`` keeps the
-    convention $H H^\dagger$ and is never squared a second time.
+    Let $E$ inject the source basis into a target Hilbert space and let $A$
+    act there. For source amplitudes $\psi$, the full expectation is
+    $\|AE\psi\|^2/\|\psi\|^2$. The coherent sum over inputs is taken before
+    squaring at each output. An output with zero wavefunction amplitude can
+    therefore contribute to the residual.
 
-    With ``part='outgoing'`` the objective is
-    $E^\dagger A^\dagger(I-EE^\dagger)AE$. With ``part='retained'`` the
-    complementary projector $EE^\dagger$ is used. These two expectations
-    sum to the full expectation, including when the larger operator changes
-    matrix elements inside the smaller space.
+    Args:
+        operator: Target-space action $A$, or `Squared(A)`. Both give the
+            same residual. Passing `Squared(H.adjoint)` measures the
+            ordering $H H^\dagger$.
+        embedding: Basis injection $E$. Use `BasisEmbedding(h, h)` when the
+            state and operator use the same basis.
+        part: Select all outputs with `"all"`, outputs in the image of $E$
+            with `"retained"`, or its complement with `"outgoing"`. The
+            last two contributions add to the full expectation.
+        n_probes: Number of output draws per sampled source ket, with
+            replacement. The default is one. Increasing this reduces the
+            noise from selecting outputs. `None` sums a complete cover and
+            still uses the supplied source samples. An opaque action needs
+            an explicit cover for this option unless its reverse-row capacity
+            already covers the entire ambient domain.
+        connection_chunk_size: Maximum number of source rows prepared in a
+            block. The automatic setting bounds work using the row width and
+            available execution path. The model's evaluation chunk size is
+            set separately on the variational state.
+        output_proposal: Optional `OutputSupport`, `ReciprocalSupport` or
+            `DefensiveProposal`. By default the action supplies its coverage
+            rule. An action without one uses a defensive mixture.
 
-    Estimators draw ``n_probes`` distinct-output proposals with replacement
-    per sampled source configuration. They evaluate complete rows at those
-    outputs and include an exact proposal correction. Interference is retained
-    before taking an absolute square. This adds Monte Carlo variance but
-    avoids enumerating every path through $A^\dagger A$. ``n_probes=None``
-    sums all reachable outputs, removing this additional sampling noise at
-    the cost of two-step connectivity. The estimator requires actual adjoint
-    rows and fixed operator coefficients. Gradients differentiate the full
-    estimator, including its normalization, rather than using the ordinary
-    Hermitian covariance shortcut.
+    On a structural or defensive draw, all contributions for the chosen
+    output $y$ come from the physical row $A[y,:]$. Its coherent square is
+    shared among source occurrences in proportion to
+    $|A[y,E(x)]\psi(x)|^2$. Shares sum to one wherever the row has nonzero
+    mass. The inverse proposal probability recovers the sum over outputs.
+    A certified reciprocal action can instead use its adjoint connectivity
+    directly. Neither path requires a finite basis matrix.
 
-    Both the source and target spaces may be constrained and non-indexable.
-    The target operator must include the outgoing configurations of interest.
-    No wrapper can recover connections that its parent has already truncated.
+    Values and gradients are available through the usual variational state
+    methods. Source and auxiliary draws are held fixed while differentiating
+    the normalized estimator. Fixed matrix elements are assumed.
+
+    Examples:
+        ```python
+        embedding = nqx.hilbert.BasisEmbedding(state.hilbert, state.hilbert)
+        objective = nqx.operator.FullResidual(action, embedding, n_probes=2)
+        estimate, gradient = state.expect_and_grad(objective)
+        ```
     """
 
     hilbert: object = field(static=True, init=False, derived=_source)
@@ -179,13 +214,45 @@ class FullResidual(AbstractOperator):
     """Source rows per preparation block, or a device-aware automatic bound.
 
     Automatic compact preparation uses larger CPU blocks when the declared
-    connection width permits them. Accelerator and traced preparation retain
-    128 source rows. This controls operator work, independently of the model's
-    evaluation chunk size.
+    connection width permits them. Covered accelerator plans start with up to
+    128 source rows and reduce the block size for wide connections. This
+    controls operator work independently of the model's evaluation chunk size.
     """
 
+    output_proposal: object = field(default=None)
+    """Override the action's output rule. The default binds its rule when the residual is built."""
+
+    _bound_proposal: object = field(init=False, default=None, repr=False)
+
+    @property
+    def resolved_output_proposal(self):
+        """Return the proposal bound to the current action and embedding, including automatic choices."""
+        return (
+            self.output_proposal
+            if self._bound_proposal is None
+            else self._bound_proposal
+        )
+
+    def replace(self, **updates):
+        """Construct a residual with updated options and resolve its output coverage again.
+
+        Supply constructor fields as keyword arguments. Replacing the action
+        or probe budget can select a different output rule. For example,
+        `objective.replace(n_probes=4)` keeps the embedding and output region.
+        """
+        constructor = {
+            name: getattr(self, name)
+            for name, spec in type(self).__struct_fields__.items()
+            if spec.init
+        }
+        if unknown := updates.keys() - constructor.keys():
+            raise NeuralqxTypeError(
+                f"Only constructor fields can be replaced: {sorted(unknown)}"
+            )
+        return type(self)(**(constructor | updates))
+
     def __post_init__(self):
-        """Require a compatible action, a valid region, and positive capacities."""
+        """Bind the auxiliary output proposal without enumerating the Hilbert space."""
         _validate(self.operator, self.embedding)
         if self.part not in ("all", "retained", "outgoing"):
             raise NeuralqxValueError("part must be 'all', 'retained', or 'outgoing'.")
@@ -200,7 +267,82 @@ class FullResidual(AbstractOperator):
             raise NeuralqxValueError(
                 "connection_chunk_size must be a positive integer or None."
             )
-        _validate(self.operator.adjoint, self.embedding)
+        from .residual_proposal import DefensiveProposal
+        from .residual_proposal import OutputSupport
+        from .residual_proposal import ReciprocalSupport
+        from .residual_proposal import SiteSupport
+        from .residual_proposal import _BoundMixture
+
+        p = self.output_proposal
+        if p is None:
+            p = self.operator.residual_output_support()
+        if (
+            p is None
+            and self.part == "outgoing"
+            and self.embedding.encode is None
+            and self.embedding.source == self.embedding.target
+        ):
+            from .residual_proposal import DiagonalSupport
+
+            p = DiagonalSupport()
+        if p is None:
+            p = DefensiveProposal()
+        if isinstance(p, DefensiveProposal):
+            reverse = None
+            if p.fraction < 1:
+                try:
+                    reverse = self.operator.adjoint
+                except NotImplementedError:
+                    pass
+                if reverse is not None:
+                    _validate(reverse, self.embedding)
+            if self.n_probes is None:
+                dim = self.embedding.target.unconstrained_dimension
+                if reverse is None or dim > reverse.max_conn_size:
+                    raise NeuralqxValueError(
+                        "Exhaustive FullResidual needs a complete output cover. Supply an "
+                        "OutputSupport, certify reciprocal numerical support, or use finite n_probes."
+                    )
+                p = SiteSupport(
+                    self.embedding.target, (tuple(range(self.embedding.target.size)),)
+                )
+            else:
+                p = _BoundMixture(self.embedding.target, reverse, p.fraction)
+        elif isinstance(p, ReciprocalSupport):
+            _validate(self.operator.adjoint, self.embedding)
+        elif not isinstance(p, (OutputSupport, _BoundMixture)):
+            raise NeuralqxTypeError(
+                "output_proposal must describe structural, reciprocal or defensive coverage."
+            )
+        if isinstance(p, OutputSupport):
+            if self.n_probes is None and p.capacity > 2**31 - 1:
+                raise NeuralqxValueError(
+                    "The exhaustive candidate count exceeds int32 indexing. Use finite n_probes."
+                )
+            if (
+                self.output_proposal is None
+                and self.n_probes is not None
+                and type(p).draw is OutputSupport.draw
+            ):
+                # The generic row adapter must materialize its stencil even for one draw.
+                # A product proposal covers arbitrarily wide custom or composed stencils.
+                row_bytes = p.capacity * (
+                    self.embedding.target.size
+                    * jnp.dtype(self.embedding.target.dtype).itemsize
+                    + 8
+                )
+                if row_bytes > 32 * 1024**2:
+                    p = SiteSupport(
+                        self.embedding.target,
+                        (tuple(range(self.embedding.target.size)),),
+                    )
+        if getattr(p, "hilbert", self.embedding.target) != self.embedding.target:
+            raise NeuralqxValueError(
+                "The output proposal must use the action's target Hilbert space."
+            )
+        object.__setattr__(
+            self, "_bound_proposal", None if p is self.output_proposal else p
+        )
         super().__post_init__()
 
     @property

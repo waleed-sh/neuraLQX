@@ -1,11 +1,11 @@
 <div align="center">
-  <img src="https://raw.githubusercontent.com/waleed-sh/neuraLQX/main/docs/_static/_logo.png" width="420">
+  <img src="https://raw.githubusercontent.com/waleed-sh/neuraLQX/main/docs/assets/images/logo.png" width="420">
 </div>
 
 <div align="center">
 
 # neuraLQX
-**High-performance variational simulations for canonical Loop Quantum Gravity - built on [NetKet](https://www.github.com/netket/netket) & [JAX](https://github.com/jax-ml/jax).**
+**Variational simulations for canonical Loop Quantum Gravity with [JAX](https://github.com/jax-ml/jax).**
 
 [![PyPI](https://img.shields.io/pypi/v/neuraLQX.svg)](https://pypi.org/project/neuraLQX/)
 ![Python](https://img.shields.io/python/required-version-toml?tomlFilePath=https%3A%2F%2Fraw.githubusercontent.com%2Fwaleed-sh%2FneuraLQX%2Fmain%2Fpyproject.toml)
@@ -16,14 +16,9 @@
 
 ---
 
-neuraLQX is an open-source Python package for variational canonical Loop Quantum Gravity.
-It lets you work directly with LQG-native building blocks, graphs, Hilbert spaces, gauge groups, constraints, and projectors,
-while leveraging the battle-tested and state of the art variational backend of NetKet.
-
-Under the hood, neuraLQX builds on NetKet and JAX, making fast Monte Carlo methods, automatic differentiation, and scalable optimisation
-available in an API that speaks the language of LQG.
-
-
+neuraLQX is an open-source Python package for variational simulations in canonical Loop Quantum Gravity.
+It provides graphs, Hilbert spaces, gauge groups, constraints and projectors.
+The sampling and optimisation code uses JAX for array operations and automatic differentiation.
 
 ## Installation
 
@@ -57,11 +52,10 @@ pip install --upgrade "neuralqx[dev]"
 pip install --upgrade "neuralqx[cuda]"
 ```
 
-#### MPI support (for versions prior to v1.1.0)
+#### TPU support
 
 ```bash
-mpicc --showme:link
-pip install --upgrade "neuralqx[mpi]"
+pip install --upgrade "neuralqx[tpu]"
 ```
 
 #### Docs
@@ -70,22 +64,19 @@ pip install --upgrade "neuralqx[mpi]"
 pip install --upgrade "neuralqx[docs]"
 ```
 
-#### Profiling
+#### NVIDIA profiling
 
 ```bash
-pip install --upgrade "neuralqx[profile]"
+pip install --upgrade "neuralqx[profile-nvidia]"
 ```
 
 ## Getting help & contributing
 
-- **Questions / ideas:** GitHub Discussions  
-  https://github.com/waleed-sh/neuraLQX/discussions
+- Ask questions on [GitHub Discussions](https://github.com/waleed-sh/neuraLQX/discussions).
 
-- **Bug reports:** GitHub Issues  
-  https://github.com/waleed-sh/neuraLQX/issues
+- Report bugs on [GitHub Issues](https://github.com/waleed-sh/neuraLQX/issues).
 
-- **Contributing:** contributor guide  
-  https://neuralqx.readthedocs.io/en/latest/contribute.html
+- Read the [documentation](https://neuralqx.readthedocs.io/en/latest/).
 
 
 ## License

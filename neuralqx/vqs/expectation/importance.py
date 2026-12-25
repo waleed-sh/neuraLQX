@@ -12,7 +12,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-
 """Physical gradients and adaptive sampling under a frozen proposal density."""
 
 from functools import partial
@@ -38,12 +37,18 @@ from neuralqx.vqs.estimators.sharded import local_model_layout
 
 @instrument("gradient.importance", detail="detailed", category="neuralqx.gradient")
 def importance_expect_and_grad(vstate, operator, kwargs, *, expectation_transform=None):
-    """Differentiate the physical ratio while keeping the sampling law fixed.
+    """Differentiate a normalized physical expectation at fixed sampled configurations.
 
-    Both the numerator and normalization derivative are included. Splitting
-    parameter coordinates preserves derivatives of non-holomorphic networks
-    and complex objectives. The estimator is self-normalized, with its usual
-    finite-batch bias, and requires no derivative through MCMC transitions.
+    The sampled numerator and norm are differentiated together. A FullResidual
+    plan also holds its auxiliary output labels and proposal weights fixed.
+    The result includes interference between physical predecessors and the
+    derivative of their shares of the output. The sampler's density is held
+    fixed throughout this derivative.
+
+    Complex parameters are differentiated in real and imaginary coordinates.
+    The returned statistics use the self-normalized batch ratio, which can
+    have finite-sample bias. A supplied expectation transform changes the
+    scalar differentiated by the pullback.
     """
     kwargs = dict(kwargs)
     samples = kwargs.pop("samples", None)
@@ -67,7 +72,37 @@ def importance_expect_and_grad(vstate, operator, kwargs, *, expectation_transfor
         objective = transform(mean)
         return objective, (numerator, denominator)
 
+    from neuralqx.vqs.estimators.residual import ResidualPlan
+
     if (
+        expectation_transform is None
+        and isinstance(prepared[1], ResidualPlan)
+        and prepared[1].weighted
+        and prepared[1].layout is None
+        and not isinstance(prepared[0], jax.core.Tracer)
+        and len(prepared[0].devices()) == 1
+        and all(
+            not isinstance(a, jax.core.Tracer) and a.devices() == prepared[0].devices()
+            for a in jax.tree.leaves((vstate.parameters, vstate.model_state))
+            if isinstance(a, jax.Array)
+        )
+    ):
+        from neuralqx.vqs.estimators.residual_covered import single_device_gradient
+
+        plan = prepared[1]
+        numerator, denominator, gradient = single_device_gradient(
+            vstate.apply_variables_kernel,
+            vstate.merge_variables_kernel,
+            vstate.parameters,
+            vstate.model_state,
+            prepared[0],
+            plan.arrays,
+            prepared[-1].log_density.reshape(-1),
+            n_outputs=plan.n_outputs,
+            chunk_size=options.chunk_size,
+            dense_rows=plan.dense_rows,
+        )
+    elif (
         expectation_transform is None
         and isinstance(prepared[1], tuple)
         and prepared[2]

@@ -12,7 +12,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-
 """
 Class-reference registry utilities for struct and pytree serialisation.
 
@@ -35,6 +34,9 @@ The registry combines:
     - a fast in-memory cache for already-seen classes,
     - a lazy importer fallback for classes not yet loaded in the process.
 """
+
+from __future__ import annotations
+
 
 from typing import Any
 

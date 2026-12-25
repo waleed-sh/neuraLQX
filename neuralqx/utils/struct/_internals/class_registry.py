@@ -12,7 +12,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-
 """
 Process-local class registry and lazy class resolver.
 
@@ -31,6 +30,9 @@ The registry (``STRUCT_REGISTRY``) is a plain module-level dict. CPython's GIL
 makes individual dict reads and writes effectively atomic, which is sufficient
 for the typical single-threaded class-definition use case.
 """
+
+from __future__ import annotations
+
 
 import importlib
 from typing import Any

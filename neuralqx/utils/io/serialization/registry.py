@@ -12,7 +12,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-
 """Explicit, data-only recipes for reconstructing checkpoint components."""
 
 import base64
@@ -133,7 +132,7 @@ def encode_config(value):
         return (
             value if math.isfinite(value) else {"kind": "float", "value": repr(value)}
         )
-    if isinstance(value, complex):
+    if isinstance(value, complex) and not isinstance(value, np.generic):
         return {
             "kind": "complex",
             "real": encode_config(value.real),
@@ -248,7 +247,18 @@ def decode_config(value):
         return result
     if kind == "array":
         array = np.asarray(decode_config(value["data"]), dtype=np.dtype(value["dtype"]))
-        if list(array.shape) != value["shape"] or array.dtype.hasobject:
+        shape = value["shape"]
+        if (
+            0 in array.shape
+            and isinstance(shape, list)
+            and len(shape) > array.ndim
+            and shape[: array.ndim] == list(array.shape)
+            and all(type(size) is int and size >= 0 for size in shape)
+        ):
+            # Nested JSON stops at the first empty axis. The recipe retains
+            # any trailing dimensions, such as the two columns of an empty edge list.
+            array = array.reshape(shape)
+        if list(array.shape) != shape or array.dtype.hasobject:
             raise ReconstructionError("Malformed array in component configuration.")
         if value.get("jax"):
             from .trees import replicated_sharding

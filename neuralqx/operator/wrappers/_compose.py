@@ -12,7 +12,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-
 """JAX composition kernels shared by product-like wrappers."""
 
 from __future__ import annotations
@@ -38,11 +37,13 @@ def apply_product_batch(
     coefficient: Any,
     dtype: Any,
 ) -> tuple[jax.Array, jax.Array]:
-    """Apply an algebraic product to a rank-2 state batch.
+    r"""Construct matrix-product rows by following factors from left to right.
 
-    ``operators`` are stored left-to-right as written in mathematics. Therefore
-    ``(A @ B) |sigma>`` applies ``B`` to the input states first, then ``A`` to
-    every branch produced by ``B``.
+    For $(AB)_{q,q'}=\sum_r A_{q,r}B_{r,q'}$, first enumerate the row of
+    $A$ at $q$, then the row of $B$ at every intermediate target $r$.
+    Multiply amplitudes along each path and retain duplicate final targets.
+    The input has shape `(batch, sites)`. Output has the standard padded
+    batch shape, including when the input batch is empty.
     """
     states = jnp.asarray(states_2d)
     n_states = states.shape[0]
@@ -57,7 +58,7 @@ def apply_product_batch(
     branch_states = states
     branch_mels = jnp.ones((n_states, 1), dtype=dtype)
 
-    for operator in reversed(operators):
+    for operator in operators:
         n_branches = branch_states.shape[0] // n_states
         x_primes, mels = operator._get_conn_padded_batch_kernel(branch_states)
         branch_states = x_primes.reshape(

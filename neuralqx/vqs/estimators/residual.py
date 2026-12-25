@@ -23,7 +23,11 @@ Then |D(x)| |(A E psi)(y)|^2 / S(y), averaged over Born-distributed x and
 the conditional output draw, equals the selected action norm divided by
 ||psi||^2. Indeed the sum of |psi(x)|^2 / S(y) over predecessors of y is
 one. No marginal output density, second independent action estimate, or
-expanded Gram matrix is needed. A source proposal other than Born adds the
+expanded Gram matrix is needed. This uniform construction applies when the
+physical and adjoint supports are certified reciprocal. Otherwise
+residual_covered draws from a covering proposal and allocates each output
+norm in proportion to the squared incoming physical terms. Both constructions
+give the same population objective. A source proposal other than Born adds the
 usual |psi(x)|^2 / q(x) weight to the numerator and normalization.
 
 The proposal is fixed by operator connectivity, so gradients differentiate
@@ -68,6 +72,8 @@ class ResidualPlan:
     arrays: tuple
     n_outputs: int
     layout: object = None
+    weighted: bool = False
+    dense_rows: bool = False
 
 
 def _sort_keys(states, ranges):
@@ -492,6 +498,12 @@ def _local_plan(spec, samples, key, offset):
             jnp.arange(len(samples), dtype=jnp.int32),
             jnp.arange(len(samples), dtype=jnp.int32),
         ), 1
+    from neuralqx.operator.residual_proposal import ReciprocalSupport
+
+    if not isinstance(spec.resolved_output_proposal, ReciprocalSupport):
+        from .residual_covered import local_plan
+
+        return local_plan(spec, samples, key, offset)
     reverse = action.adjoint
     count = max(1, reverse.max_conn_size) if spec.n_probes is None else spec.n_probes
     if (
@@ -510,7 +522,14 @@ def _local_plan(spec, samples, key, offset):
     "estimator.residual.prepare", detail="detailed", category="neuralqx.estimator"
 )
 def prepare_residual(vstate, spec, samples):
-    """Freeze auxiliary draws and prepare each addressable sample shard locally."""
+    """Prepare coefficient rows and auxiliary draws for one expectation or gradient.
+
+    Flatten the source sample axes, preserve the order of occurrences and
+    fold global sample offsets into the random keys. Repeated configurations
+    still receive independent output draws. Return a ResidualPlan whose
+    arrays can be reused for differentiation with the sampled labels fixed.
+    The estimator key advances for a finite probe count.
+    """
     from jax.sharding import NamedSharding
     from jax.sharding import PartitionSpec as P
 
@@ -526,10 +545,22 @@ def prepare_residual(vstate, spec, samples):
     key = vstate._estimator_key
     if spec.n_probes is not None:
         vstate._estimator_key, key = jax.random.split(key)
-    layout = sample_layout(flat)
+    from neuralqx.operator.residual_proposal import ReciprocalSupport
+
+    weighted = not isinstance(spec.resolved_output_proposal, ReciprocalSupport)
+    layout = sample_layout(flat, allow_replicas=weighted)
+    if layout is not None and layout.is_fully_replicated:
+        layout = None
+    dense_rows = weighted and (
+        not hasattr(spec.operator, "get_conn_compact")
+        or (
+            layout is None
+            and (isinstance(flat, jax.core.Tracer) or len(flat.devices()) != 1)
+        )
+    )
     if layout is None:
         arrays, count = _local_plan(spec, flat, key, 0)
-        return ResidualPlan(arrays, count)
+        return ResidualPlan(arrays, count, weighted=weighted, dense_rows=dense_rows)
     shards = flat.addressable_shards
 
     def local(shard):
@@ -544,19 +575,46 @@ def prepare_residual(vstate, spec, samples):
                 shard.index[0].start or 0,
             )
 
-    plans = (
-        list(_device_executor(len(shards)).map(local, shards))
-        if _parallel_preparation(shards)
-        else [local(s) for s in shards]
-    )
-    count = plans[0][1]
+    # Sample partitions may be replicated over tensor workers. Prepare a
+    # partition once on this host and move only the eight sparse buffers.
     partitions = len(flat) // len(shards[0].data)
+    replicated = layout.mesh.size > partitions
+    leaders = shards
+    if replicated:
+        unique = {}
+        for shard in shards:
+            unique.setdefault((shard.index[0].start, shard.index[0].stop), shard)
+        leaders = list(unique.values())
+    plans = (
+        list(_device_executor(len(leaders)).map(local, leaders))
+        if _parallel_preparation(leaders)
+        else [local(shard) for shard in leaders]
+    )
+    if replicated:
+        by_slice = dict(zip(unique, plans, strict=True))
+        plans = []
+        for shard in shards:
+            key_slice = (shard.index[0].start, shard.index[0].stop)
+            arrays, count = by_slice[key_slice]
+            if shard.device != unique[key_slice].device:
+                arrays = jax.device_put(arrays, shard.device)
+            plans.append((arrays, count))
+    count = plans[0][1]
     placement = NamedSharding(layout.mesh, P(layout.spec[0]))
     capacities = [max(len(p[0][i]) for p in plans) for i in (0, 1, 4)]
     if not flat.is_fully_addressable:
+        # Give each physical device its own scalar slot even if some sample
+        # slices are replicated across hosts. Only three sizes are reduced.
+        capacity_placement, devices = placement, partitions
+        if replicated:
+            from jax.sharding import Mesh
+
+            capacity_mesh = Mesh(layout.mesh.devices.ravel(), ("residual_device",))
+            capacity_placement = NamedSharding(capacity_mesh, P("residual_device"))
+            devices = capacity_mesh.size
         sizes = jax.make_array_from_single_device_arrays(
-            (partitions, 3),
-            placement,
+            (devices, 3),
+            capacity_placement,
             [jax.device_put(jnp.asarray([capacities]), s.device) for s in shards],
         )
         capacities = list(map(int, jnp.max(sizes, axis=0)))
@@ -591,7 +649,7 @@ def prepare_residual(vstate, spec, samples):
         )
         for group in buffers
     )
-    return ResidualPlan(arrays, count, layout)
+    return ResidualPlan(arrays, count, layout, weighted=weighted, dense_rows=dense_rows)
 
 
 @partial(jax.jit, static_argnames=("apply", "n_outputs", "chunk_size", "axis_name"))
@@ -646,9 +704,29 @@ def _values(
     return weight * local, weight
 
 
-@partial(jax.jit, static_argnames=("apply", "n_outputs", "chunk_size", "layout"))
+@partial(
+    jax.jit,
+    static_argnames=(
+        "apply",
+        "n_outputs",
+        "chunk_size",
+        "layout",
+        "weighted",
+        "dense_rows",
+    ),
+)
 def _sharded_values(
-    apply, variables, samples, arrays, density, *, n_outputs, chunk_size, layout
+    apply,
+    variables,
+    samples,
+    arrays,
+    density,
+    *,
+    n_outputs,
+    chunk_size,
+    layout,
+    weighted=False,
+    dense_rows=False,
 ):
     """Keep action rows and network evaluations on their owning sample devices."""
     from jax.sharding import PartitionSpec as P
@@ -672,7 +750,10 @@ def _sharded_values(
             base_ids - index * len(samples),
             output_ids - index * len(diagonal),
         )
-        return _values(
+        from .residual_covered import values as covered_values
+
+        evaluate = covered_values if weighted else _values
+        return evaluate(
             apply,
             variables,
             samples,
@@ -681,6 +762,7 @@ def _sharded_values(
             n_outputs=n_outputs,
             chunk_size=chunk_size,
             axis_name=axes,
+            **({"dense_rows": dense_rows} if weighted else {}),
         )
 
     return shard_map(
@@ -695,15 +777,35 @@ def _sharded_values(
     "estimator.residual.evaluate", detail="developer", category="neuralqx.estimator"
 )
 def evaluate_residual(vstate, variables, samples, plan, density, options):
-    """Preserve parameter sharding instead of replicating a model-parallel tree."""
+    """Evaluate per-source numerator and normalization contributions on a prepared plan.
+
+    The caller takes the ratio of their sums. Supply the log density of
+    the source sampler for importance sampling. A tensor-sharded model
+    evaluates with its existing parameter layout. Sample-sharded plans
+    can evaluate each local batch on its corresponding device.
+    """
     layout = plan.layout
     if any(
         isinstance(a, jax.Array) and not a.sharding.is_fully_replicated
         for a in jax.tree.leaves(vstate.variables)
     ):
         layout = None
-    evaluate = _values if layout is None else _sharded_values
-    extra = {} if layout is None else {"layout": layout}
+    from .residual_covered import values as covered_values
+
+    evaluate = (
+        (covered_values if plan.weighted else _values)
+        if layout is None
+        else _sharded_values
+    )
+    extra = (
+        ({"dense_rows": plan.dense_rows} if plan.weighted else {})
+        if layout is None
+        else {
+            "layout": layout,
+            "weighted": plan.weighted,
+            "dense_rows": plan.dense_rows,
+        }
+    )
     return evaluate(
         vstate.apply_variables_kernel,
         variables,

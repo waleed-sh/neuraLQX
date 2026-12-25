@@ -12,7 +12,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-
 """Architecture and layer rules for tensor partitioning.
 
 Rules describe storage and contraction axes, not distributed numerical kernels.
@@ -24,6 +23,8 @@ from collections.abc import Callable
 from flax import nnx
 
 from jax.sharding import PartitionSpec as P
+from neuralqx.utils.errors import NeuralqxTypeError
+from neuralqx.utils.errors import NeuralqxValueError
 
 _RULES: dict[type, Callable] = {}
 
@@ -47,13 +48,18 @@ def register_tensor_parallel_rule(module_type: type, *, replace: bool = False):
 
     Returns:
         A decorator that registers and returns the supplied function.
+
+    Raises:
+        NeuralqxTypeError: The supplied class does not inherit from NNX Module.
+        NeuralqxValueError: The class already has a registered rule and
+            replacement was not requested.
     """
     if not isinstance(module_type, type) or not issubclass(module_type, nnx.Module):
-        raise TypeError("Tensor parallel rules require an NNX Module class.")
+        raise NeuralqxTypeError("Tensor parallel rules require an NNX Module class.")
 
     def register(fn):
         if module_type in _RULES and not replace:
-            raise ValueError(
+            raise NeuralqxValueError(
                 f"A tensor-parallel rule already exists for {module_type.__name__}."
             )
         _RULES[module_type] = fn

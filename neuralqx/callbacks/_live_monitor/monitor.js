@@ -47,6 +47,8 @@
     return parts.map(part => String(part).padStart(2, "0")).join(":");
   }
   function renderSummary() {
+    $("step-label").textContent = metadata.x_label || "Iteration"
+    $("summary-caption").textContent = rows.at(-1)?.event_label || "Latest estimate ± standard error"
     $("objective-label").textContent = metadata.objective_label || "Objective";
     const stat = latest.get("__objective__");
     $("objective-value").textContent = format(stat?.[0]);
@@ -59,11 +61,11 @@
     $("point-count").textContent = `${rows.length.toLocaleString()} recorded points`;
     const status = metadata.status || "connecting";
     $("status").dataset.status = status;
-    $("status-text").textContent = ({running:"Running", completed:"Completed", stopped:"Stopped", stopping:"Stopping", failed:"Run failed", offline:"Reconnecting", connecting:"Connecting"})[status] || status;
+    $("status-text").textContent = ({running:"Running", validating:"Validating", completed:"Completed", stopped:"Stopped", stopping:"Stopping", failed:"Run failed", offline:"Reconnecting", connecting:"Connecting"})[status] || status
     $("stop").disabled = status !== "running";
     $("stop").textContent = status === "stopping" ? "Stop requested" : "Stop simulation";
-    $("stop-help").textContent = ["completed", "stopped", "failed"].includes(status) ? "Run finished. History is ready to export." : "Stops after the current step.";
-    $("connection-note").textContent = paused ? "View paused · Your simulation continues" : metadata.message || (status === "offline" ? "Waiting for the local monitor to reconnect…" : `${status === "running" ? "Live updates" : "Recorded history"} · ${metadata.max_points?.toLocaleString() || "10,000"} point history limit${metadata.dropped ? ` · ${metadata.dropped} updates skipped` : ""}`);
+    $("stop-help").textContent = status === "validating" ? "Checking the fitted state." : ["completed", "stopped", "failed"].includes(status) ? "Run finished. History is ready to export." : "Stops after the current step."
+    $("connection-note").textContent = paused ? "View paused · Your simulation continues" : metadata.message || (status === "offline" ? "Waiting for the local monitor to reconnect…" : `${["running", "validating"].includes(status) ? "Live updates" : "Recorded history"} · ${metadata.max_points?.toLocaleString() || "10,000"} point history limit${metadata.dropped ? ` · ${metadata.dropped} updates skipped` : ""}`)
     renderMetrics();
   }
   function renderMetrics() {
@@ -178,6 +180,7 @@
     ctx.textAlign = "left"; ctx.fillStyle = "#7c8982";
     ctx.fillText(metadata.y_label || "Expectation", left, 10);
     ctx.textAlign = "center"; ctx.fillText(metadata.x_label || "Iteration", (left + right) / 2, h - 5);
+    const hasEventLabels = rows.some(row => row.event_label)
     ctx.save(); ctx.beginPath(); ctx.rect(left, top, right - left, bottom - top); ctx.clip();
     for (const {name, points} of plotSeries) {
       // Keep extrema in each pixel column when histories outgrow the screen.
@@ -208,7 +211,16 @@
       ctx.beginPath();
       visible.forEach((p, i) => { if (i) ctx.lineTo(xpx(p.x), ypx(p.y)); else ctx.moveTo(xpx(p.x), ypx(p.y)); });
       ctx.stroke();
-      if (visible.length < 65) for (const p of visible) { ctx.beginPath(); ctx.arc(xpx(p.x), ypx(p.y), 2.2, 0, 2 * Math.PI); ctx.fill(); }
+      if (visible.length < 65 || hasEventLabels) {
+        const radius = Math.max(0.7, Math.min(2.2, (right - left) / (3 * visible.length)))
+        ctx.beginPath()
+        for (const p of visible) {
+          const x = xpx(p.x), y = ypx(p.y)
+          ctx.moveTo(x + radius, y)
+          ctx.arc(x, y, radius, 0, 2 * Math.PI)
+        }
+        ctx.fill()
+      }
     }
     ctx.restore();
     $("view-badge").hidden = !view;
@@ -246,7 +258,8 @@
       const scrollTop = renderedHoverRow === hoverRow ? values.scrollTop : 0;
       values.replaceChildren(fragment);
       values.scrollTop = scrollTop;
-      $("tip-step").textContent = `${metadata.x_label || "Iteration"} ${hoverRow.step}`;
+      const position = `${metadata.x_label || "Iteration"} ${hoverRow.step}`
+      $("tip-step").textContent = hoverRow.event_label ? `${position} · ${hoverRow.event_label}` : position
       $("tip-count").textContent = `${count} ${count === 1 ? "metric" : "metrics"}`;
       renderedHoverRow = hoverRow; renderedSelectionVersion = selectionVersion;
     }
@@ -358,10 +371,13 @@
       }
       renderSummary();
       if (metadata.rows.length || !geometry) scheduleDraw();
-    } catch { metadata.status = "offline"; renderSummary(); }
+    } catch {
+      if (!["completed", "stopped", "failed"].includes(metadata.status)) metadata.status = "offline"
+      renderSummary()
+    }
     finally {
       fetching = false;
-      timer = setTimeout(poll, metadata.status === "running" || metadata.status === "stopping" ? metadata.interval || 500 : 3000);
+      timer = setTimeout(poll, ["running", "validating", "stopping"].includes(metadata.status) ? metadata.interval || 500 : 3000)
     }
   }
   document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });

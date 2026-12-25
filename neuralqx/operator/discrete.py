@@ -12,7 +12,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-
 """Discrete operator base functionality."""
 
 from __future__ import annotations
@@ -75,6 +74,23 @@ class DiscreteOperator(AbstractOperator):
         self, states: Any, **kwargs: Any
     ) -> tuple[jax.Array, jax.Array]:
         """Return padded connected states and matrix elements."""
+
+    def residual_output_support(self):
+        """Describe the columns of this action for a FullResidual measurement.
+
+        The default returns a one-label cover for diagonal operators and `None`
+        otherwise. Return `SiteSupport` or a custom `OutputSupport` if the
+        possible changes from an input ket are known. Additional candidate
+        outputs are allowed. Omitting a nonzero entry biases the residual.
+        Return `ReciprocalSupport()` only when numerical forward and adjoint
+        connectivity agree after coalescing. A physical Hermiticity flag alone
+        does not establish that property for two independent kernels.
+        """
+        if self.is_diagonal:
+            from .residual_proposal import DiagonalSupport
+
+            return DiagonalSupport()
+        return None
 
     def get_conn_coalesced(
         self, states: Any, **kwargs: Any
@@ -140,7 +156,7 @@ class DiscreteOperator(AbstractOperator):
         flat, single, _batch_shape = flatten_states(state, self.hilbert.size)
         if not single:
             raise NeuralqxValueError(
-                "get_conn expects one state, use get_conn_padded for batches."
+                "get_conn expects one state. Use get_conn_padded for batches."
             )
         x_primes, mels = self.get_conn_coalesced(flat, **kwargs)
         x_primes = x_primes[0]

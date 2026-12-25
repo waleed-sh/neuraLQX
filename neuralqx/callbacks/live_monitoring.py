@@ -1,6 +1,16 @@
 # Copyright (c) 2026 The neuraLQX Authors - All rights reserved.
-# Licensed under the Apache License, Version 2.0.
-# https://www.apache.org/licenses/LICENSE-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#    http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
 
 """Local, asynchronous monitoring for variational driver runs."""
 
@@ -116,6 +126,8 @@ class LiveMonitor:
         self._lock = threading.Lock()
         self._closed = threading.Event()
         self._abort = threading.Event()
+        self._final_delivery = threading.Event()
+        self._last_poll = None
         self._started = time.monotonic()
         self._ended = None
         self._status = "running"
@@ -179,7 +191,14 @@ class LiveMonitor:
         return self._abort.is_set()
 
     def log(
-        self, step, objective=None, observables=None, *, log_data=None, diagnostics=None
+        self,
+        step,
+        objective=None,
+        observables=None,
+        *,
+        log_data=None,
+        diagnostics=None,
+        event_label=None,
     ):
         """Enqueue an objective and optional scalar metrics without synchronizing JAX.
 
@@ -187,6 +206,10 @@ class LiveMonitor:
         ``observables`` retains the upstream keyword for additional metrics.
         Legacy ``log(step, log_data)`` and ``log_data=...`` calls accept the
         objective under its display label or ``"Loss"``.
+
+        Use ``event_label`` to identify what was measured at this point, for
+        example "Selection block 3". The label appears in the point details
+        and CSV export. The integer ``step`` supplies its horizontal coordinate.
         """
         if self._closed.is_set() or self._finish_status is not None:
             return
@@ -205,6 +228,7 @@ class LiveMonitor:
             objective,
             dict(observables or {}),
             dict(diagnostics or {}),
+            None if event_label is None else str(event_label),
         )
         self._latest_step = int(step)
         self._enqueue(payload)
@@ -236,7 +260,7 @@ class LiveMonitor:
             except queue.Empty:
                 continue
             try:
-                step, elapsed, objective, extras, diagnostics = item
+                step, elapsed, objective, extras, diagnostics, event_label = item
                 metrics = {}
                 stat = _scalar_stat(objective)
                 if stat is not None:
@@ -258,6 +282,11 @@ class LiveMonitor:
                             "elapsed": elapsed,
                             "metrics": metrics,
                             "diagnostics": diagnostic_values,
+                            **(
+                                {"event_label": event_label}
+                                if event_label is not None
+                                else {}
+                            ),
                         }
                     )
             except Exception as error:
@@ -270,12 +299,41 @@ class LiveMonitor:
             finally:
                 self._queue.task_done()
 
-    def finish(self, status="completed"):
-        """Flush pending updates in order and leave the final dashboard available."""
+    def begin_validation(self):
+        """Keep streaming checks of a fitted state after the last parameter update.
+
+        The dashboard continues polling at its live interval. Its stop button
+        is disabled because there are no further optimization steps to cancel.
+        Call ``finish()`` when the checks are complete.
+        """
+        with self._lock:
+            if (
+                self._status == "running"
+                and self._finish_status is None
+                and not self.abort_requested
+            ):
+                self._status = "validating"
+
+    def finish(self, status="completed", *, wait=False):
+        """Publish the remaining updates and leave the final dashboard available.
+
+        By default the consumer finishes in the background. Pass ``wait=True``
+        before exporting a final snapshot or closing the server to drain the
+        queue. A recently polling browser then gets up to two seconds to fetch
+        the final points and status. A run without a browser only drains the queue.
+        """
         if status not in {"completed", "stopped", "failed"}:
             raise NeuralqxValueError("Unknown monitor completion status.")
-        if self._status == "running" and not self._closed.is_set():
+        if self._finish_status is None and not self._closed.is_set():
             self._finish_status = status
+        if wait:
+            self._consumer.join()
+            grace = min(2.0, 0.1 + 2 * self.update_interval_ms / 1000)
+            if (
+                self._last_poll is not None
+                and time.monotonic() - self._last_poll < grace
+            ):
+                self._final_delivery.wait(grace)
 
     def snapshot(self, after=0):
         """Return JSON-ready updates newer than a cursor and current run metadata."""
@@ -318,10 +376,12 @@ class LiveMonitor:
         labels = [
             self.objective_label if name == "__objective__" else name for name in names
         ]
+        include_events = any("event_label" in row for row in snapshot["rows"])
         writer.writerow(
             [
                 "step",
                 "elapsed",
+                *(["event"] if include_events else []),
                 *[column for name in labels for column in (name, name + " error")],
             ]
         )
@@ -330,6 +390,7 @@ class LiveMonitor:
                 [
                     row["step"],
                     row["elapsed"],
+                    *([row.get("event_label")] if include_events else []),
                     *[
                         value
                         for name in names
@@ -360,7 +421,8 @@ class LiveMonitor:
                 try:
                     self.wfile.write(data)
                 except (BrokenPipeError, ConnectionResetError):
-                    pass
+                    return False
+                return True
 
             def do_GET(self):
                 request = urlsplit(self.path)
@@ -373,10 +435,18 @@ class LiveMonitor:
                     except ValueError:
                         self._send(400, b"{}")
                         return
+                    monitor._last_poll = time.monotonic()
+                    snapshot = monitor.snapshot(after)
                     data = json.dumps(
-                        monitor.snapshot(after), allow_nan=False, separators=(",", ":")
+                        snapshot, allow_nan=False, separators=(",", ":")
                     ).encode()
-                    self._send(200, data)
+                    sent = self._send(200, data)
+                    if sent and snapshot["status"] in (
+                        "completed",
+                        "stopped",
+                        "failed",
+                    ):
+                        monitor._final_delivery.set()
                 elif request.path == "/history.csv":
                     self._send(200, monitor._csv(), "text/csv; charset=utf-8")
                 else:
@@ -427,6 +497,8 @@ class LiveMonitoringCallback(Callback):
     ``min_interval`` limit collection by step and elapsed time respectively.
     The first and final completed steps are always submitted. No driver
     history is enabled and no additional operator expectations are evaluated.
+    ``x_label`` names the horizontal coordinate in the plot and point
+    details. ``y_label`` names the plotted quantity on the vertical axis.
 
     The final dashboard remains available until ``shutdown()`` or process
     exit. ``close_on_finish=True`` instead closes it with the run. On multiple
@@ -443,6 +515,8 @@ class LiveMonitoringCallback(Callback):
         port=8050,
         *,
         objective_label=None,
+        x_label="Iteration",
+        y_label="Expectation",
         every=1,
         min_interval=0.25,
         update_interval_ms=500,
@@ -463,6 +537,8 @@ class LiveMonitoringCallback(Callback):
             update_interval_ms=update_interval_ms,
             max_points=max_points,
             queue_size=queue_size,
+            x_label=x_label,
+            y_label=y_label,
         )
         self._objective_label = objective_label
         self.monitor = None

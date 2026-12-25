@@ -12,7 +12,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-
 """
 Top-level public API for struct and pytree infrastructure.
 
@@ -57,6 +56,9 @@ Advanced workflow (non-Struct class registration):
 
     # MyNode now participates in pytree traversal and struct I/O.
 """
+
+from __future__ import annotations
+
 
 from .base import Struct
 from .base import StructMeta
