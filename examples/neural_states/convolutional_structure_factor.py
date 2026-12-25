@@ -54,9 +54,13 @@ def main():
         [((i, 0, 0), ((i + 1) % length, 0, 0)) for i in range(length)], is_planar=True
     )
     # Use Pauli Z eigenvalues for the spin on each edge.
-    space = nqx.hilbert.HomogeneousHilbert(graph, nqx.hilbert.ExplicitLocalSpace((-1, 1)))
+    space = nqx.hilbert.HomogeneousHilbert(
+        graph, nqx.hilbert.ExplicitLocalSpace((-1, 1))
+    )
     # Convolve along the periodic direction and pool over translations.
-    network = nqx.nn.CNN((length,), features=(8, 8), kernel_size=3, complex_output=False, rngs=9)
+    network = nqx.nn.CNN(
+        (length,), features=(8, 8), kernel_size=3, complex_output=False, rngs=9
+    )
     # Enumerate every periodic spin pattern.
     basis = space.all_states(max_states=256)
     # A positive coupling favours opposing spins, including the closing bond.

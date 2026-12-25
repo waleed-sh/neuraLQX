@@ -58,7 +58,9 @@ def main():
     # Compare two ways of filtering directions with little metric weight.
     hard, _ = nqx.optimizer.solver.pinv(metric, gradient, rtol=1e-3)
     # Suppress nearby modes smoothly around the same relative scale.
-    smooth, _ = nqx.optimizer.solver.pinv_smooth(metric, gradient, rtol=1e-7, rtol_smooth=1e-3)
+    smooth, _ = nqx.optimizer.solver.pinv_smooth(
+        metric, gradient, rtol=1e-7, rtol_smooth=1e-3
+    )
     # Use the original gradient to evaluate the first-order energy decrease.
     print(f"Initial energy = {stats.mean.real:.5f}")
     # Each direction is expressed in the parameter tree of the neural state.
@@ -66,7 +68,9 @@ def main():
         # Take the real inner product of the gradient and descent direction.
         slope = -sum(
             jnp.vdot(g, d).real
-            for g, d in zip(jax.tree.leaves(gradient), jax.tree.leaves(direction), strict=True)
+            for g, d in zip(
+                jax.tree.leaves(gradient), jax.tree.leaves(direction), strict=True
+            )
         )
         # A larger parameter norm need not produce a steeper descent.
         print(

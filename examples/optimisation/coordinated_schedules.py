@@ -49,11 +49,15 @@ def main():
         0.002, 0.04, warmup_steps=5, decay_steps=50, end_value=0.002
     )
     # Reduce the diagonal regularisation more slowly at later steps.
-    shift = optax.exponential_decay(0.1, transition_steps=10, decay_rate=0.5, end_value=0.005)
+    shift = optax.exponential_decay(
+        0.1, transition_steps=10, decay_rate=0.5, end_value=0.005
+    )
     # Bind the shift schedule to the SR preconditioner.
     sr = nqx.optimizer.SR(diag_shift=shift)
     # Pass the independent step-size schedule to Optax.
-    driver = nqx.driver.VMC(curvature, optax.sgd(rate), variational_state=state, preconditioner=sr)
+    driver = nqx.driver.VMC(
+        curvature, optax.sgd(rate), variational_state=state, preconditioner=sr
+    )
     # Group the updates into reporting intervals.
     for steps in (5, 10, 10, 10, 15):
         # Keep both the optimiser history and the global step counter.

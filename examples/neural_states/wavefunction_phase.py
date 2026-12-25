@@ -31,7 +31,9 @@ def main():
     # Use a small charge basis for the exact expectation.
     space = nqx.hilbert.U1Hilbert(graph, cutoff=1)
     # Produce separate log-magnitude and phase outputs.
-    network = nqx.nn.MLP(space.size, hidden_features=(12, 12), complex_output=True, rngs=8)
+    network = nqx.nn.MLP(
+        space.size, hidden_features=(12, 12), complex_output=True, rngs=8
+    )
     # Obtain the normalised complex wavefunction in product order.
     state = nqx.vqs.VariationalState(hilbert=space, model=network, seed=10)
     # Preserve all 81 coefficients for this comparison.

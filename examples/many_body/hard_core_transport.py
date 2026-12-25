@@ -28,7 +28,9 @@ from neuralqx.operator import symbolic as s
 
 def main():
     # Place six link variables in order along an open chain.
-    graph = nqx.graph.Graph([((i, 0, 0), (i + 1, 0, 0)) for i in range(6)], is_planar=True)
+    graph = nqx.graph.Graph(
+        [((i, 0, 0), (i + 1, 0, 0)) for i in range(6)], is_planar=True
+    )
     # Use zero and one as the local occupation numbers.
     space = nqx.hilbert.HomogeneousHilbert(graph, nqx.hilbert.LocalRange(0, 1, 2))
     # List each nearest-neighbour bond once in increasing site order.

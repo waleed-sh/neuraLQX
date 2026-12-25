@@ -67,7 +67,9 @@ def main():
         # Select the entries with this absolute charge.
         mask = magnitude == q
         # Compute both the conditional mean and the population of the bin.
-        print(f"|q| = {q}   weight = {mask.mean():.4f}   local energy = {local[mask].mean():.5f}")
+        print(
+            f"|q| = {q}   weight = {mask.mean():.4f}   local energy = {local[mask].mean():.5f}"
+        )
     # Pool all configurations to recover the sample mean.
     print(f"Total mean energy = {local.mean():.5f}")
 

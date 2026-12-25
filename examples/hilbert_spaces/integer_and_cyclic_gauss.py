@@ -32,14 +32,18 @@ def main():
     graph = nqx.graph.Graph([(a, b, 0), (b, a, 1), (b, a, 2)], is_planar=True)
 
     # Impose ordinary integer balance at a, which also fixes the balance at b.
-    balance = nqx.hilbert.LinearConstraint(sites=((0, 1, 2),), weights=((1, -1, -1),), targets=(0,))
+    balance = nqx.hilbert.LinearConstraint(
+        sites=((0, 1, 2),), weights=((1, -1, -1),), targets=(0,)
+    )
 
     # Increase the period of the cyclic theory while keeping the graph fixed.
     for cutoff in (1, 2, 3, 4):
         # Create the unrestricted charge basis at this cutoff.
         space = nqx.hilbert.U1Hilbert(graph, cutoff=cutoff)
         # Solve the modular equations for the same graph.
-        cyclic = nqx.hilbert.U1GaugeInvariantHilbert(graph, cutoff=cutoff, auto_constraint=True)
+        cyclic = nqx.hilbert.U1GaugeInvariantHilbert(
+            graph, cutoff=cutoff, auto_constraint=True
+        )
         # Enumerate at most nine cubed states.
         basis = space.all_states(max_states=729)
         # Count states for which the integer imbalance is exactly zero.

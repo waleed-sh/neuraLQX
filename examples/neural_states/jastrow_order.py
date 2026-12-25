@@ -27,9 +27,13 @@ import neuralqx as nqx
 
 def main():
     # Place six link variables in order along an open chain.
-    graph = nqx.graph.Graph([((i, 0, 0), (i + 1, 0, 0)) for i in range(6)], is_planar=True)
+    graph = nqx.graph.Graph(
+        [((i, 0, 0), (i + 1, 0, 0)) for i in range(6)], is_planar=True
+    )
     # Use Pauli Z eigenvalues for the spin on each edge.
-    space = nqx.hilbert.HomogeneousHilbert(graph, nqx.hilbert.ExplicitLocalSpace((-1, 1)))
+    space = nqx.hilbert.HomogeneousHilbert(
+        graph, nqx.hilbert.ExplicitLocalSpace((-1, 1))
+    )
     # Build a real Jastrow model with explicit pair couplings.
     network = nqx.nn.Jastrow(space.size, complex_output=False, rngs=3)
     # Remove the local magnetic field to preserve spin inversion.
@@ -48,7 +52,9 @@ def main():
         # Normalise the squared amplitudes in log space.
         probability = jax.nn.softmax(2 * network(basis).real)
         # Average the nearest-neighbour correlation over the full basis.
-        print(f"coupling = {coupling:+.1f}   alignment = {probability @ alignment:+.5f}")
+        print(
+            f"coupling = {coupling:+.1f}   alignment = {probability @ alignment:+.5f}"
+        )
 
 
 if __name__ == "__main__":

@@ -43,7 +43,9 @@ def main():
     # Lift each circuit to the infinite square lattice.
     for loop in loops:
         # Take the first four vertices, closing the path explicitly below.
-        points = np.array([vertex.as_tuple()[:2] for vertex in loop.vertices[:4]], dtype=int)
+        points = np.array(
+            [vertex.as_tuple()[:2] for vertex in loop.vertices[:4]], dtype=int
+        )
         # Include the last step back to the start.
         steps = np.roll(points, -1, axis=0) - points
         # Replace apparent jumps across the seam by unit displacements.

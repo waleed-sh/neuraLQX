@@ -32,7 +32,9 @@ def main():
     # Close the antiferromagnetic cycle.
     graph = nqx.graph.Graph([(a, b), (b, c), (c, a)], is_planar=True)
     # Use Pauli Z eigenvalues for the spin on each edge.
-    space = nqx.hilbert.HomogeneousHilbert(graph, nqx.hilbert.ExplicitLocalSpace((-1, 1)))
+    space = nqx.hilbert.HomogeneousHilbert(
+        graph, nqx.hilbert.ExplicitLocalSpace((-1, 1))
+    )
     # Add each antiferromagnetic bond once in units of J = 1.
     exchange = (
         s.SymbolicOperatorBuilder(space, "triangle", hermitian=True)

@@ -55,7 +55,9 @@ def main():
     # Group configurations of equal energy for a ferromagnetic coupling J = 1.
     for count, degeneracy in sorted(Counter(walls).items()):
         # Each domain wall costs two units relative to an aligned bond.
-        print(f"walls = {count}   energy = {2 * count - graph.n_edges:3d}   states = {degeneracy}")
+        print(
+            f"walls = {count}   energy = {2 * count - graph.n_edges:3d}   states = {degeneracy}"
+        )
 
 
 if __name__ == "__main__":

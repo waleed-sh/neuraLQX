@@ -40,7 +40,9 @@ def main():
     # Move the last endpoint from above to below the xy plane.
     for height in (1, 0, -1):
         # Create a spatial graph with four outgoing tangents.
-        graph = nqx.graph.Graph([(origin, end) for end in [*axes, (1, 1, height)]], is_planar=False)
+        graph = nqx.graph.Graph(
+            [(origin, end) for end in [*axes, (1, 1, height)]], is_planar=False
+        )
         # Read the orientation table at the common endpoint.
         signs = graph.signs[graph.edges[0].start]
         # Preserve the order of the edges in each triple.

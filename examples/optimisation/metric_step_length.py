@@ -55,14 +55,18 @@ def main():
     # Contract the metric with the gradient on both sides.
     length_squared = sum(
         jnp.vdot(g, p).real
-        for g, p in zip(jax.tree.leaves(gradient), jax.tree.leaves(product), strict=True)
+        for g, p in zip(
+            jax.tree.leaves(gradient), jax.tree.leaves(product), strict=True
+        )
     )
     # Target a small Fubini-Study displacement in radians.
     target = 0.02
     # Scale a downhill step by its sampled metric length.
     scale = target / jnp.sqrt(length_squared)
     # Apply the same scalar step size to every parameter leaf.
-    state.parameters = jax.tree.map(lambda p, g: p - scale * g, state.parameters, gradient)
+    state.parameters = jax.tree.map(
+        lambda p, g: p - scale * g, state.parameters, gradient
+    )
     # Measure the resulting angle without sampling the overlap.
     after = state.to_array(max_states=81)
     # Projective distance is insensitive to an overall phase.

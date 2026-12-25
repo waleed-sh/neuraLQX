@@ -37,7 +37,9 @@ def main():
     # Allow the shift to reach every value of the only site.
     support = nqx.operator.SiteSupport(large, ((0,),))
     # Sum over the complete set of output labels for this small problem.
-    full = nqx.operator.embed_operator(objective, embedding, n_probes=None, output_proposal=support)
+    full = nqx.operator.embed_operator(
+        objective, embedding, n_probes=None, output_proposal=support
+    )
     # Isolate the part that leaves the variational subspace.
     outside = nqx.operator.outgoing_residual(
         objective, embedding, n_probes=None, output_proposal=support

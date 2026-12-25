@@ -29,9 +29,13 @@ from neuralqx.operator import symbolic as s
 
 def main():
     # Create an open chain with fourteen spin variables.
-    graph = nqx.graph.Graph([((i, 0, 0), (i + 1, 0, 0)) for i in range(14)], is_planar=True)
+    graph = nqx.graph.Graph(
+        [((i, 0, 0), (i + 1, 0, 0)) for i in range(14)], is_planar=True
+    )
     # Use Pauli Z eigenvalues for the spin on each edge.
-    space = nqx.hilbert.HomogeneousHilbert(graph, nqx.hilbert.ExplicitLocalSpace((-1, 1)))
+    space = nqx.hilbert.HomogeneousHilbert(
+        graph, nqx.hilbert.ExplicitLocalSpace((-1, 1))
+    )
     # Couple nearest neighbours ferromagnetically along the open chain.
     bonds = [(i, i + 1) for i in range(space.size - 1)]
     # Use unit coupling and a unit transverse field.
@@ -58,7 +62,9 @@ def main():
     # Evaluate the gradient at the same parameters as the energy.
     stats, gradient = state.expect_and_grad(hamiltonian, options=options)
     # Identify the matrix-shaped parameter block of the Jastrow model.
-    coupling = next(leaf[..., 0] for leaf in jax.tree.leaves(gradient) if leaf.ndim == 3)
+    coupling = next(
+        leaf[..., 0] for leaf in jax.tree.leaves(gradient) if leaf.ndim == 3
+    )
     # Retain the upper triangle of the symmetric pair derivatives.
     rows, cols = np.triu_indices(space.size, k=1)
     # Rank bonds by the magnitude of their energy sensitivity.
@@ -68,7 +74,9 @@ def main():
     # Show the leading three derivatives in site order.
     for i in rank[:3]:
         # A sign indicates which way to vary that matrix entry.
-        print(f"pair = ({rows[i]}, {cols[i]})   derivative = {coupling[rows[i], cols[i]]:+.5f}")
+        print(
+            f"pair = ({rows[i]}, {cols[i]})   derivative = {coupling[rows[i], cols[i]]:+.5f}"
+        )
 
 
 if __name__ == "__main__":

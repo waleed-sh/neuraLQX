@@ -38,7 +38,11 @@ def main():
     # Enumerate all assignments of the free charges.
     choices = jnp.array(list(product((-1, 0, 1), repeat=len(free))), dtype=space.dtype)
     # Insert the assignments into otherwise empty charge networks.
-    seeds = jnp.zeros((len(choices), space.size), dtype=space.dtype).at[:, free].set(choices)
+    seeds = (
+        jnp.zeros((len(choices), space.size), dtype=space.dtype)
+        .at[:, free]
+        .set(choices)
+    )
     # Reconstruct the dependent charges in the order required by Gauss law.
     networks = space.reimpose_gauge_fixing(seeds)
 

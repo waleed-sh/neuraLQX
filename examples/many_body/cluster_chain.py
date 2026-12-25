@@ -62,9 +62,13 @@ class ClusterChain(nqx.operator.ComputationalOperator):
 
 def main():
     # Place six link variables in order along an open chain.
-    graph = nqx.graph.Graph([((i, 0, 0), (i + 1, 0, 0)) for i in range(6)], is_planar=True)
+    graph = nqx.graph.Graph(
+        [((i, 0, 0), (i + 1, 0, 0)) for i in range(6)], is_planar=True
+    )
     # Use Pauli Z eigenvalues for the spin on each edge.
-    space = nqx.hilbert.HomogeneousHilbert(graph, nqx.hilbert.ExplicitLocalSpace((-1, 1)))
+    space = nqx.hilbert.HomogeneousHilbert(
+        graph, nqx.hilbert.ExplicitLocalSpace((-1, 1))
+    )
     # Construct the negative sum of open-chain Z X Z stabilisers.
     hamiltonian = ClusterChain(space)
     # Count the exact levels on six sites without constructing Pauli products.
