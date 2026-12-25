@@ -173,7 +173,9 @@ def _linear_operator_terms(
         terms: list[OperatorTerm] = []
         for idx, child in enumerate(operator.operators):
             child_coeff = (
-                coefficients[idx] if unit else jnp.asarray(coefficient) * coefficients[idx]
+                coefficients[idx]
+                if unit
+                else jnp.asarray(coefficient) * coefficients[idx]
             )
             terms.extend(_linear_operator_terms(child, coefficient=child_coeff))
         return tuple(terms)

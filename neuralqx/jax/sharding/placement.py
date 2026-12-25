@@ -119,12 +119,20 @@ _lock = RLock()
 
 def cached_array(value, layout, transform):
     """Reuse a transformation of an immutable array while its source is alive."""
-    if not isinstance(value, jax.Array) or isinstance(value, jax.core.Tracer) or value.is_deleted():
+    if (
+        not isinstance(value, jax.Array)
+        or isinstance(value, jax.core.Tracer)
+        or value.is_deleted()
+    ):
         return transform(value, layout)
     key = (id(value), layout, transform)
     with _lock:
         item = _copies.get(key)
-        if item is not None and item[0]() is value and not any(x.is_deleted() for x in item[2]):
+        if (
+            item is not None
+            and item[0]() is value
+            and not any(x.is_deleted() for x in item[2])
+        ):
             _copies.move_to_end(key)
             return item[1]
 
@@ -154,7 +162,9 @@ def _remember(value, layout, transform, result):
 def shared_operand(value, layout):
     """Stage an immutable operator leaf on the consuming mesh, never caching mutable input."""
     if isinstance(value, jax.Array) and not isinstance(value, jax.core.Tracer):
-        if value.committed and not isinstance(value.sharding, jax.sharding.SingleDeviceSharding):
+        if value.committed and not isinstance(
+            value.sharding, jax.sharding.SingleDeviceSharding
+        ):
             return value
         return cached_array(value, layout, place_global_array)
     return _place(value, layout)
@@ -175,7 +185,9 @@ def local_model_view(tree, workers):
 
     def local(value, layout):
         if isinstance(value, (np.ndarray, jax.ShapeDtypeStruct)):
-            return _place(value, jax.sharding.SingleDeviceSharding(layout.mesh.devices.flat[0]))
+            return _place(
+                value, jax.sharding.SingleDeviceSharding(layout.mesh.devices.flat[0])
+            )
         if not isinstance(value, jax.Array) or isinstance(value, jax.core.Tracer):
             return value
         if not value.committed:

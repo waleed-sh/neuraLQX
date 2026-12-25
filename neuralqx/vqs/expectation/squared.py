@@ -41,7 +41,9 @@ from neuralqx.vqs.estimators.operators import squared_operator_parents
 from neuralqx.vqs.estimators.statistics import statistics
 
 
-@instrument("gradient.operator_squares", detail="detailed", category="neuralqx.gradient")
+@instrument(
+    "gradient.operator_squares", detail="detailed", category="neuralqx.gradient"
+)
 def operator_squared_expect_and_grad(vstate, operator, samples, sample_shape, options):
     """Dispatch complete squared parents across operators, or return None.
 
@@ -180,7 +182,9 @@ def _squared_values_and_grad(
                     values = jnp.abs(evaluate(batch, source, variables)) ** 2
                     return jnp.mean(values), values
 
-                (_, values), gradient = jax.value_and_grad(target_loss, has_aux=True)(local_params)
+                (_, values), gradient = jax.value_and_grad(target_loss, has_aux=True)(
+                    local_params
+                )
                 # A diagonal branch bypasses the network altogether. It has
                 # neither a target derivative nor a denominator derivative.
                 denominator = zero_values if diagonal else values
@@ -189,7 +193,10 @@ def _squared_values_and_grad(
             return branch
 
         zero = (zero_values, zero_values, zero_gradient)
-        branches = (*(make_branch(op, i) for i, op in enumerate(operators)), lambda _: zero)
+        branches = (
+            *(make_branch(op, i) for i, op in enumerate(operators)),
+            lambda _: zero,
+        )
 
         def step(carry, index):
             # Differentiate within the scan, not through the whole scan. Only
@@ -198,7 +205,9 @@ def _squared_values_and_grad(
             return jax.tree.map(jnp.add, carry, contribution), None
 
         (values, denominator, gradient), _ = jax.lax.scan(step, zero, slots)
-        values, denominator, gradient = jax.lax.psum((values, denominator, gradient), operator_axis)
+        values, denominator, gradient = jax.lax.psum(
+            (values, denominator, gradient), operator_axis
+        )
         if sample_axis is not None:
             gradient = jax.lax.pmean(gradient, sample_axis)
         return values, denominator, gradient
@@ -213,7 +222,9 @@ def _squared_values_and_grad(
     # Differentiate both the squared estimator and the normalized sampling
     # measure. In the ordinary non-diagonal case this is exactly
     # ((machine_pow - 2) * values - machine_pow * mean(values)) / n_samples.
-    source_weight = (machine_pow * (values - jnp.mean(values)) - 2 * denominator) / values.size
+    source_weight = (
+        machine_pow * (values - jnp.mean(values)) - 2 * denominator
+    ) / values.size
     source_gradient = source_pullback(source_weight.astype(logs.dtype))[0]
     gradient = jax.tree.map(
         lambda target, source: jnp.conj(target + source), gradient, source_gradient

@@ -106,7 +106,9 @@ def _expect_and_forces_sequence(
             # Only the model input flattens. Statistics retain the chain axes.
             flat, _ = flatten_samples(samples, vstate.hilbert.size)
             samples = place_sample_batch(flat)
-        return _standard_covariance(vstate, samples, estimators.data, options.chunk_size, gradient)
+        return _standard_covariance(
+            vstate, samples, estimators.data, options.chunk_size, gradient
+        )
     stats = estimators.to_stats()
     forces = forces_from_local_values(
         vstate, samples, estimators.data, stats=stats, chunk_size=options.chunk_size
@@ -146,7 +148,9 @@ def _discrete_covariance(vstate, operator, kwargs, *, gradient):
         raise NeuralqxValueError("Forces are only defined for Hermitian operators.")
     terms = discrete_linear_terms(operator)
     if terms is not None and len(terms) > 1:
-        return _expect_and_forces_sequence(vstate, (operator,), kwargs, gradient=gradient)
+        return _expect_and_forces_sequence(
+            vstate, (operator,), kwargs, gradient=gradient
+        )
     samples = kwargs.pop("samples", None)
     samples = estimator_samples(vstate, samples)
     operator_streaming_chunk_size = kwargs.pop("operator_streaming_chunk_size", None)
@@ -170,8 +174,12 @@ def _discrete_covariance(vstate, operator, kwargs, *, gradient):
     # operator overrides. Only fuse the standard summary and its pullback.
     estimators = local_estimators(vstate, operator, samples=samples, options=options)
     if type(estimators) is LocalEstimators:
-        return _standard_covariance(vstate, samples, estimators.data, options.chunk_size, gradient)
-    layout = chunked_model_layout(samples, (vstate.parameters, vstate.model_state), options.chunk_size)
+        return _standard_covariance(
+            vstate, samples, estimators.data, options.chunk_size, gradient
+        )
+    layout = chunked_model_layout(
+        samples, (vstate.parameters, vstate.model_state), options.chunk_size
+    )
     flat_samples, _sample_shape = flatten_samples(samples, operator.hilbert.size)
     stats = estimators.to_stats()
     forces = _forces_from_local_values_kernel(
@@ -210,8 +218,13 @@ def _standard_covariance(vstate, samples, values, chunk_size, gradient):
     )
 
 
-@instrument("gradient.statistics_and_forces", detail="detailed", category="neuralqx.gradient")
-@partial(jax.jit, static_argnames=("apply_variables", "merge_variables", "chunk_size", "layout"))
+@instrument(
+    "gradient.statistics_and_forces", detail="detailed", category="neuralqx.gradient"
+)
+@partial(
+    jax.jit,
+    static_argnames=("apply_variables", "merge_variables", "chunk_size", "layout"),
+)
 def _statistics_and_forces(
     apply_variables,
     merge_variables,
@@ -327,7 +340,11 @@ def forces_from_local_values(
     chunk_size = vstate.chunk_size if chunk_size is None else chunk_size
     parameters, state, flat_samples, mean = place_operands(
         (vstate.parameters, vstate.model_state, flat_samples, stats.mean),
-        replicas_for(flat_values) if getattr(vstate, "_replica_layout", None) is None else None,
+        (
+            replicas_for(flat_values)
+            if getattr(vstate, "_replica_layout", None) is None
+            else None
+        ),
     )
     return _forces_from_local_values_kernel(
         vstate.apply_variables_kernel,
@@ -355,7 +372,11 @@ def forces_from_cotangent(
     flat_cotangent = place_sample_batch(flat_cotangent)
     parameters, state, flat_samples = place_operands(
         (vstate.parameters, vstate.model_state, flat_samples),
-        replicas_for(flat_cotangent) if getattr(vstate, "_replica_layout", None) is None else None,
+        (
+            replicas_for(flat_cotangent)
+            if getattr(vstate, "_replica_layout", None) is None
+            else None
+        ),
     )
     return _forces_from_cotangent_kernel(
         vstate.apply_variables_kernel,
@@ -365,13 +386,21 @@ def forces_from_cotangent(
         flat_samples,
         flat_cotangent,
         vstate.chunk_size,
-        layout=chunked_model_layout(flat_samples, (parameters, state), vstate.chunk_size),
+        layout=chunked_model_layout(
+            flat_samples, (parameters, state), vstate.chunk_size
+        ),
     )
 
 
 @partial(
     jax.jit,
-    static_argnames=("apply_variables", "merge_variables", "chunk_size", "layout", "project"),
+    static_argnames=(
+        "apply_variables",
+        "merge_variables",
+        "chunk_size",
+        "layout",
+        "project",
+    ),
 )
 def _forces_from_local_values_kernel(
     apply_variables: Any,
@@ -405,7 +434,13 @@ def _forces_from_local_values_kernel(
 
 @partial(
     jax.jit,
-    static_argnames=("apply_variables", "merge_variables", "chunk_size", "layout", "project"),
+    static_argnames=(
+        "apply_variables",
+        "merge_variables",
+        "chunk_size",
+        "layout",
+        "project",
+    ),
 )
 def _forces_from_cotangent_kernel(
     apply_variables: Any,
@@ -445,7 +480,8 @@ def _forces_from_cotangent_kernel(
             cot = jnp.asarray(cotangent, dtype=logs.dtype)
             with jax.named_scope("gradient.backward_pullback"):
                 return jax.tree.map(
-                    lambda x: jnp.conj(x) if jnp.iscomplexobj(x) else x, pullback(cot)[0]
+                    lambda x: jnp.conj(x) if jnp.iscomplexobj(x) else x,
+                    pullback(cot)[0],
                 )
         logpsi, pullback = neuralqx_vjp(logpsi_params, parameters, conjugate=True)
     with jax.named_scope("gradient.backward_pullback"):

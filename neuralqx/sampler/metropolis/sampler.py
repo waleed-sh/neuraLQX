@@ -157,7 +157,9 @@ class MetropolisSampler(AbstractSampler):
         # Direct sampler users do not necessarily construct a VariationalState.
         layout = model_layout()
         if layout is not None:
-            object.__setattr__(self, "machine_pow", place_shared(self.machine_pow, layout))
+            object.__setattr__(
+                self, "machine_pow", place_shared(self.machine_pow, layout)
+            )
             object.__setattr__(self, "rule", place_shared(self.rule, layout))
 
     def replace(self, **updates: Any) -> MetropolisSampler:
@@ -246,7 +248,9 @@ class MetropolisSampler(AbstractSampler):
             # A completed chain returns a replicated count. Start with that
             # placement so the first and all later resets share a signature.
             n_steps=jnp.zeros(
-                (), dtype=jnp.int32, device=NamedSharding(sample_mesh(), PartitionSpec())
+                (),
+                dtype=jnp.int32,
+                device=NamedSharding(sample_mesh(), PartitionSpec()),
             ),
             n_accepted_per_chain=accepted,
         )
@@ -367,7 +371,12 @@ class MetropolisSampler(AbstractSampler):
 
     @partial(
         jax.jit,
-        static_argnames=("apply_fn", "chain_length", "return_log_probabilities", "discard"),
+        static_argnames=(
+            "apply_fn",
+            "chain_length",
+            "return_log_probabilities",
+            "discard",
+        ),
     )
     def _sample_chain_local(
         self,

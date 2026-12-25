@@ -52,7 +52,9 @@ def _complete_chains(values):
             if size > 1 and remaining % size == 0:
                 axes.append(axis)
                 remaining //= size
-    spec = jax.sharding.PartitionSpec(tuple(axes) or None, *((None,) * (values.ndim - 1)))
+    spec = jax.sharding.PartitionSpec(
+        tuple(axes) or None, *((None,) * (values.ndim - 1))
+    )
     return jax.sharding.reshard(values, layout.update(spec=spec))
 
 
@@ -74,7 +76,9 @@ def as_chain_matrix(values: Any, *, chain_axis: int | None = 0) -> jax.Array:
     if axis < 0:
         axis += arr.ndim
     if axis < 0 or axis >= arr.ndim:
-        raise NeuralqxValueError(f"chain_axis={chain_axis} is invalid for shape {arr.shape}.")
+        raise NeuralqxValueError(
+            f"chain_axis={chain_axis} is invalid for shape {arr.shape}."
+        )
     arr = _complete_chains(jnp.moveaxis(arr, axis, 0))
     return arr.reshape((arr.shape[0], prod(arr.shape[1:])))
 

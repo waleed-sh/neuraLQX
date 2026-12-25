@@ -294,7 +294,9 @@ def _restore_template(state, manifest, sampler_mode):
         else jax.sharding.NamedSharding(mesh, jax.sharding.PartitionSpec())
     )
     if state._operator_layout is not None:
-        replica = jax.sharding.SingleDeviceSharding(state._operator_layout.mesh.devices.flat[0])
+        replica = jax.sharding.SingleDeviceSharding(
+            state._operator_layout.mesh.devices.flat[0]
+        )
     payload = {
         "variables": state.variables,
         "sampler_key": _array_template(leaves["['sampler_key']"], replica),
@@ -369,7 +371,9 @@ def _restore_template(state, manifest, sampler_mode):
             for name in ("log_density", "exponent_score", "exponent"):
                 item = leaves[f"['importance']['measure']['{name}']"]
                 placement = replica
-                if name != "exponent" and isinstance(payload["samples"].sharding, jax.sharding.NamedSharding):
+                if name != "exponent" and isinstance(
+                    payload["samples"].sharding, jax.sharding.NamedSharding
+                ):
                     layout = payload["samples"].sharding
                     placement = jax.sharding.NamedSharding(
                         layout.mesh,
@@ -581,8 +585,12 @@ def load_variational_state(
                 )
             config = getattr(state.sampler, "importance_sampling", None)
             importance_exponent = place_shared(
-                state.machine_pow if config is None else jax.numpy.asarray(
-                    config.exponent, dtype=jax.numpy.result_type(float)
+                (
+                    state.machine_pow
+                    if config is None
+                    else jax.numpy.asarray(
+                        config.exponent, dtype=jax.numpy.result_type(float)
+                    )
                 ),
                 state._replica_layout,
             )

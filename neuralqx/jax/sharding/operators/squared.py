@@ -51,7 +51,9 @@ def squared_term_plan(parents, sample_count, *, enabled):
     A single parent has no independent square to distribute. Generic discrete
     operators retain their existing eager connectivity implementation.
     """
-    if len(parents) < 2 or not all(isinstance(op, ComputationalOperator) for op in parents):
+    if len(parents) < 2 or not all(
+        isinstance(op, ComputationalOperator) for op in parents
+    ):
         return None
     return plan_distributed_execution(
         DistributedPhase.OPERATOR_LOCAL_VALUES,
@@ -63,7 +65,9 @@ def squared_term_plan(parents, sample_count, *, enabled):
     )
 
 
-def execution_arguments(plan, *, chunk_size, operator_streaming, operator_streaming_chunk_size):
+def execution_arguments(
+    plan, *, chunk_size, operator_streaming, operator_streaming_chunk_size
+):
     """Separate dynamic slot indices from hashable compilation settings."""
     indices = _place_term_indices(plan)
     stream, connection_chunk_size = resolve_streaming_policy(
@@ -101,14 +105,20 @@ def amplitude_dtype(logpsi, parents):
     return jnp.result_type(logpsi.dtype, *(op.dtype for op in parents))
 
 
-@instrument("operators.sharded_squares", detail="detailed", category="neuralqx.operator")
-def sharded_squared_values(apply_variables, variables, samples, parents, plan, **options):
+@instrument(
+    "operators.sharded_squares", detail="detailed", category="neuralqx.operator"
+)
+def sharded_squared_values(
+    apply_variables, variables, samples, parents, plan, **options
+):
     """Return the per-sample sum of independent squared actions on a work mesh."""
     indices, settings = execution_arguments(plan, **options)
     shared = NamedSharding(plan.mesh, P())
     parents = tuple(place_operator(op, shared) for op in parents)
     variables, samples = place_operands((variables, samples), shared)
-    return _squared_values(apply_variables, variables, samples, parents, indices, **settings)
+    return _squared_values(
+        apply_variables, variables, samples, parents, indices, **settings
+    )
 
 
 @partial(

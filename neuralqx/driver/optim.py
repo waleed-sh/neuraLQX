@@ -38,7 +38,9 @@ def place_optimizer_state(state, history):
     shape. A factored accumulator need not have the shape of any parameter.
     Never call a user-supplied optimizer initializer a second time.
     """
-    layout = getattr(state, "_replica_layout", None) or getattr(state, "_operator_layout", None)
+    layout = getattr(state, "_replica_layout", None) or getattr(
+        state, "_operator_layout", None
+    )
     if layout is None:
         return history
     if getattr(state, "_operator_layout", None) is not None:

@@ -90,8 +90,12 @@ def tensor_term_values(
         groups.setdefault(key, []).append(index)
 
     workers = mesh.shape[operator_axis]
-    work_axes = (operator_axis,) if sample_axis is None else (operator_axis, sample_axis)
-    weights_dtype = jnp.result_type(logs, *coefficients, *(op.dtype for op in operators))
+    work_axes = (
+        (operator_axis,) if sample_axis is None else (operator_axis, sample_axis)
+    )
+    weights_dtype = jnp.result_type(
+        logs, *coefficients, *(op.dtype for op in operators)
+    )
     sample_layout = NamedSharding(mesh, P(sample_axis))
     logs = jax.lax.with_sharding_constraint(logs, sample_layout)
     states = jax.lax.with_sharding_constraint(states, sample_layout)
@@ -126,7 +130,9 @@ def tensor_term_values(
             return rows
 
         def padding(batch):
-            targets = jnp.broadcast_to(batch[:, None, :], (len(batch), width, batch.shape[-1]))
+            targets = jnp.broadcast_to(
+                batch[:, None, :], (len(batch), width, batch.shape[-1])
+            )
             return worker_value(targets), worker_value(
                 jnp.zeros((len(batch), width), dtype=weights_dtype)
             )
@@ -184,7 +190,9 @@ def tensor_term_values(
         def step(accumulator, slot):
             targets, weights = connect(slot, states, group_ops, group_weights)
             actions = (
-                weights.sum(-1) if diagonal else evaluate(variables, states, logs, targets, weights)
+                weights.sum(-1)
+                if diagonal
+                else evaluate(variables, states, logs, targets, weights)
             )
             values = jnp.abs(actions) ** 2 if squared else actions
             return accumulator + values.sum(axis=0), None

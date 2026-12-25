@@ -200,7 +200,9 @@ class ComputationalOperator(DiscreteOperator):
         if stream:
             flat = place_operator_batch(flat)
 
-        operator = place_operator(self, replicas_for(flat)) if jax.device_count() > 1 else self
+        operator = (
+            place_operator(self, replicas_for(flat)) if jax.device_count() > 1 else self
+        )
 
         if stream:
             x_primes, mels = streamed_connected_components(

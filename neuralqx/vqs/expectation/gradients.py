@@ -104,7 +104,9 @@ def expect_and_grad(
             )
         stats, grad = importance_expect_and_grad(vstate, operator, kwargs)
     else:
-        covariance_valid = can_use_covariance(operator, machine_pow=_dispatch_power(vstate))
+        covariance_valid = can_use_covariance(
+            operator, machine_pow=_dispatch_power(vstate)
+        )
         if use_covariance is None:
             use_covariance = covariance_valid
         elif use_covariance and not covariance_valid:
@@ -168,7 +170,10 @@ def _expect_and_grad_noncovariance(
     validate_operator_hilbert(vstate, operator)
     if expectation_transform is None and (
         options.operator_sharding is True
-        or (options.operator_sharding is None and config.get("operator_sharding_enabled"))
+        or (
+            options.operator_sharding is None
+            and config.get("operator_sharding_enabled")
+        )
     ):
         from .squared import operator_squared_expect_and_grad
 
@@ -245,10 +250,19 @@ def _expect_and_grad_noncovariance(
                     )
                 )
         connections = tuple(connections)
-        layout = model_work_layout(flat_samples, (vstate.parameters, vstate.model_state))
-        if len(connections) > 1 and any(owner is not None for _, _, owner in connections):
+        layout = model_work_layout(
+            flat_samples, (vstate.parameters, vstate.model_state)
+        )
+        if len(connections) > 1 and any(
+            owner is not None for _, _, owner in connections
+        ):
             return _compact_squares(
-                vstate, flat_samples, connections, sample_shape, model_chunk_size, layout
+                vstate,
+                flat_samples,
+                connections,
+                sample_shape,
+                model_chunk_size,
+                layout,
             )
         evaluate = (
             _squared_expect_and_grad
@@ -269,7 +283,11 @@ def _expect_and_grad_noncovariance(
             **extra,
         )
 
-    parameters, model_state, power = vstate.parameters, vstate.model_state, vstate.machine_pow
+    parameters, model_state, power = (
+        vstate.parameters,
+        vstate.model_state,
+        vstate.machine_pow,
+    )
     workers = getattr(vstate, "_operator_layout", None)
     if workers is not None and options.operator_sharding is not False and plan is None:
         # Stage both the action and the score before the VJP hides their devices.
@@ -444,7 +462,9 @@ def _sharded_squared_expect_and_grad(
         ),
         out_specs=(P(axis), P()),
     )
-    values, gradient = mapped(parameters, model_state, samples, connections, machine_pow)
+    values, gradient = mapped(
+        parameters, model_state, samples, connections, machine_pow
+    )
     return statistics(values.reshape(sample_shape)), gradient
 
 
@@ -499,11 +519,17 @@ def _squared_target(
         if owners is None:
             local = jnp.sum(contributions, axis=-1)
         else:
-            local = jnp.zeros(len(samples), contributions.dtype).at[owners].add(contributions)
+            local = (
+                jnp.zeros(len(samples), contributions.dtype)
+                .at[owners]
+                .add(contributions)
+            )
         values = jnp.abs(local) ** 2
         return jnp.mean(values), values
 
-    (_, values), target_gradient = jax.value_and_grad(target_loss, has_aux=True)(parameters)
+    (_, values), target_gradient = jax.value_and_grad(target_loss, has_aux=True)(
+        parameters
+    )
     return values, target_gradient
 
 
@@ -524,7 +550,9 @@ def _compact_squares(vstate, samples, connections, sample_shape, chunk_size, lay
     logs, pullback = _square_sources(*model, chunk_size=chunk_size, layout=layout)
     total = None
     for connection in connections:
-        term = _square_contribution(*model, logs, connection, chunk_size=chunk_size, layout=layout)
+        term = _square_contribution(
+            *model, logs, connection, chunk_size=chunk_size, layout=layout
+        )
         total = term if total is None else _add_contributions(total, term)
     return _compact_summary(
         *total,
@@ -539,7 +567,9 @@ def _compact_squares(vstate, samples, connections, sample_shape, chunk_size, lay
 @partial(jax.jit, static_argnames=("apply", "merge", "chunk_size", "layout"))
 def _square_sources(apply, merge, parameters, state, samples, *, chunk_size, layout):
     def log_value(p):
-        return apply_batched(apply, merge(p, state), samples, chunk_size=chunk_size, layout=layout)
+        return apply_batched(
+            apply, merge(p, state), samples, chunk_size=chunk_size, layout=layout
+        )
 
     return jax.vjp(log_value, parameters)
 
@@ -550,7 +580,15 @@ def _square_contribution(
 ):
     if layout is None:
         return _squared_target(
-            apply, merge, parameters, state, samples, logs, connection, chunk_size, False
+            apply,
+            merge,
+            parameters,
+            state,
+            samples,
+            logs,
+            connection,
+            chunk_size,
+            False,
         )
 
     from jax.sharding import PartitionSpec as P
@@ -597,7 +635,9 @@ def _add_contributions(total, term):
 
 
 @partial(jax.jit, static_argnames=("sample_shape", "sharded"))
-def _compact_summary(values, gradient, machine_pow, logs, pullback, *, sample_shape, sharded):
+def _compact_summary(
+    values, gradient, machine_pow, logs, pullback, *, sample_shape, sharded
+):
     if sharded:
         gradient = jax.tree.map(lambda g: jnp.mean(g, axis=0), gradient)
     gradient = _finish_squares(values, gradient, machine_pow, logs, pullback)
@@ -673,7 +713,9 @@ def _squared_values_and_grad(
     )
 
 
-def _finish_squares(values, gradient, machine_pow, logpsi, source_pullback, axis_name=None):
+def _finish_squares(
+    values, gradient, machine_pow, logpsi, source_pullback, axis_name=None
+):
     mean = jnp.mean(values)
     if axis_name is not None:
         mean = jax.lax.pmean(mean, axis_name)
@@ -746,7 +788,10 @@ def _expect_and_grad_biadjoint(
     return stats, gradient
 
 
-@partial(jax.jit, static_argnames=("apply_variables", "merge_variables", "chunk_size", "layout"))
+@partial(
+    jax.jit,
+    static_argnames=("apply_variables", "merge_variables", "chunk_size", "layout"),
+)
 def _biadjoint_gradient(
     apply_variables,
     merge_variables,

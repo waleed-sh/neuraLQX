@@ -70,7 +70,9 @@ class OutputSupport(Struct):
     @property
     def capacity(self):
         """Maximum number of candidate slots per input, including duplicates and padding."""
-        raise NeuralqxNotImplementedError("An output cover must give its maximum number of slots.")
+        raise NeuralqxNotImplementedError(
+            "An output cover must give its maximum number of slots."
+        )
 
     def workspace_width(self, probes):
         """Return the number of candidate slots needed for one source.
@@ -89,7 +91,9 @@ class OutputSupport(Struct):
         `(batch, capacity)`. True slots are admissible configurations of the
         target Hilbert space. Repeated labels are allowed.
         """
-        raise NeuralqxNotImplementedError("An output cover must supply its target labels and mask.")
+        raise NeuralqxNotImplementedError(
+            "An output cover must supply its target labels and mask."
+        )
 
     def draw(self, states, keys, probes):
         """Draw outputs and return their log inverse-probability weights.
@@ -110,9 +114,15 @@ class OutputSupport(Struct):
         degrees = jnp.count_nonzero(counts, axis=1).astype(jnp.int32)
         ranks, weights = uniform_ranks(keys, degrees, probes, self.capacity)
         if targets.shape[1] == 0:
-            return jnp.broadcast_to(states[:, None], (*ranks.shape, states.shape[-1])), weights
+            return (
+                jnp.broadcast_to(states[:, None], (*ranks.shape, states.shape[-1])),
+                weights,
+            )
         selected = jnp.take_along_axis(targets, ranks[..., None], axis=1)
-        return jnp.where(jnp.isfinite(weights)[..., None], selected, states[:, None]), weights
+        return (
+            jnp.where(jnp.isfinite(weights)[..., None], selected, states[:, None]),
+            weights,
+        )
 
 
 def uniform_ranks(keys, degrees, probes, capacity):
@@ -124,12 +134,16 @@ def uniform_ranks(keys, degrees, probes, capacity):
     pad the row to its declared capacity.
     """
     if probes is None:
-        ranks = jnp.broadcast_to(jnp.arange(max(1, capacity)), (len(keys), max(1, capacity)))
+        ranks = jnp.broadcast_to(
+            jnp.arange(max(1, capacity)), (len(keys), max(1, capacity))
+        )
         return ranks, jnp.where(ranks < degrees[:, None], 0.0, -jnp.inf)
-    ranks = jax.vmap(lambda k, d: jax.random.randint(k, (probes,), 0, jnp.maximum(1, d)))(
-        keys, degrees
+    ranks = jax.vmap(
+        lambda k, d: jax.random.randint(k, (probes,), 0, jnp.maximum(1, d))
+    )(keys, degrees)
+    log_weight = jnp.log(jnp.maximum(1, degrees).astype(jnp.result_type(1.0))) - log(
+        probes
     )
-    log_weight = jnp.log(jnp.maximum(1, degrees).astype(jnp.result_type(1.0))) - log(probes)
     return ranks, jnp.broadcast_to(
         jnp.where(degrees > 0, log_weight, -jnp.inf)[:, None], ranks.shape
     )
@@ -170,7 +184,9 @@ class UnionSupport(OutputSupport):
 
     def rows(self, states):
         pairs = [t.rows(states) for t in self.terms]
-        return tuple(jnp.concatenate(items, axis=1) for items in zip(*pairs, strict=True))
+        return tuple(
+            jnp.concatenate(items, axis=1) for items in zip(*pairs, strict=True)
+        )
 
 
 class ProductSupport(OutputSupport):
@@ -217,7 +233,9 @@ class EmbeddedSupport(OutputSupport):
         y, w = self.parent.draw(self.embedding.embed(states), keys, probes)
         sources, inside = self.embedding.project(y)
         ok = inside & jnp.isfinite(w)
-        return jnp.where(ok[..., None], sources, states[:, None]), jnp.where(ok, w, -jnp.inf)
+        return jnp.where(ok[..., None], sources, states[:, None]), jnp.where(
+            ok, w, -jnp.inf
+        )
 
 
 class SiteSupport(OutputSupport):
@@ -270,14 +288,18 @@ class SiteSupport(OutputSupport):
         original = self.hilbert.states_to_local_indices(states)
         blocks = []
         for g, size in zip(self.sites, self.sizes, strict=True):
-            indices = jnp.broadcast_to(original[:, None], (len(states), size, states.shape[1]))
+            indices = jnp.broadcast_to(
+                original[:, None], (len(states), size, states.shape[1])
+            )
             if g:
                 dims = tuple(self.hilbert.local_sizes[s] for s in g)
                 digits = jnp.stack(
                     jnp.unravel_index(jnp.arange(size, dtype=jnp.int32), dims), axis=-1
                 )
                 indices = indices.at[:, :, jnp.array(g)].set(digits[None])
-            blocks.append(self.hilbert.local_indices_to_states(indices, dtype=states.dtype))
+            blocks.append(
+                self.hilbert.local_indices_to_states(indices, dtype=states.dtype)
+            )
         labels = jnp.concatenate(blocks, axis=1)
         return labels, self.hilbert.is_valid(labels)
 
@@ -295,7 +317,9 @@ class SiteSupport(OutputSupport):
         def one(x, k):
             choice, refresh = jax.random.split(k)
             selected = jax.random.randint(choice, (probes,), 0, len(self.sites))
-            digits = jax.random.randint(refresh, (probes, len(sizes)), 0, sizes, dtype=jnp.int32)
+            digits = jax.random.randint(
+                refresh, (probes, len(sizes)), 0, sizes, dtype=jnp.int32
+            )
             return jnp.where(masks[selected], digits, x)
 
         idx = jax.vmap(one)(original, keys)
@@ -347,14 +371,18 @@ class _BoundMixture(Struct):
     fraction: float = field(static=True)
 
     def workspace_width(self, probes):
-        return max(probes, self.reverse.max_conn_size if self.reverse is not None else 0)
+        return max(
+            probes, self.reverse.max_conn_size if self.reverse is not None else 0
+        )
 
     def draw(self, states, keys, probes):
         sizes = jnp.asarray(self.hilbert.local_sizes, dtype=jnp.int32)
         log_uniform = -sum(log(d) for d in self.hilbert.local_sizes)
         if self.reverse is None or self.fraction == 1:
             digits = jax.vmap(
-                lambda k: jax.random.randint(k, (probes, len(sizes)), 0, sizes, dtype=jnp.int32)
+                lambda k: jax.random.randint(
+                    k, (probes, len(sizes)), 0, sizes, dtype=jnp.int32
+                )
             )(keys)
             ys = self.hilbert.local_indices_to_states(digits, dtype=states.dtype)
             ok = self.hilbert.is_valid(ys)
@@ -384,7 +412,9 @@ class _BoundMixture(Struct):
             sparse_y = targets[jnp.arange(len(states)), rank]
 
             def mix(_):
-                broad_y = self.hilbert.local_indices_to_states(digits, dtype=states.dtype)
+                broad_y = self.hilbert.local_indices_to_states(
+                    digits, dtype=states.dtype
+                )
                 in_sparse = jnp.any(
                     (m != 0) & jnp.all(targets == broad_y[:, None], axis=-1), axis=1
                 )
@@ -395,7 +425,10 @@ class _BoundMixture(Struct):
                 )
 
             y, hit, ok = jax.lax.cond(
-                jnp.any(broad), mix, lambda _: (sparse_y, degrees > 0, degrees > 0), None
+                jnp.any(broad),
+                mix,
+                lambda _: (sparse_y, degrees > 0, degrees > 0),
+                None,
             )
             logq = jnp.logaddexp(
                 jnp.log(frac) + log_uniform,
@@ -406,7 +439,9 @@ class _BoundMixture(Struct):
                     -jnp.inf,
                 ),
             )
-            return jnp.where(ok[:, None], y, states), jnp.where(ok, -logq - log(probes), -jnp.inf)
+            return jnp.where(ok[:, None], y, states), jnp.where(
+                ok, -logq - log(probes), -jnp.inf
+            )
 
         if probes == 1:
             y, w = probe(keys)

@@ -187,7 +187,9 @@ def host_operator_term_values(
         mel_buckets.append(mel_terms)
 
     if x_buckets:
-        from neuralqx.vqs.estimators.kernels import local_values_from_operator_term_buckets
+        from neuralqx.vqs.estimators.kernels import (
+            local_values_from_operator_term_buckets,
+        )
         from neuralqx.vqs.estimators.sharded import model_work_layout
 
         # A generic operator can already own a partition of the term axis.

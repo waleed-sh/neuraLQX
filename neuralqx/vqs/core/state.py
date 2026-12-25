@@ -190,7 +190,9 @@ class VariationalState(AbstractVariationalState):
             raise NeuralqxValueError("sampler.hilbert and hilbert disagree.")
 
         self._replica_layout = model_layout()
-        self._operator_layout = replica_layout() if self._replica_layout is None else None
+        self._operator_layout = (
+            replica_layout() if self._replica_layout is None else None
+        )
         self._sampler = place_shared(sampler, self._replica_layout)
 
         # Choosing the covariance identity is a Python dispatch decision.
@@ -499,7 +501,9 @@ class VariationalState(AbstractVariationalState):
         To restore into an existing model with chosen parameter shardings, call
         that state's :meth:`load` instead.
         """
-        from neuralqx.utils.io.serialization.variational import variational_state_from_file
+        from neuralqx.utils.io.serialization.variational import (
+            variational_state_from_file,
+        )
 
         return variational_state_from_file(
             cls,
@@ -1076,7 +1080,12 @@ class VariationalState(AbstractVariationalState):
 
         if "samples" in kwargs:
             raise NeuralqxValueError("expect_to_precision requires fresh samples.")
-        if not (isfinite(atol) and isfinite(rtol) and min(atol, rtol) >= 0 and max(atol, rtol) > 0):
+        if not (
+            isfinite(atol)
+            and isfinite(rtol)
+            and min(atol, rtol) >= 0
+            and max(atol, rtol) > 0
+        ):
             raise NeuralqxValueError(
                 "atol and rtol must be finite and nonnegative, with one positive."
             )
@@ -1086,13 +1095,18 @@ class VariationalState(AbstractVariationalState):
             ("max_lag", 511 if max_lag is None else max_lag, 1),
         ):
             if isinstance(value, bool) or not isinstance(value, int) or value < lower:
-                raise NeuralqxValueError(f"{name} must be an integer of at least {lower}.")
+                raise NeuralqxValueError(
+                    f"{name} must be an integer of at least {lower}."
+                )
         validate_operator_hilbert(self, operator)
         if (
             self.importance_sampling_enabled
             or contains_residual(operator)
             or needs_nodal_residual(self, operator)
-            or any(isinstance(t.operator, PenaltyCost) for t in linear_operator_terms(operator))
+            or any(
+                isinstance(t.operator, PenaltyCost)
+                for t in linear_operator_terms(operator)
+            )
         ):
             # A mean of batch ratios or nonlinear costs is generally biased.
             raise NeuralqxNotImplementedError(
@@ -1261,7 +1275,9 @@ class VariationalState(AbstractVariationalState):
                 raw, impl=str(jax.random.key_impl(self._importance_key))
             )
         if self.importance_sampling_enabled:
-            self._importance_key = place_shared(self._importance_key, self._replica_layout)
+            self._importance_key = place_shared(
+                self._importance_key, self._replica_layout
+            )
         self._sampling_apply = TemperedApply(self.apply_variables_kernel)
         self._blur_operators = None
         if getattr(self.sampler, "operator_blur", None) is not None:

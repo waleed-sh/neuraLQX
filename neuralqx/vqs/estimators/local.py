@@ -93,7 +93,9 @@ def local_estimators(
         parents = squared_operator_parents(operator)
         if parents is not None:
             flat = jnp.asarray(samples).reshape((-1, vstate.hilbert.size))
-            plan = squared_term_plan(parents, len(flat), enabled=options.operator_sharding)
+            plan = squared_term_plan(
+                parents, len(flat), enabled=options.operator_sharding
+            )
             if plan is not None:
                 values = sharded_squared_values(
                     vstate.apply_variables_kernel,

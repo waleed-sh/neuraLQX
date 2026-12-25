@@ -353,11 +353,15 @@ def _fidelity_expect_and_grad_joint_kernel(
 
     def logpsi_i(params: Any, states: Any) -> jax.Array:
         variables = merge_i(params, model_state_i)
-        return apply_batched(apply_i, variables, states, chunk_size=chunk_size_i, layout=layout)
+        return apply_batched(
+            apply_i, variables, states, chunk_size=chunk_size_i, layout=layout
+        )
 
     def logpsi_j(params: Any, states: Any) -> jax.Array:
         variables = merge_j(params, model_state_j)
-        return apply_batched(apply_j, variables, states, chunk_size=chunk_size_j, layout=layout)
+        return apply_batched(
+            apply_j, variables, states, chunk_size=chunk_size_j, layout=layout
+        )
 
     def objective_for_params(params: Any):
         li_x = logpsi_i(params["i"], flat_i)
@@ -404,11 +408,13 @@ def _fidelity_expect_and_grad_joint_kernel(
             # There is no single time axis through several independent
             # groups. Only use the moments here and estimate the uncertainty
             # from the independent group sums, including the shorter tail.
-            stats = WeightedLocalEstimators(numerator, denominator).to_stats(method="iid")
+            stats = WeightedLocalEstimators(numerator, denominator).to_stats(
+                method="iid"
+            )
             centered = numerator - stats.mean * denominator
             whole = centered[:-tail].reshape((groups, group_size)).sum(axis=1)
             # Weight each independent group's influence by its actual draw count.
-            error = jnp.sqrt(jnp.sum(whole**2) + centered[-tail:].sum()**2)
+            error = jnp.sqrt(jnp.sum(whole**2) + centered[-tail:].sum() ** 2)
             error = error / denominator.sum()
             variance = stats.variance
             tau = jnp.where(

@@ -48,9 +48,13 @@ from .tensor_values import term_connections
 
 
 @partial(jax.jit, static_argnames=("apply", "mesh", "sample_axis", "chunk_size"))
-def _operator_reference_logs(apply, variables, states, *, mesh, sample_axis, chunk_size):
+def _operator_reference_logs(
+    apply, variables, states, *, mesh, sample_axis, chunk_size
+):
     """Chunk reference states within their work partition, preserving tensor layout."""
-    layout = None if sample_axis is None else NamedSharding(mesh, PartitionSpec(sample_axis))
+    layout = (
+        None if sample_axis is None else NamedSharding(mesh, PartitionSpec(sample_axis))
+    )
     return apply_batched(apply, variables, states, chunk_size=chunk_size, layout=layout)
 
 
@@ -122,7 +126,9 @@ def sharded_operator_term_values(
     if any(not bool(getattr(term.operator, "is_diagonal", False)) for term in terms):
         logpsi_states = work_states
         if plan.uses_sample_axis and (
-            has_tensor_workers(plan.mesh) or chunk_size is None or len(states) <= chunk_size
+            has_tensor_workers(plan.mesh)
+            or chunk_size is None
+            or len(states) <= chunk_size
         ):
             logpsi_states = place_sample_batch(states)
         logpsi = _operator_reference_logs(
@@ -311,7 +317,9 @@ def _operator_term_branch(
                 mels,
                 chunk_size=model_chunk_size,
             )
-            ratios = jnp.exp(jnp.where(mels != 0, logpsi_connected - logpsi[:, None], 0))
+            ratios = jnp.exp(
+                jnp.where(mels != 0, logpsi_connected - logpsi[:, None], 0)
+            )
             contrib_dtype = jnp.result_type(mels, ratios)
             contrib = jnp.where(
                 mels != 0,

@@ -169,7 +169,9 @@ def _operator_local_values_plan(
         mesh=plan.mesh,
         axis_names=plan.axis_names,
         axis_partitions=plan.axis_partitions,
-        term_indices=_worker_slots(workload.operator_costs, plan.mesh, plan.operator_axis),
+        term_indices=_worker_slots(
+            workload.operator_costs, plan.mesh, plan.operator_axis
+        ),
     )
 
 
