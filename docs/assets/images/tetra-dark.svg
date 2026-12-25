@@ -1,0 +1,28 @@
+<!--
+Copyright (c) 2026 The neuraLQX Authors - All rights reserved.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+   http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="4096" height="4096" viewBox="0 0 128 128"
+     role="img" aria-labelledby="title description">
+  <title id="title">neuraLQX Tetra</title>
+  <desc id="description">Four triangular faces of an unfolded tetrahedron. Their areas are proportional to √(j(j + 1)) for spins ½, 1, 3/2 and 2.</desc>
+  <path id="spin-one-half" fill="#e29578"
+        d="M120 67.10311 L110.29348 8.19849 L87.90739 33.73035Z"/>
+  <path id="spin-one" fill="#edf6f9"
+        d="M8 65.76534 L57.03964 8.19849 L80.86524 32.39258Z"/>
+  <path id="spin-three-halves" fill="#83c5be"
+        d="M10.57862 71.39543 L115.53646 71.39543 L83.44385 38.02267Z"/>
+  <path id="spin-two" fill="#4088a8"
+        d="M10.57862 77.58794 L115.53646 77.58794 L73.32289 119.80151Z"/>
+</svg>

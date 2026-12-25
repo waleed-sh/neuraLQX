@@ -10,8 +10,9 @@ strict: true
 theme:
   name: shadcn
   custom_dir: docs/overrides
-  icon: assets/images/logo.png
-  favicon: assets/images/logo.png
+  icon: assets/images/tetra.svg
+  icon_dark: assets/images/tetra-dark.svg
+  favicon: assets/images/tetra.svg
   accent: "#006d77"
   show_title: false
   show_stargazers: false

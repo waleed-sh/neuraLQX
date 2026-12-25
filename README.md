@@ -1,12 +1,14 @@
-<h1 align="center">
-  <img src="https://raw.githubusercontent.com/waleed-sh/neuraLQX/v1.1.3/docs/_static/_logo.png" alt="neuraLQX" width="320">
-</h1>
-
 <p align="center">
-  <strong>Neural quantum states for loop&nbsp;quantum&nbsp;gravity</strong>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/images/tetra-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/images/tetra.svg">
+    <img src="https://raw.githubusercontent.com/waleed-sh/neuraLQX/main/docs/assets/images/tetra.svg" width="160" height="160" alt="neuraLQX logo, four triangular faces of an unfolded tetrahedron">
+  </picture>
 </p>
 
-<p align="center">
+# neuraLQX: high performance large scale variational simulations for loop quantum gravity
+
+<p align="left">
   <a href="https://pypi.org/project/neuraLQX/"><img src="https://img.shields.io/pypi/v/neuraLQX.svg" alt="PyPI version"></a>
   <a href="#installation"><img src="https://img.shields.io/badge/python-3.11%2B-blue" alt="Python 3.11 or newer"></a>
   <a href="https://github.com/waleed-sh/neuraLQX/actions?query=branch%3Amain"><img src="https://img.shields.io/github/check-suites/waleed-sh/neuraLQX/main?label=CI&amp;logo=github" alt="CI status on main"></a>
@@ -14,7 +16,7 @@
   <a href="https://github.com/waleed-sh/neuraLQX/blob/main/LICENSE"><img src="https://img.shields.io/github/license/waleed-sh/neuraLQX.svg" alt="Apache License 2.0"></a>
 </p>
 
-<p align="center">
+<p align="left">
   <a href="#overview">Overview</a> - 
   <a href="#installation">Installation</a> - 
   <a href="#what-does-v2-look-like">What does v2 look like?</a> - 

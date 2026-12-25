@@ -89,8 +89,9 @@
   --nqx-nav-heading: var(--nqx-terracotta);
 }
 
-/* Display the existing full logo without its white background forming a panel. */
+/* Use the active documentation theme, including manual theme changes. */
 .nqx-site-brand {
+  --nqx-logo-size: 2.5rem;
   display: inline-flex;
   align-items: center;
   flex-shrink: 0;
@@ -104,19 +105,43 @@
 
 .nqx-site-logo {
   display: block;
-  width: auto;
-  height: 3rem;
-  mix-blend-mode: multiply;
+  width: var(--nqx-logo-size);
+  height: var(--nqx-logo-size);
 }
 
-.dark .nqx-site-logo {
-  filter: invert(1) hue-rotate(180deg) brightness(2);
-  mix-blend-mode: screen;
+.nqx-site-logo--dark,
+.dark .nqx-site-logo--light {
+  display: none;
+}
+
+.dark .nqx-site-logo--dark {
+  display: block;
 }
 
 @media (min-width: 64rem) {
-  .nqx-site-logo {
-    height: 3.5rem;
+  :root {
+    --nqx-sidebar-width: 19rem;
+  }
+
+  [data-slot="sidebar-wrapper"] {
+    --sidebar-width: var(--nqx-sidebar-width) !important;
+  }
+
+  .nqx-menu-toggle {
+    display: none;
+  }
+
+  /* The header starts four spacing units inside the sidebar's left edge. */
+  .nqx-site-brand {
+    --nqx-logo-size: 3rem;
+    --nqx-header-inset: calc(4 * var(--spacing));
+    margin-inline-start: calc((var(--nqx-sidebar-width) - var(--nqx-logo-size)) / 2 - var(--nqx-header-inset));
+  }
+}
+
+@media (min-width: 1600px) {
+  .layout-fixed .nqx-site-brand {
+    --nqx-header-inset: calc(5 * var(--spacing));
   }
 }
 
@@ -390,14 +415,4 @@ article .jp-Notebook {
 
 article .jp-OutputArea-output pre {
   color: var(--foreground);
-}
-
-@media (min-width: 1024px) {
-  .nqx-menu-toggle {
-    display: none;
-  }
-
-  [data-slot="sidebar-wrapper"] {
-    --sidebar-width: 19rem !important;
-  }
 }

@@ -1,3 +1,19 @@
+/* Keep the tab icon in sync with the theme switch and system theme changes. */
+(() => {
+  const root = document.documentElement
+  const icon = document.querySelector('link[rel="icon"]')
+  const darkLogo = document.querySelector(".nqx-site-logo--dark")
+  if (!icon || !darkLogo) return
+
+  const lightIcon = icon.href
+  const syncIcon = () => {
+    const url = root.classList.contains("dark") ? darkLogo.src : lightIcon
+    if (icon.href !== url) icon.href = url
+  }
+  syncIcon()
+  new MutationObserver(syncIcon).observe(root, { attributes: true, attributeFilter: ["class"] })
+})();
+
 /* Keep the mobile menu's focus and expanded state in sync with its dialog. */
 (() => {
   const dialog = document.getElementById("bottom-sidebar");
