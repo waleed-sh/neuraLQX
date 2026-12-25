@@ -16,8 +16,8 @@
 """Draw the graph on which neighbouring link variables interact.
 
 Each original edge becomes a dual vertex. Two dual vertices are neighbours
-when their original edges meet. The central spoke of a star has the same
-status as every other spoke."""
+when their original edges meet. Every spoke of a star can exchange
+with every other spoke."""
 
 import matplotlib.pyplot as plt
 
@@ -25,7 +25,7 @@ import neuralqx as nqx
 
 
 def main():
-    # Create a star with four links ending at one central vertex.
+    # Create a star with four links meeting at one central vertex.
     graph = nqx.graph.SingleVertexGraph(4)
 
     # Choose the first link as the support of a local excitation.
