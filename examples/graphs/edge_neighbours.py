@@ -32,13 +32,20 @@ def main():
     link = graph.index_to_edge(0)
 
     # Find the dual sites reachable in a single exchange with that link.
-    neighbours = sorted(graph.map_edge_to_dual_vertex(edge) for edge in graph.dual_adjacency[link])
+    neighbours = sorted(
+        graph.map_edge_to_dual_vertex(edge) for edge in graph.dual_adjacency[link]
+    )
 
     # Draw the dual couplings over the original links.
     figure, _ = graph.plot(
-        layout="coordinates", include_dual=True, show=False,
-        node_color="#83c5be", edge_color="#006d77", dual_color="#e29578",
-        label_color="#006d77", figsize=(7, 6),
+        layout="coordinates",
+        include_dual=True,
+        show=False,
+        node_color="#83c5be",
+        edge_color="#006d77",
+        dual_color="#e29578",
+        label_color="#006d77",
+        figsize=(7, 6),
     )
 
     # Save a static figure so the example also works in a terminal.

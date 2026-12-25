@@ -41,7 +41,9 @@ def main():
         # Pair the physical edge with its direction along this loop.
         for edge, step in zip(face.edges, face.dressing, strict=True):
             # A creation step follows the stored orientation.
-            boundary[row, graph.edge_to_index(edge)] = 1 if step["type"] == "creation" else -1
+            boundary[row, graph.edge_to_index(edge)] = (
+                1 if step["type"] == "creation" else -1
+            )
 
         # Orient the face like the first outer edge it contains.
         boundary[row] *= boundary[row, np.flatnonzero(boundary[row])[0]]

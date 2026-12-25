@@ -33,13 +33,19 @@ def main():
     hexagons = nqx.graph.HexagonalLatticeGraph(1, 2)
 
     # Compare the three tilings at a common maximum circuit length.
-    for name, graph in [("triangular", triangles), ("square", squares), ("hexagonal", hexagons)]:
+    for name, graph in [
+        ("triangular", triangles),
+        ("square", squares),
+        ("hexagonal", hexagons),
+    ]:
         # Subtract the independent vertex conservation laws.
         rank = graph.n_edges - graph.n_vertices + 1
         # Group distinct circuits by perimeter, including composite loops.
         perimeters = Counter(loop.length for loop in graph.all_loops(length=10))
         # Report both the cycle rank and the short circuit distribution.
-        print(f"{name:10}  independent cycles = {rank}   counts by length = {dict(sorted(perimeters.items()))}")
+        print(
+            f"{name:10}  independent cycles = {rank}   counts by length = {dict(sorted(perimeters.items()))}"
+        )
 
 
 if __name__ == "__main__":
