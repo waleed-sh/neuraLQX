@@ -16,9 +16,11 @@
 """Follow number squeezing in a two-site Bose-Hubbard system.
 
 Hold four particles in the dimer. Increasing on-site repulsion suppresses
-number fluctuations around the balanced occupation (2, 2)."""
+number fluctuations around the balanced occupation (2, 2).
+"""
 
 import numpy as np
+
 import neuralqx as nqx
 from neuralqx.operator import symbolic as s
 
@@ -58,7 +60,7 @@ def main():
         variance = np.abs(waves[:, 0]) ** 2 @ (left - 2) ** 2
         # Compare number squeezing and the probability of equal populations.
         print(
-            f"U = {repulsion:2d}   variance = {variance:.4f}   P(2,2) = {abs(waves[2,0])**2:.4f}"
+            f"U = {repulsion:2d}   variance = {variance:.4f}   P(2,2) = {abs(waves[2, 0]) ** 2:.4f}"
         )
 
 

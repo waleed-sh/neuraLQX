@@ -17,9 +17,11 @@
 
 Bin the local energy by the magnitude of the circulating flux. Each
 conditional mean contributes to the total energy in proportion to the
-frequency of its bin."""
+frequency of its bin.
+"""
 
 import jax.numpy as jnp
+
 import neuralqx as nqx
 
 
@@ -42,7 +44,7 @@ def main():
     charges = [model.number(edge) for edge in graph.edges]
     # Combine the squared fluxes into a single observable.
     electric = nqx.operator.SumOperator(tuple(q @ q for q in charges))
-    # Compete an electric cost with cyclic plaquette translation.
+    # Balance the electric cost against cyclic plaquette translation.
     hamiltonian = 0.2 * electric + model.curvature_constraint
     # Update one free flux and reconstruct the dependent charges.
     sampler = nqx.sampler.MetropolisU1Gauge(space, n_chains=16, n_edges=1, sweep_size=2)

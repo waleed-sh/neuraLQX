@@ -16,10 +16,12 @@
 """Resolve the low-temperature entropy of a frustrated Ising triangle.
 
 Three antiferromagnetic bonds cannot all be satisfied at once. A uniform
-field favours one magnetisation sector and partially lifts the degeneracy."""
+field favours one magnetisation sector and partially lifts the degeneracy.
+"""
 
-from scipy.special import softmax
 import numpy as np
+from scipy.special import softmax
+
 import neuralqx as nqx
 from neuralqx.operator import symbolic as s
 

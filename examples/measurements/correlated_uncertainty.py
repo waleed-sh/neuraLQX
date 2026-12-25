@@ -16,9 +16,11 @@
 """Estimate how autocorrelation affects the error on a flux measurement.
 
 Compare the independent-draw approximation with blocking and an FFT
-estimate of the autocovariance on the very same chain histories."""
+estimate of the autocovariance on the very same chain histories.
+"""
 
 import jax.numpy as jnp
+
 import neuralqx as nqx
 
 

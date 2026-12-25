@@ -16,9 +16,11 @@
 """Measure zero-temperature correlations in a transverse-field Ising chain.
 
 The finite ground state respects spin inversion. Pair correlations reveal
-ferromagnetic order even when the average spin vanishes."""
+ferromagnetic order even when the average spin vanishes.
+"""
 
 import numpy as np
+
 import neuralqx as nqx
 from neuralqx.operator import symbolic as s
 
@@ -51,7 +53,7 @@ def main():
     # Read all spin configurations in the same order as the matrix.
     spins = np.asarray(space.all_states())
     # Quote the energy per spin before resolving pair correlations.
-    print(f"Energy per spin = {energy[0]/space.size:.6f}")
+    print(f"Energy per spin = {energy[0] / space.size:.6f}")
     # Average over all pairs at a fixed separation on the open chain.
     for r in range(1, space.size):
         # The number of available pairs decreases towards the system size.

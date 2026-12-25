@@ -17,7 +17,8 @@
 
 For eight spins, half filling still allows several domain wall counts.
 The degeneracy of each count gives the density of states of the classical
-ferromagnet in the zero-magnetisation sector."""
+ferromagnet in the zero-magnetisation sector.
+"""
 
 from collections import Counter
 
@@ -55,7 +56,7 @@ def main():
     for count, degeneracy in sorted(Counter(walls).items()):
         # Each domain wall costs two units relative to an aligned bond.
         print(
-            f"walls = {count}   energy = {2*count - graph.n_edges:3d}   states = {degeneracy}"
+            f"walls = {count}   energy = {2 * count - graph.n_edges:3d}   states = {degeneracy}"
         )
 
 

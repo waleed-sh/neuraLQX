@@ -17,9 +17,11 @@
 
 Tilt a Gaussian wavefunction by a real field coupled to the first
 charge. Measure the polarisation and its response to a further change
-of the bias through the variational gradient."""
+of the bias through the variational gradient.
+"""
 
 import jax.numpy as jnp
+
 import neuralqx as nqx
 
 

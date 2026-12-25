@@ -17,11 +17,14 @@
 
 A joint colour projector counts two adjacent links carrying a prescribed
 flux. Subtract the product of the two marginal probabilities to isolate
-the connected part of the correlation."""
+the connected part of the correlation.
+"""
 
-from neuralqx.operator.prebuilt import ColoringOperator, n_point_function
 import jax.numpy as jnp
+
 import neuralqx as nqx
+from neuralqx.operator.prebuilt import ColoringOperator
+from neuralqx.operator.prebuilt import n_point_function
 
 
 def log_amplitude(parameters, states):
@@ -62,7 +65,7 @@ def main():
     ]
     # Subtract the disconnected contribution from the joint probability.
     print(
-        f"P(both neutral) = {p_both:.5f}   connected part = {p_both-p_left*p_middle:+.5f}"
+        f"P(both neutral) = {p_both:.5f}   connected part = {p_both - p_left * p_middle:+.5f}"
     )
 
 

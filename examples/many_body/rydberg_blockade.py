@@ -17,9 +17,11 @@
 
 A Rydberg excitation can flip only if its two neighbours are unexcited.
 The initial alternating pattern belongs to the nearest-neighbour
-blockade sector, which is preserved by every allowed move."""
+blockade sector, which is preserved by every allowed move.
+"""
 
 import numpy as np
+
 import neuralqx as nqx
 from neuralqx.operator import symbolic as s
 
@@ -57,7 +59,7 @@ def main():
         # Interfere the phases before squaring the amplitude.
         amplitude = weights @ np.exp(-1j * time * levels)
         # The squared overlap measures the revival.
-        print(f"t = {time:3.1f}   return probability = {abs(amplitude)**2:.5f}")
+        print(f"t = {time:3.1f}   return probability = {abs(amplitude) ** 2:.5f}")
 
 
 if __name__ == "__main__":

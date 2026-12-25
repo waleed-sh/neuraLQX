@@ -16,9 +16,11 @@
 """Accumulate an SU(2) area estimate without storing entire trajectories.
 
 Continue the same chains across batches. Online moments retain the
-information needed for a running estimate and its chain-based error."""
+information needed for a running estimate and its chain-based error.
+"""
 
 import jax.numpy as jnp
+
 import neuralqx as nqx
 
 

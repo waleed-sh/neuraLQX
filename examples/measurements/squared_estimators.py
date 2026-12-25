@@ -17,9 +17,11 @@
 
 For a full-support state, the local squared norm and the explicit
 operator product have the same expectation. Their fluctuations differ.
-Use a shared sample to measure the difference in estimator variance."""
+Use a shared sample to measure the difference in estimator variance.
+"""
 
 import jax.numpy as jnp
+
 import neuralqx as nqx
 
 

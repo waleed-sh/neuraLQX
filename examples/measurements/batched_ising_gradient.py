@@ -17,10 +17,12 @@
 
 Stream the operator connections and chunk the model evaluation on an
 open chain. Identify which pairs of spins have the largest initial
-energy derivatives in a real Jastrow ansatz."""
+energy derivatives in a real Jastrow ansatz.
+"""
+
+import numpy as np
 
 import jax
-import numpy as np
 import neuralqx as nqx
 from neuralqx.operator import symbolic as s
 
@@ -73,7 +75,7 @@ def main():
     for i in rank[:3]:
         # A sign indicates which way to vary that matrix entry.
         print(
-            f"pair = ({rows[i]}, {cols[i]})   derivative = {coupling[rows[i],cols[i]]:+.5f}"
+            f"pair = ({rows[i]}, {cols[i]})   derivative = {coupling[rows[i], cols[i]]:+.5f}"
         )
 
 

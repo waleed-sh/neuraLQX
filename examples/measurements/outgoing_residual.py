@@ -17,7 +17,8 @@
 
 Embedding the squared action retains all output configurations. The
 outgoing residual isolates those outside the basis in which the trial
-wavefunction lives. Both are measured from the smaller space."""
+wavefunction lives. Both are measured from the smaller space.
+"""
 
 import neuralqx as nqx
 
@@ -56,7 +57,7 @@ def main():
     total, leakage = state.expect(full), state.expect(outside)
     # Express the outgoing contribution as a fraction of the full residual.
     print(
-        f"Total squared norm = {total.mean.real:.5f}   outgoing fraction = {leakage.mean.real/total.mean.real:.3%}"
+        f"Total squared norm = {total.mean.real:.5f}   outgoing fraction = {leakage.mean.real / total.mean.real:.3%}"
     )
 
 

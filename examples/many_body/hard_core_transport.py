@@ -16,10 +16,12 @@
 """Propagate one hard-core boson from the end of a chain.
 
 The particle-conserving hopping term leaves the one-particle block
-closed. Evolve in that block and track the spatial probability profile."""
+closed. Evolve in that block and track the spatial probability profile.
+"""
 
-from scipy.sparse.linalg import expm_multiply
 import numpy as np
+from scipy.sparse.linalg import expm_multiply
+
 import neuralqx as nqx
 from neuralqx.operator import symbolic as s
 
@@ -54,7 +56,7 @@ def main():
     # Track the probability front along the six links.
     for time, wave in zip(np.linspace(0, 5, 11), waves, strict=True):
         # Each entry refers to one site in spatial order.
-        print(f"t = {time:.1f}   occupations = {(np.abs(wave)**2).round(3)}")
+        print(f"t = {time:.1f}   occupations = {(np.abs(wave) ** 2).round(3)}")
 
 
 if __name__ == "__main__":

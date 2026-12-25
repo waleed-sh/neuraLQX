@@ -16,9 +16,11 @@
 """Calculate the half-chain entropy of an antiferromagnetic spin singlet.
 
 For two spin-one-half sites, S_i · S_j = P_ij/2 - I/4 with P the swap.
-This form turns the symbolic exchange into a Heisenberg Hamiltonian."""
+This form turns the symbolic exchange into a Heisenberg Hamiltonian.
+"""
 
 import numpy as np
+
 import neuralqx as nqx
 from neuralqx.operator import symbolic as s
 

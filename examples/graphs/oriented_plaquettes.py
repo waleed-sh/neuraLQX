@@ -16,7 +16,8 @@
 """Read the signed boundary of each face of a split square.
 
 The diagonal belongs to both triangles. Its coefficient cancels when both
-faces are traversed in the same sense, leaving the outer Wilson loop."""
+faces are traversed in the same sense, leaving the outer Wilson loop.
+"""
 
 import numpy as np
 

@@ -17,7 +17,8 @@
 
 The volume construction is sensitive to the orientation of tangents.
 Flatten the fourth edge into the xy plane and then reverse its height
-to see which contributions vanish or change sign."""
+to see which contributions vanish or change sign.
+"""
 
 from itertools import combinations
 

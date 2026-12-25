@@ -17,7 +17,8 @@
 
 A path can return to its starting vertex after traversing the torus.
 Count its signed steps on the covering square lattice to recover the
-number of turns around each axis."""
+number of turns around each axis.
+"""
 
 from collections import Counter
 

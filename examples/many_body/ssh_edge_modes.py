@@ -17,10 +17,12 @@
 
 Import a SciPy hopping matrix in the basis of a single particle. The
 first and last bonds are weak. The two states nearest zero have most
-of their probability at the boundaries."""
+of their probability at the boundaries.
+"""
 
-from scipy.sparse import diags
 import numpy as np
+from scipy.sparse import diags
+
 import neuralqx as nqx
 
 

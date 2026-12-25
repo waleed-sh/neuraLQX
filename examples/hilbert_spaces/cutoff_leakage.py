@@ -17,7 +17,8 @@
 
 A shift in a larger Hilbert space can carry amplitude across the smaller
 cutoff. Compare a broad wave packet with one concentrated near zero.
-The larger cyclic boundary lies beyond every occupied input label."""
+The larger cyclic boundary lies beyond every occupied input label.
+"""
 
 import numpy as np
 

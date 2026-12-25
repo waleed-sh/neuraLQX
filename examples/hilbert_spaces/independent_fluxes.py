@@ -17,7 +17,8 @@
 
 With three values per link and two independent cycles, nine choices of
 free flux determine all seven link labels. Watch how the shared edge
-responds when the two circulations reinforce or cancel each other."""
+responds when the two circulations reinforce or cancel each other.
+"""
 
 from itertools import product
 
@@ -52,7 +53,7 @@ def main():
     # Compare the shared charge across the entire gauge invariant basis.
     for pair, network in zip(choices.tolist(), networks.tolist(), strict=True):
         # Keep each row in the graph's edge order.
-        print(f"{str(pair):18} {network[middle]:4d}          {network}")
+        print(f"{pair!s:18} {network[middle]:4d}          {network}")
 
 
 if __name__ == "__main__":

@@ -17,7 +17,8 @@
 
 The number of independent circulations on a connected graph is E - V + 1.
 A single circuit can enclose several faces, so counting all short circuits
-can give a larger answer."""
+can give a larger answer.
+"""
 
 from collections import Counter
 

@@ -17,7 +17,8 @@
 
 Each original edge becomes a dual vertex. Two dual vertices are neighbours
 when their original edges meet. Every spoke of a star can exchange
-with every other spoke."""
+with every other spoke.
+"""
 
 import matplotlib.pyplot as plt
 
@@ -25,8 +26,8 @@ import neuralqx as nqx
 
 
 def main():
-    # Create a star with four links meeting at one central vertex.
-    graph = nqx.graph.SingleVertexGraph(4)
+    # Create a star with three links meeting at one central vertex.
+    graph = nqx.graph.SingleVertexGraph(3)
 
     # Choose the first link as the support of a local excitation.
     link = graph.index_to_edge(0)
@@ -37,7 +38,7 @@ def main():
     )
 
     # Draw the dual couplings over the original links.
-    figure, _ = graph.plot(
+    figure, axes = graph.plot(
         layout="coordinates",
         include_dual=True,
         show=False,
@@ -47,6 +48,21 @@ def main():
         label_color="#006d77",
         figsize=(7, 6),
     )
+
+    # Mark the dual vertices with their link indices.
+    for index, edge in enumerate(graph.edges):
+        # The dual point sits at the midpoint of the original link.
+        midpoint = graph.dual_graph_positions[edge][:2]
+        # Distinguish the link labels from the original vertex numbers.
+        axes.text(
+            *midpoint,
+            str(index),
+            ha="center",
+            va="center",
+            color="#48352d",
+            weight="bold",
+            zorder=10,
+        )
 
     # Save a static figure so the example also works in a terminal.
     figure.savefig("edge_neighbours.png", dpi=180, bbox_inches="tight")

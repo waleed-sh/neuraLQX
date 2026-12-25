@@ -17,7 +17,8 @@
 
 On three parallel links the integer imbalance can equal a whole period.
 These extra configurations obey the finite cyclic Gauss relation. Count
-their contribution as the charge cutoff grows."""
+their contribution as the charge cutoff grows.
+"""
 
 import numpy as np
 

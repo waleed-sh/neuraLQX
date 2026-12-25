@@ -17,7 +17,8 @@
 
 Binary link fields and vertex occupations share one configuration. A
 charge must be the endpoint of an odd number of occupied links. On a
-square the charges can be connected along either side of the loop."""
+square the charges can be connected along either side of the loop.
+"""
 
 import jax.numpy as jnp
 
