@@ -26,8 +26,10 @@ from jax.sharding import NamedSharding
 from jax.sharding import PartitionSpec as P
 from neuralqx.jax.sharding.operators.dispatch import sharded_operator_term_values
 from neuralqx.jax.sharding.operators.planning import plan_operator_dispatch
+from neuralqx.jax.tensor_parallel import tensor_mesh
 from neuralqx.vqs.core.evaluation import evaluate_log_values
 from neuralqx.vqs.estimators.kernels import _sharded_local_values_from_connections
+from neuralqx.vqs.estimators.kernels import discrete_operator_terms_local_values
 from neuralqx.vqs.estimators.kernels import local_values_from_operator_term_buckets
 from neuralqx.vqs.estimators.kernels import prepare_discrete_connections
 from neuralqx.vqs.estimators.operators import OperatorTerm
@@ -37,6 +39,8 @@ from tests.operators.reference import MatrixRows
 from tests.operators.reference import levels
 from tests.sharding.layouts import check_slices
 from tests.sharding.layouts import execution
+from tests.sharding.layouts import needs_tensor_group
+from tests.sharding.layouts import place
 from tests.sharding.layouts import work_mesh
 
 pytestmark = [pytest.mark.multidevice, pytest.mark.jaxjit]
@@ -49,6 +53,93 @@ _COLLECTIVE = re.compile(
 
 def _model(p, x):
     return p * x[:, 0]
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("tensor", [False, True])
+def test_compiled_buckets_keep_operator_data_and_coefficients_dynamic(stream, tensor):
+    n = jax.device_count()
+    with execution(samples=not tensor, tensor=n if tensor else 1):
+        mesh = tensor_mesh() if tensor else work_mesh()
+        width = 9
+        h = levels(width)
+        p = place(
+            np.arange(n, dtype=np.float32) * 0.012,
+            mesh,
+            mesh.axis_names[-1] if tensor else None,
+        )
+        x = np.arange(5 * n, dtype=np.int32) % width
+        samples = place(x[:, None], mesh, None if tensor else mesh.axis_names[0])
+
+        def model(params, data):
+            return data[:, 0] * params.sum()
+
+        for scale in (0.25, -0.5):
+            a = np.tril(np.full((width, width), scale, np.float32))
+            b = np.diag(np.arange(width, dtype=np.float32))
+            ops = (
+                OperatorTerm(MatrixRows(h, place(a, mesh))),
+                OperatorTerm(
+                    MatrixRows(h, place(b, mesh)), place(np.float32(scale), mesh)
+                ),
+            )
+            actual = discrete_operator_terms_local_values(
+                model,
+                p,
+                samples,
+                ops,
+                chunk_size=7,
+                operator_sharding=False,
+                operator_streaming=stream,
+                operator_streaming_chunk_size=3,
+            )
+            psi = np.exp(np.asarray(p).sum() * np.arange(width))
+            expected = ((a + scale * b) @ psi) / psi
+            check_slices(actual, expected[x], partitions=1 if tensor else n, rtol=3e-6)
+
+
+@pytest.mark.parametrize("chunk", [None, 7])
+def test_tensor_groups_share_a_tile_schedule_without_evaluating_invalid_padding(chunk):
+    needs_tensor_group()
+    with execution(tensor=2):
+        mesh = tensor_mesh()
+        axis, _, tensor = mesh.axis_names
+        layout = NamedSharding(mesh, P(axis))
+        rows = 5 * mesh.shape[axis]
+        weights = np.arange(8, dtype=np.float32) * 0.001
+        p = place(weights, mesh, tensor)
+        x = np.arange(1, rows + 1, dtype=np.float32)[:, None]
+        delta = np.log1p(1 / x[:, 0])
+
+        def model(params, z):
+            return (jnp.log(z) * params[None]).sum(-1)
+
+        def loss(params, samples, targets, mels):
+            values = _sharded_local_values_from_connections(
+                model,
+                params,
+                samples,
+                targets,
+                mels,
+                None,
+                chunk_size=chunk,
+                layout=layout,
+            )
+            return values.sum(), values
+
+        run = jax.jit(jax.value_and_grad(loss, has_aux=True))
+        for width in (0, 3, 17):
+            # The first tensor group has no live entries, even when the
+            # second group takes the dense arm. Its log domain excludes NaN.
+            m = np.zeros((rows, 17), dtype=np.float32)
+            m[5:, :width] = 1
+            y = np.where(m[..., None] != 0, x[:, None, :] + 1, np.float32(np.nan))
+            (_, values), grad = run(p, *(place(v, mesh, axis) for v in (x, y, m)))
+            expected = m.sum(-1) * np.exp(weights.sum() * delta)
+            check_slices(values, expected, partitions=mesh.shape[axis], rtol=2e-6)
+            np.testing.assert_allclose(
+                grad, np.full_like(weights, expected @ delta), rtol=3e-6
+            )
 
 
 def check_connection_tiles(chunk=31):

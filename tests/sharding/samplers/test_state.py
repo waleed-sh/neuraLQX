@@ -20,8 +20,11 @@ import numpy as np
 import pytest
 
 import jax
+from neuralqx.sampler import MetropolisExchange
 from neuralqx.sampler import MetropolisLocal
 from neuralqx.sampler import MetropolisNeighbor
+from neuralqx.vqs import VariationalState
+from tests.nn.reference import make_model
 from tests.samplers.reference import levels
 from tests.samplers.reference import log_model
 from tests.sharding.layouts import check_slices
@@ -29,6 +32,42 @@ from tests.sharding.layouts import execution
 from tests.sharding.layouts import needs_tensor_group
 
 pytestmark = [pytest.mark.multidevice, pytest.mark.jaxjit]
+
+
+@pytest.mark.parametrize("exchange", [False, True])
+@pytest.mark.parametrize("samples,tensor", [(True, 1), (True, 2), (False, 2)])
+def test_fused_discard_preserves_chain_and_stream(exchange, samples, tensor):
+    if tensor > 1:
+        needs_tensor_group()
+    with execution(samples=samples, tensor=tensor if samples else jax.device_count()):
+        h = levels(2, 4)
+        opts = dict(n_chains=2 * jax.device_count(), sweep_size=3)
+        sampler = (
+            MetropolisExchange(h, clusters=[(0, 1), (1, 2), (2, 3)], **opts)
+            if exchange
+            else MetropolisLocal(h, **opts)
+        )
+        state = VariationalState(
+            sampler,
+            make_model("mlp", width=2 * jax.device_count()),
+            n_samples=5 * sampler.n_chains,
+            n_discard_per_chain=7,
+            seed=42,
+        )
+        start = state.sampler_state
+        apply, variables = state._sampling_inputs()
+        _, warm = sampler.sample(apply, variables, state=start, chain_length=7)
+        (expected, logs), end = sampler.sample(
+            apply, variables, state=warm, chain_length=5, return_log_probabilities=True
+        )
+        actual, final = state.sample()
+        np.testing.assert_array_equal(actual, expected)
+        np.testing.assert_array_equal(final.log_prob, logs[:, -1])
+        np.testing.assert_array_equal(
+            jax.random.key_data(final.rng), jax.random.key_data(end.rng)
+        )
+        for field in ("sigma", "log_prob", "n_steps", "n_accepted_per_chain"):
+            np.testing.assert_array_equal(getattr(final, field), getattr(end, field))
 
 
 @pytest.mark.parametrize("factory", [MetropolisLocal, MetropolisNeighbor])

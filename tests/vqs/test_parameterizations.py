@@ -25,6 +25,7 @@ import jax
 from neuralqx.sampler import ImportanceSampling
 from neuralqx.sampler import MetropolisLocal
 from neuralqx.vqs import VariationalState
+from neuralqx.vqs import force_to_grad
 from tests.operators.reference import A
 from tests.operators.reference import C
 from tests.operators.reference import matrices
@@ -102,6 +103,28 @@ def test_real_output_with_imaginary_matrix_elements_has_representation_independe
     }[form]
     for k in expected:
         np.testing.assert_allclose(forces[k], expected[k], atol=3e-6)
+
+
+@pytest.mark.parametrize("chunk", [None, 5])
+@pytest.mark.parametrize("sequence", [False, True])
+def test_direct_covariance_update_matches_full_complex_forces(chunk, sequence):
+    from .reference import state_and_batch
+
+    state, (_, _, c), _, _ = state_and_batch(chains=2)
+    op = (c, c) if sequence else c
+    batch = np.asarray(state.samples)[:, ::-1].copy()
+    options = dict(chunk_size=chunk, samples=batch)
+    reference, forces = state.expect_and_forces(op, **options)
+    expected = force_to_grad(forces, state.parameters, machine_pow=state.machine_pow)
+    stats, gradient = state.expect_and_grad(op, **options)
+    assert abs(forces["field"].imag) > 1e-4
+    for name in ("mean", "variance", "error_of_mean"):
+        np.testing.assert_allclose(
+            getattr(stats, name), getattr(reference, name), atol=2e-6
+        )
+    for key in expected:
+        assert gradient[key].dtype == state.parameters[key].dtype
+        np.testing.assert_allclose(gradient[key], expected[key], rtol=2e-6, atol=2e-6)
 
 
 def test_covariance_pullback_preserves_the_zero_tangent_of_an_integer_lookup_table():
