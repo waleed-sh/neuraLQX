@@ -29,6 +29,7 @@ from neuralqx.nn.parallel.rules import model_rules
 from neuralqx.utils.struct import field
 
 from .base import AbstractModelFramework
+from .base import FrameworkApply
 
 
 class TensorParallelFramework(AbstractModelFramework):
@@ -151,6 +152,24 @@ class TensorParallelFramework(AbstractModelFramework):
             chunk_size=chunk_size,
             training_kwargs=training_kwargs,
         )
+
+
+def prepare_tensor_evaluation(apply, variables):
+    """Constrain parameters once, before entering a model scan or conditional.
+
+    The transpose of an inactive branch supplies zero parameter cotangents.
+    Constraining only the active branch forces different layouts on the two
+    results. Hoisting the constraint also applies it to the merged cotangent.
+    """
+    if (
+        type(apply) is FrameworkApply
+        and type(apply.framework) is TensorParallelFramework
+    ):
+        framework = apply.framework
+        return FrameworkApply(
+            framework.base, apply.training_kwargs
+        ), framework._constrain(variables)
+    return apply, variables
 
 
 def wrap_tensor_parallel(framework, variables, model=None, explicit_rules=()):

@@ -345,7 +345,10 @@ def sample_chain_sharded(
     parameters: Any,
     state: MetropolisSamplerState,
     chain_length: int,
-) -> tuple[tuple[jax.Array, jax.Array], MetropolisSamplerState]:
+    *,
+    discard: int = 0,
+    return_log_probabilities: bool = True,
+) -> tuple[tuple[jax.Array, jax.Array | None], MetropolisSamplerState]:
     """Run a fixed-length sample chain with explicit sample shard-map execution."""
     state = ensure_sharded_state(state)
     mesh = _sample_mesh_or_error()
@@ -357,6 +360,8 @@ def sample_chain_sharded(
             state,
             chain_length,
             mesh=mesh,
+            discard=discard,
+            return_log_probabilities=return_log_probabilities,
         )
     return _sample_chain_sharded_generic(
         sampler,
@@ -365,10 +370,21 @@ def sample_chain_sharded(
         state,
         chain_length,
         mesh=mesh,
+        discard=discard,
+        return_log_probabilities=return_log_probabilities,
     )
 
 
-@partial(jax.jit, static_argnames=("apply_fn", "chain_length", "mesh"))
+@partial(
+    jax.jit,
+    static_argnames=(
+        "apply_fn",
+        "chain_length",
+        "mesh",
+        "discard",
+        "return_log_probabilities",
+    ),
+)
 def _sample_chain_sharded_generic(
     sampler: Any,
     apply_fn: Callable[[Any, jax.Array], jax.Array],
@@ -377,7 +393,9 @@ def _sample_chain_sharded_generic(
     chain_length: int,
     *,
     mesh,
-) -> tuple[tuple[jax.Array, jax.Array], MetropolisSamplerState]:
+    discard=0,
+    return_log_probabilities=True,
+) -> tuple[tuple[jax.Array, jax.Array | None], MetropolisSamplerState]:
     # Keep the complete chain inside one executable. Eager shard_map recreates
     # tracing/dispatch work on every sampling call, including after warmup.
 
@@ -401,6 +419,7 @@ def _sample_chain_sharded_generic(
             params,
             local_state,
             int(chain_length),
+            discard=discard,
         )
         return (
             samples,
@@ -466,10 +485,19 @@ def _sample_chain_sharded_generic(
         n_steps=n_steps,
         n_accepted_per_chain=accepted,
     )
-    return (samples, log_probabilities), new_state
+    return (samples, log_probabilities if return_log_probabilities else None), new_state
 
 
-@partial(jax.jit, static_argnames=("apply_fn", "chain_length", "mesh"))
+@partial(
+    jax.jit,
+    static_argnames=(
+        "apply_fn",
+        "chain_length",
+        "mesh",
+        "discard",
+        "return_log_probabilities",
+    ),
+)
 def _sample_chain_sharded_exchange(
     sampler: Any,
     apply_fn: Callable[[Any, jax.Array], jax.Array],
@@ -478,7 +506,9 @@ def _sample_chain_sharded_exchange(
     chain_length: int,
     *,
     mesh,
-) -> tuple[tuple[jax.Array, jax.Array], MetropolisSamplerState]:
+    discard=0,
+    return_log_probabilities=True,
+) -> tuple[tuple[jax.Array, jax.Array | None], MetropolisSamplerState]:
     # Static weights must retain their host exponents until the kernel converts
     # them to relative log probabilities. A float32 transfer can erase a move.
 
@@ -521,6 +551,7 @@ def _sample_chain_sharded_exchange(
             params,
             local_state,
             int(chain_length),
+            discard=discard,
         )
         return (
             samples,
@@ -594,7 +625,7 @@ def _sample_chain_sharded_exchange(
         n_steps=n_steps,
         n_accepted_per_chain=accepted,
     )
-    return (samples, log_probabilities), new_state
+    return (samples, log_probabilities if return_log_probabilities else None), new_state
 
 
 def _sample_mesh_or_error():

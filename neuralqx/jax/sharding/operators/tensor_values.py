@@ -24,8 +24,8 @@ from jax.sharding import NamedSharding
 from jax.sharding import PartitionSpec as P
 from neuralqx.jax.shard_map import shard_map
 from neuralqx.jax.shard_map import varying_over
-from neuralqx.jax.streaming import apply_connected
 from neuralqx.jax.streaming import stream_flattened_kernel
+from neuralqx.jax.streaming.connections import padded_log_values
 from neuralqx.jax.tensor_parallel import tensor_axis_name
 
 
@@ -80,9 +80,9 @@ def tensor_term_values(
 ):
     """Reduce independent actions with at most one term per worker in flight.
 
-    Only connectivity varies by operator worker. The model sees global arrays
-    with an operator and a sample axis, so all participants encounter its
-    tensor collectives in the same order, including workers with a padding slot.
+    Each operator worker generates its own connections. Tensor groups agree
+    on a common tile count before model evaluation so that all participants
+    encounter the same collectives, including workers with a padding slot.
     """
     groups = {}
     for index, operator in enumerate(operators):
@@ -153,15 +153,15 @@ def tensor_term_values(
         )
 
         def action(params, batch, source, targets, weights):
-            targets = jnp.where((weights != 0)[..., None], targets, batch[:, None, :])
-            log_targets = apply_connected(
+            log_targets = padded_log_values(
                 apply_variables,
                 params,
                 batch,
-                targets.reshape((-1, batch.shape[-1])),
-                jnp.repeat(jnp.arange(len(batch)), width),
+                targets,
+                weights,
                 chunk_size=chunk_size,
-            ).reshape(weights.shape)
+                cooperative=True,
+            )
             delta = jnp.where(weights != 0, log_targets - source[:, None], 0)
             return jnp.sum(weights * jnp.exp(delta), axis=-1)
 
@@ -173,11 +173,7 @@ def tensor_term_values(
             batch, source = varying_over((batch, source), operator_axis)
             return action(params, batch, source, targets[0], weights[0])[None]
 
-        if (
-            sample_axis is not None
-            and chunk_size is not None
-            and len(states) * width > chunk_size
-        ):
+        if width > 1 or (chunk_size is not None and len(states) > chunk_size):
             spec = P(operator_axis, sample_axis)
             evaluate = shard_map(
                 local_action,

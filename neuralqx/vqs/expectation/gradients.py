@@ -60,6 +60,7 @@ from neuralqx.vqs.estimators.utils import validate_operator_hilbert
 
 from .forces import _dispatch_power
 from .forces import can_use_covariance
+from .forces import covariance_gradient
 from .forces import expect_and_forces
 from .forces import force_to_grad
 from .forces import machine_pow_is_two
@@ -111,12 +112,7 @@ def expect_and_grad(
                 "to include the local estimator's parameter derivative."
             )
         if use_covariance:
-            stats, forces = expect_and_forces(vstate, operator, **kwargs)
-            grad = force_to_grad(
-                forces,
-                vstate.parameters,
-                machine_pow=vstate.machine_pow,
-            )
+            stats, grad = covariance_gradient(vstate, operator, dict(kwargs))
         else:
             stats, grad = _expect_and_grad_noncovariance(vstate, operator, dict(kwargs))
     if preconditioner is not None:

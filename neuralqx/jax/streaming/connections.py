@@ -137,7 +137,9 @@ def _map_live_tiles(evaluate, tiles, count, axes):
     return jax.lax.dynamic_update_slice_in_dim(logs, partial, start, axis=0)[:n]
 
 
-def _packed_logs(apply, variables, samples, targets, active, count, tile, axes):
+def _packed_logs(
+    apply, variables, samples, targets, active, count, tile, axes, *, limit=None
+):
     """Evaluate live tiles, then undo the permutation on scalar amplitudes."""
     width = active.shape[-1]
     chunks = (active.size + tile - 1) // tile
@@ -155,14 +157,21 @@ def _packed_logs(apply, variables, samples, targets, active, count, tile, axes):
         # Checkpoint after gathering so a transposed group retains only its
         # own inputs, never the full target array or a group of activations.
         rows = (indices // width) % len(samples)
-        return model(flat[indices].astype(dtype), rows)
+        states = flat[indices].astype(dtype)
+        if limit is not None:
+            # A worker with no live rows must still participate in the
+            # tensor collectives of its peers. Padding can be out of domain.
+            states = jnp.where(count != 0, states, samples[rows])
+        return model(states, rows)
 
     # Repeat the first live target and its matching owner in the last tile.
-    # If count is zero no part of the index buffer enters the network.
+    # An empty cooperating worker substitutes valid source configurations.
     indices = jnp.where(
         jnp.arange(len(order), dtype=order.dtype) < count, order, order[0]
     )
-    logs = _map_live_tiles(evaluate, indices.reshape(chunks, tile), count, axes)
+    logs = _map_live_tiles(
+        evaluate, indices.reshape(chunks, tile), count if limit is None else limit, axes
+    )
     return logs.reshape(-1).at[rank].get(unique_indices=True).reshape(active.shape)
 
 
@@ -209,6 +218,7 @@ def padded_log_values(
     *,
     chunk_size: int | None,
     local: bool | None = None,
+    cooperative: bool = False,
 ) -> jax.Array:
     """Evaluate connected log amplitudes for one or more padded operators.
 
@@ -219,16 +229,18 @@ def padded_log_values(
 
     By default, select tiles only on a single device or inside a manual
     work shard. Pass `local=True` for inputs known to occupy one device of
-    a larger mesh. Globally partitioned inputs retain their original layout
-    and collective ordering. An explicit chunk size bounds each target call.
+    a larger mesh. For a tensor-parallel model, cooperative evaluation
+    synchronizes the number of tiles before entering model collectives.
+    It never exchanges connected configurations between work groups.
+    An explicit chunk size bounds each target call.
     Without one, the dense branch is unchunked and the sparse branch
     balances the number of calls against unused rows in its last tile
     in units of one source batch.
 
-    When the whole input fits in one model call, differentiation uses the
-    equivalent fully vectorized, sanitized expression. A smaller explicit
-    chunk size keeps both primal and derivative work tiled and skips
-    inactive chunks, including during reverse-mode rematerialization.
+    When the whole input fits in one model call, independent workers can
+    differentiate the fully vectorized, sanitized expression. Cooperating
+    workers share a schedule for both the primal and its pullback, including
+    during reverse-mode rematerialization.
     """
     if chunk_size is not None and chunk_size <= 0:
         raise NeuralqxValueError("chunk_size must be positive.")
@@ -242,6 +254,26 @@ def padded_log_values(
             "Expected samples (batch, sites), targets (..., batch, slots, sites) "
             "and matrix elements (..., batch, slots)."
         )
+    if not cooperative and local is not True and jax.device_count() > 1:
+        from neuralqx.jax.tensor_parallel import network_sharding_enabled
+        from neuralqx.jax.tensor_parallel import tensor_partition_count
+
+        # A pure tensor mesh has one replicated batch. On a mixed mesh we
+        # may permute rows only after entering the manual work partition.
+        if network_sharding_enabled():
+            workers = tensor_partition_count()
+            cooperative = workers > 1 and (
+                bool(_axes(samples)) or workers == jax.device_count()
+            )
+    if cooperative:
+        from neuralqx.utils.frameworks.tensor_parallel import prepare_tensor_evaluation
+
+        # A tensor contraction may communicate inside the model. Never
+        # independently select model branches on different work partitions.
+        apply, variables = prepare_tensor_evaluation(apply, variables)
+        return _local_logs(
+            apply, variables, samples, targets, mels, chunk_size, cooperative=True
+        )
     if local is None:
         local = bool(_axes(samples)) or jax.device_count() == 1
     if local and (chunk_size is None or chunk_size >= mels.size):
@@ -251,7 +283,17 @@ def padded_log_values(
     )
 
 
-def _local_logs(apply, variables, samples, targets, mels, chunk_size, *, select=True):
+def _local_logs(
+    apply,
+    variables,
+    samples,
+    targets,
+    mels,
+    chunk_size,
+    *,
+    select=True,
+    cooperative=False,
+):
     active = mels != 0
     size = active.size
     rows = len(samples)
@@ -298,6 +340,35 @@ def _local_logs(apply, variables, samples, targets, mels, chunk_size, *, select=
         active, dtype=jnp.int32 if capacity <= jnp.iinfo(jnp.int32).max else jnp.int64
     )
     last_start = ((size - 1) // tile) * tile
+
+    if cooperative:
+        # Rank live connections locally, then share only a scalar upper
+        # bound. Every work group executes exactly the same number of model
+        # calls. Never batch this predicate with vmap (which evaluates both
+        # arms of cond). The tensor axis is compiler-managed throughout.
+        limit = jax.lax.pmax(count, tuple(sorted(axes))) if axes else count
+
+        def compact():
+            return _packed_logs(
+                apply,
+                variables,
+                samples,
+                targets,
+                active,
+                count,
+                tile,
+                axes,
+                limit=limit,
+            )
+
+        # A near-dense batch pays for the prefix scan and target gathers
+        # without eliminating a full group in _map_live_tiles. Keep its
+        # original contiguous scan unless at least one group can be saved.
+        chunks = capacity // tile
+        threshold = (chunks - isqrt(chunks)) * tile
+        return jax.lax.cond(
+            limit <= threshold, jax.checkpoint(compact), jax.checkpoint(masked)
+        )
 
     if chunk_size is not None and size % chunk_size and chunk_size < size:
         # A partial final batch already needs a padded input buffer. Fuse

@@ -326,6 +326,7 @@ class MetropolisSampler(AbstractSampler):
         chain_length: int,
         *,
         return_log_probabilities: bool = False,
+        discard: int = 0,
     ):
         if use_sample_shard_map(self):
             (samples, log_probabilities), state = sample_chain_sharded(
@@ -334,6 +335,8 @@ class MetropolisSampler(AbstractSampler):
                 parameters,
                 ensure_metropolis_state(state),
                 int(chain_length),
+                discard=discard,
+                return_log_probabilities=return_log_probabilities,
             )
             if return_log_probabilities:
                 return (samples, log_probabilities), state
@@ -344,11 +347,17 @@ class MetropolisSampler(AbstractSampler):
             state,
             chain_length,
             return_log_probabilities=return_log_probabilities,
+            discard=discard,
         )
 
     @partial(
         jax.jit,
-        static_argnames=("apply_fn", "chain_length", "return_log_probabilities"),
+        static_argnames=(
+            "apply_fn",
+            "chain_length",
+            "return_log_probabilities",
+            "discard",
+        ),
     )
     def _sample_chain_local(
         self,
@@ -358,6 +367,7 @@ class MetropolisSampler(AbstractSampler):
         chain_length: int,
         *,
         return_log_probabilities: bool = False,
+        discard: int = 0,
     ):
         state = ensure_metropolis_state(state)
         state, (samples, log_probabilities) = sample_chain(
@@ -366,6 +376,7 @@ class MetropolisSampler(AbstractSampler):
             parameters,
             state,
             int(chain_length),
+            discard=discard,
         )
         if return_log_probabilities:
             return (samples, log_probabilities), state

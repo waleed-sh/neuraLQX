@@ -75,6 +75,10 @@ def _apply_batched_chunked(
     states: jax.Array,
     chunk_size: int,
 ) -> jax.Array:
+    if isinstance(states, jax.core.Tracer) and jax.device_count() > 1:
+        from neuralqx.utils.frameworks.tensor_parallel import prepare_tensor_evaluation
+
+        apply_fn, parameters = prepare_tensor_evaluation(apply_fn, parameters)
     n_states = int(states.shape[0])
     n_chunks = (n_states + chunk_size - 1) // chunk_size
     padded_size = n_chunks * chunk_size

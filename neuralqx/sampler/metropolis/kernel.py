@@ -174,14 +174,28 @@ def sample_chain(
     parameters: Any,
     state: MetropolisSamplerState,
     chain_length: int,
+    *,
+    discard: int = 0,
 ) -> tuple[MetropolisSamplerState, tuple[jax.Array, jax.Array]]:
     """Find support, then retain one point from each sweep."""
     state = ensure_finite_support(sampler, apply_fn, parameters, state)
-    return scan_chain(sampler, apply_fn, parameters, state, chain_length)
+    return scan_chain(
+        sampler, apply_fn, parameters, state, chain_length, discard=discard
+    )
 
 
-def scan_chain(sampler, apply_fn, parameters, state, chain_length):
+def scan_chain(sampler, apply_fn, parameters, state, chain_length, *, discard=0):
     """Scan from an already initialized batch of chains."""
+    if discard:
+        # Keep the identical sweep, RNG stream and counters without retaining
+        # any of the discarded configurations or their log probabilities.
+        with jax.named_scope("sampling.discard"):
+            state = jax.lax.fori_loop(
+                0,
+                int(discard) * int(sampler.sweep_size),
+                lambda _, carry: metropolis_sweep(sampler, apply_fn, parameters, carry),
+                state,
+            )
     with jax.named_scope("sampling.chain"):
         state, (samples, log_probabilities) = jax.lax.scan(
             lambda carry, _unused: sample_next(sampler, apply_fn, parameters, carry),

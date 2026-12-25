@@ -25,12 +25,15 @@ import jax.numpy as jnp
 import jax
 from neuralqx.hilbert import DiscreteHilbertSpace
 from neuralqx.jax.random import as_prng_key
+from neuralqx.jax.tensor_parallel import network_sharding_enabled
 from neuralqx.jax.tree import tree_size
+from neuralqx.profile._instrumentation import enabled as profiling_enabled
 from neuralqx.profile._instrumentation import instrument
 from neuralqx.profile._instrumentation import region
 from neuralqx.sampler import MetropolisSampler
 from neuralqx.sampler import MetropolisSamplerState
 from neuralqx.sampler._samples import adjusted_sample_count
+from neuralqx.sampler._samples import chain_length_from_samples
 from neuralqx.utils.errors import NeuralqxNotImplementedError
 from neuralqx.utils.errors import NeuralqxRuntimeError
 from neuralqx.utils.errors import NeuralqxValueError
@@ -946,25 +949,44 @@ class VariationalState(AbstractVariationalState):
         ):
             state = self.sampler_state
             sampling_apply, sampling_variables = self._sampling_inputs()
-        if self.n_discard_per_chain:
+        # Preserve custom sampler methods, per-phase profiling and both
+        # finite-support checks for models with a projection.
+        fuse_discard = (
+            self.n_discard_per_chain
+            and type(self.sampler) is MetropolisSampler
+            and not getattr(sampling_apply, "has_projector", True)
+            and jax.device_count() > 1
+            and (self.sampler.sample_device_count > 1 or network_sharding_enabled())
+            and not profiling_enabled()
+        )
+        if fuse_discard:
+            samples, state = self.sampler._sample_chain(
+                sampling_apply,
+                sampling_variables,
+                state,
+                chain_length_from_samples(self.n_samples, self.sampler.n_chains),
+                discard=self.n_discard_per_chain,
+            )
+        else:
+            if self.n_discard_per_chain:
+                with region(
+                    "sampling.discard", detail="detailed", category="neuralqx.sampling"
+                ):
+                    _discarded, state = self.sampler.sample(
+                        sampling_apply,
+                        sampling_variables,
+                        state=state,
+                        chain_length=self.n_discard_per_chain,
+                    )
             with region(
-                "sampling.discard", detail="detailed", category="neuralqx.sampling"
+                "sampling.collect", detail="detailed", category="neuralqx.sampling"
             ):
-                _discarded, state = self.sampler.sample(
+                samples, state = self.sampler.sample(
                     sampling_apply,
                     sampling_variables,
                     state=state,
-                    chain_length=self.n_discard_per_chain,
+                    n_samples=self.n_samples,
                 )
-        with region(
-            "sampling.collect", detail="detailed", category="neuralqx.sampling"
-        ):
-            samples, state = self.sampler.sample(
-                sampling_apply,
-                sampling_variables,
-                state=state,
-                n_samples=self.n_samples,
-            )
         if self.importance_sampling_enabled:
             samples = self._record_sampling_measure(samples)
         self._samples = samples

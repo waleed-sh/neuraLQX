@@ -23,15 +23,19 @@ from typing import Any
 import jax.numpy as jnp
 
 import jax
+from neuralqx.config import config
 from neuralqx.jax.sharding.operators.dispatch import sharded_operator_term_values
 from neuralqx.jax.sharding.operators.tensor_values import has_tensor_workers
 from neuralqx.jax.streaming import apply_batched
 from neuralqx.jax.streaming import apply_connected
 from neuralqx.jax.streaming.connections import padded_log_values
+from neuralqx.jax.tensor_parallel import network_sharding_enabled
+from neuralqx.operator import ComputationalOperator
 from neuralqx.operator import DiscreteOperator
 from neuralqx.operator import Squared
 from neuralqx.operator._connect import streamed_connected_components
 from neuralqx.operator._policy import resolve_streaming_policy
+from neuralqx.profile._instrumentation import enabled as profiling_enabled
 from neuralqx.profile._instrumentation import instrument
 from neuralqx.utils.errors import NeuralqxTypeError
 from neuralqx.utils.errors import NeuralqxValueError
@@ -363,6 +367,93 @@ def _local_values_from_operator_terms_with_logpsi(
         return jnp.sum(jnp.sum(contrib, axis=-1), axis=0)
 
 
+def _can_fuse_terms(terms, samples, operator_sharding):
+    """Keep custom, staged and independently placed operators on their public path."""
+    if (
+        jax.device_count() == 1
+        or isinstance(samples, jax.core.Tracer)
+        or len(samples.devices()) == 1
+        or profiling_enabled()
+        or (
+            config.get("operator_sharding_enabled")
+            if operator_sharding is None
+            else operator_sharding
+        )
+    ):
+        return False
+    for term in terms:
+        cls = type(term.operator)
+        if (
+            cls.get_conn_padded is not ComputationalOperator.get_conn_padded
+            or cls._get_conn_padded_direct
+            is not ComputationalOperator._get_conn_padded_direct
+        ):
+            return False
+        for leaf in jax.tree.leaves((term.operator, term.coefficient)):
+            if isinstance(leaf, jax.core.Tracer) or (
+                isinstance(leaf, jax.Array)
+                and leaf.committed
+                and (
+                    not leaf.sharding.is_fully_replicated
+                    or leaf.devices() != samples.devices()
+                )
+            ):
+                return False
+    return True
+
+
+@partial(
+    jax.jit,
+    static_argnames=(
+        "apply_variables",
+        "layout",
+        "chunk_size",
+        "stream",
+        "connection_chunk",
+    ),
+)
+def _compiled_term_values(
+    apply_variables,
+    variables,
+    samples,
+    operators,
+    coefficients,
+    *,
+    layout,
+    chunk_size,
+    stream,
+    connection_chunk,
+):
+    """Generate and consume connection buckets in one executable per sample layout."""
+    from jax.sharding import PartitionSpec as P
+    from neuralqx.jax.shard_map import shard_map
+    from neuralqx.jax.shard_map import varying_over
+
+    def evaluate(params, batch, ops, weights):
+        if layout is not None:
+            params = varying_over(params, layout.spec[0])
+        # Reuse the same diagonal handling, shape checks, promotion and
+        # bucketing as the public path. All operator leaves and coefficients
+        # are dynamic operands. No full-size connections cross a jit boundary.
+        return host_operator_term_values(
+            apply_variables,
+            params,
+            tuple(OperatorTerm(op, w) for op, w in zip(ops, weights, strict=True)),
+            batch,
+            chunk_size=chunk_size,
+            operator_sharding=False,
+            operator_streaming=stream,
+            operator_streaming_chunk_size=connection_chunk,
+        )
+
+    if layout is not None:
+        spec = P(layout.spec[0])
+        evaluate = shard_map(
+            evaluate, mesh=layout.mesh, in_specs=(P(), spec, P(), P()), out_specs=spec
+        )
+    return evaluate(variables, samples, operators, coefficients)
+
+
 @instrument("operators.local_values", detail="detailed", category="neuralqx.operator")
 def discrete_operator_terms_local_values(
     apply_variables: Any,
@@ -401,6 +492,31 @@ def discrete_operator_terms_local_values(
                 term_positions[id(term)] for term in computational_terms
             ),
         )
+        if (
+            device_values is None
+            and not generic_terms
+            and _can_fuse_terms(computational_terms, flat, operator_sharding)
+        ):
+            placed = variables if layout_variables is None else layout_variables
+            layout = model_work_layout(flat, placed)
+            if layout is not None or (
+                network_sharding_enabled() and flat.sharding.is_fully_replicated
+            ):
+                stream, connection_chunk = resolve_streaming_policy(
+                    use_streaming=operator_streaming,
+                    chunk_size=operator_streaming_chunk_size,
+                )
+                device_values = _compiled_term_values(
+                    apply_variables,
+                    variables,
+                    flat,
+                    tuple(term.operator for term in computational_terms),
+                    tuple(term.coefficient for term in computational_terms),
+                    layout=layout,
+                    chunk_size=chunk_size,
+                    stream=stream,
+                    connection_chunk=connection_chunk,
+                )
         if device_values is None:
             fallback_terms.extend(computational_terms)
         else:
