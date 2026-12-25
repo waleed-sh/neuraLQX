@@ -34,9 +34,9 @@ def log_wave(parameters, states):
     # Map each residual into the three-charge interval.
     defects = (difference + 1) % 3 - 1
     # Keep the electric width independent of the cost of violating Gauss law.
-    return -parameters["gauss"] * jnp.sum(defects**2, axis=-1) - parameters["electric"] * jnp.sum(
-        states**2, axis=-1
-    )
+    return -parameters["gauss"] * jnp.sum(defects**2, axis=-1) - parameters[
+        "electric"
+    ] * jnp.sum(states**2, axis=-1)
 
 
 def propose(sampler, apply_fn, parameters, sampler_state, key, sigma):
@@ -89,7 +89,9 @@ def main():
     # Optimise the combined cost while leaving the two observables accessible.
     driver = nqx.driver.VMC(objective, optax.adam(0.04), variational_state=state)
     # Keep a short record of the progression towards the physical sector.
-    physical = nqx.hilbert.U1GaugeInvariantHilbert(graph, cutoff=1, auto_constraint=True)
+    physical = nqx.hilbert.U1GaugeInvariantHilbert(
+        graph, cutoff=1, auto_constraint=True
+    )
     # Carry optimiser moments across the three training stages.
     for steps in (20, 40, 60):
         # Continue training from the previous network.

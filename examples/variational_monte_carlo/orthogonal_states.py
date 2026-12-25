@@ -50,7 +50,9 @@ def main():
         # Update the one unconstrained flux variable in the loop.
         sampler = nqx.sampler.MetropolisU1Gauge(space, n_chains=16, sweep_size=2)
         # Use complex outputs so the second state can acquire a different sign.
-        network = nqx.nn.MLP(space.size, hidden_features=(12,), complex_output=True, rngs=seed)
+        network = nqx.nn.MLP(
+            space.size, hidden_features=(12,), complex_output=True, rngs=seed
+        )
         # Keep the two streams of samples independent.
         states.append(
             nqx.vqs.VariationalState(

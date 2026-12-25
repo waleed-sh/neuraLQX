@@ -52,7 +52,9 @@ def main():
     # Give Adam a moderate learning rate for this small basis.
     optimizer = optax.adam(learning_rate=0.01)
     # Train against the loop defect, which already measures a squared difference.
-    driver = nqx.driver.VMC(curvature, optimizer, variational_state=state, loss_name="Curvature")
+    driver = nqx.driver.VMC(
+        curvature, optimizer, variational_state=state, loss_name="Curvature"
+    )
     # Carry out a short optimisation with fixed network and sampler seeds.
     driver.run(60, show_progress=False)
 
@@ -67,7 +69,9 @@ def main():
     # Resolve the final Born probabilities by circulation.
     for q in range(-2, 3):
         # All four links have the same charge on this oriented ring.
-        print(f"flux = {q:+d}   probability = {jnp.mean(state.samples[..., 0] == q):.4f}")
+        print(
+            f"flux = {q:+d}   probability = {jnp.mean(state.samples[..., 0] == q):.4f}"
+        )
 
 
 if __name__ == "__main__":

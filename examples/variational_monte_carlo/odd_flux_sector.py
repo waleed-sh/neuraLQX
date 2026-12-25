@@ -40,7 +40,9 @@ class ChargeParity(RowProjector, register=False):
         # Evaluate the wavefunction at a point and its image.
         pair = jnp.stack([states, -states], axis=-2)
         # Broadcast the two coherent weights over all batch axes.
-        coefficients = jnp.broadcast_to(jnp.array([0.5, 0.5 * self.sign]), pair.shape[:-1])
+        coefficients = jnp.broadcast_to(
+            jnp.array([0.5, 0.5 * self.sign]), pair.shape[:-1]
+        )
         # Return the two columns of the projector row.
         return pair, coefficients
 

@@ -66,7 +66,9 @@ def main():
         # Measure the fundamental trace without the factor of one half.
         result = state.expect(model.get_holonomy(face))
         # Keep the label of the face and the uncertainty.
-        print(f"face = {i}   Wilson trace = {result.mean.real:.5f} ± {result.error_of_mean:.5f}")
+        print(
+            f"face = {i}   Wilson trace = {result.mean.real:.5f} ± {result.error_of_mean:.5f}"
+        )
 
 
 if __name__ == "__main__":
