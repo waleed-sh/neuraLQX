@@ -27,9 +27,7 @@ from neuralqx.operator import symbolic as s
 
 def main():
     # Place one bosonic mode on each of two adjoining links.
-    graph = nqx.graph.Graph(
-        [((0, 0, 0), (1, 0, 0)), ((1, 0, 0), (2, 0, 0))], is_planar=True
-    )
+    graph = nqx.graph.Graph([((0, 0, 0), (1, 0, 0)), ((1, 0, 0), (2, 0, 0))], is_planar=True)
     # Allow either mode to hold all four particles.
     space = nqx.hilbert.HomogeneousHilbert(graph, nqx.hilbert.LocalRange(0, 1, 5))
     # Bind the occupations on the two ends of a directed hop.

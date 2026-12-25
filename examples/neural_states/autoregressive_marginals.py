@@ -27,9 +27,7 @@ import neuralqx as nqx
 
 def main():
     # Place six link variables in order along an open chain.
-    graph = nqx.graph.Graph(
-        [((i, 0, 0), (i + 1, 0, 0)) for i in range(6)], is_planar=True
-    )
+    graph = nqx.graph.Graph([((i, 0, 0), (i + 1, 0, 0)) for i in range(6)], is_planar=True)
     # Permit positive, negative and zero flux.
     space = nqx.hilbert.U1Hilbert(graph, cutoff=1)
     # Match the recurrent output categories to the local charge labels.
@@ -48,9 +46,7 @@ def main():
     # Show the spatial profile in the generation order.
     for link in range(space.size):
         # A small mean can coexist with a large charged population.
-        print(
-            f"link = {link}   <q> = {means[link]:+.4f}   P(q=0) = {neutral[link]:.4f}"
-        )
+        print(f"link = {link}   <q> = {means[link]:+.4f}   P(q=0) = {neutral[link]:.4f}")
 
 
 if __name__ == "__main__":

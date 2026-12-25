@@ -48,9 +48,7 @@ def main():
     # Collect four successive blocks of the trajectories.
     for _ in range(4):
         # Preserve the last Markov configuration and random key across blocks.
-        samples, chain = sampler.sample(
-            log_gaussian, 0.12, state=chain, chain_length=128
-        )
+        samples, chain = sampler.sample(log_gaussian, 0.12, state=chain, chain_length=128)
         # Evaluate the diagonal area for each spin network.
         _, values = area.get_conn_padded(samples)
         # Fold this block into the per-chain means and variances.

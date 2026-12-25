@@ -56,17 +56,11 @@ def main():
     # Use the same colour on the shared edge.
     middle = ColoringOperator(space, site=j, charge_vector=(0,))
     # Count simultaneous occurrences with an n-point operator.
-    pair = n_point_function(
-        space, ColoringOperator, edges=(i, j), charge_vectors=((0,), (0,))
-    )
+    pair = n_point_function(space, ColoringOperator, edges=(i, j), charge_vectors=((0,), (0,)))
     # Measure all three observables on a shared batch.
-    p_left, p_middle, p_both = [
-        state.expect(op).mean.real for op in (left, middle, pair)
-    ]
+    p_left, p_middle, p_both = [state.expect(op).mean.real for op in (left, middle, pair)]
     # Subtract the disconnected contribution from the joint probability.
-    print(
-        f"P(both neutral) = {p_both:.5f}   connected part = {p_both - p_left * p_middle:+.5f}"
-    )
+    print(f"P(both neutral) = {p_both:.5f}   connected part = {p_both - p_left * p_middle:+.5f}")
 
 
 if __name__ == "__main__":

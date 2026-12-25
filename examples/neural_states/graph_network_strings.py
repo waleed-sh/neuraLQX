@@ -16,16 +16,36 @@
 """Compare two-link strings with and without a common endpoint.
 
 Build a graph neural network on the dual of K5. With node embeddings
-disabled, the network shares its processing across links. Compare the
-Born weight per configuration in the two geometric classes.
+disabled, the network shares its processing across links. Fit a two-body
+distribution in which a touching pair has twice the probability of a
+disjoint pair. Can message passing distinguish these geometries?
 """
 
 from itertools import combinations
 
 import jax.numpy as jnp
+import optax
+from flax import nnx
 
 import jax
 import neuralqx as nqx
+
+
+def pair_loss(model, patterns, target):
+    """Fit the conditional distribution in the two-link sector."""
+    # Normalise over the 45 allowed patterns in this sector.
+    log_weights = jax.nn.log_softmax(2 * model(patterns).real)
+    # Average the negative log likelihood with the prescribed weights.
+    return -jnp.sum(target * log_weights)
+
+
+@nnx.jit
+def fit_pairs(model, optimizer, patterns, target):
+    """Apply one likelihood update to the shared graph features."""
+    # Differentiate through the message-passing layers.
+    gradient = nnx.grad(pair_loss)(model, patterns, target)
+    # Keep Adam's moments between iterations.
+    optimizer.update(model, gradient)
 
 
 def main():
@@ -48,20 +68,33 @@ def main():
         width=12,
         depth=2,
         node_embeddings=False,
+        complex_output=False,
         rngs=6,
     )
     # List every possible pair of occupied links.
     pairs = list(combinations(range(graph.n_edges), 2))
     # Put unit occupation on the selected pair in each row.
     patterns = jnp.eye(graph.n_edges, dtype=space.dtype)[jnp.array(pairs)].sum(axis=1)
-    # Condition the neural state on having exactly two occupied links.
-    weights = jax.nn.softmax(2 * model(patterns).real)
     # Classify pairs by whether their links touch.
     touching = jnp.array([pair in neighbours for pair in pairs])
-    # Remove the multiplicity of each class by reporting the mean per pattern.
-    print(
-        f"Shared endpoint = {weights[touching].mean():.7f}   disjoint = {weights[~touching].mean():.7f}"
-    )
+    # Give a pair with a shared endpoint twice the weight of a separated pair.
+    preference = jnp.where(touching, 2.0, 1.0)
+    # Divide by the total weight of all two-link patterns.
+    target = preference / preference.sum()
+    # Optimise the shared parameters without introducing site labels.
+    optimizer = nnx.Optimizer(model, optax.adam(0.02), wrt=nnx.Param)
+    # Follow the probability ratio at fixed particle number.
+    for step in range(80):
+        # Fit one batch containing every allowed pair.
+        fit_pairs(model, optimizer, patterns, target)
+        # Compare the first update with later stages of training.
+        if step in (0, 19, 39, 79):
+            # Condition the neural state on having exactly two occupied links.
+            weights = jax.nn.softmax(2 * model(patterns).real)
+            # Average per pattern to remove the unequal class multiplicities.
+            ratio = weights[touching].mean() / weights[~touching].mean()
+            # A ratio of two reproduces the prescribed attraction.
+            print(f"Updates = {step + 1:2d}   shared / disjoint = {ratio:.5f}")
 
 
 if __name__ == "__main__":

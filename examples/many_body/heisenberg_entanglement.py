@@ -27,13 +27,9 @@ from neuralqx.operator import symbolic as s
 
 def main():
     # Place six link variables in order along an open chain.
-    graph = nqx.graph.Graph(
-        [((i, 0, 0), (i + 1, 0, 0)) for i in range(6)], is_planar=True
-    )
+    graph = nqx.graph.Graph([((i, 0, 0), (i + 1, 0, 0)) for i in range(6)], is_planar=True)
     # Use Pauli Z eigenvalues for the spin on each edge.
-    space = nqx.hilbert.HomogeneousHilbert(
-        graph, nqx.hilbert.ExplicitLocalSpace((-1, 1))
-    )
+    space = nqx.hilbert.HomogeneousHilbert(graph, nqx.hilbert.ExplicitLocalSpace((-1, 1)))
     # Use each nearest-neighbour pair once for the open chain.
     bonds = [(i, i + 1) for i in range(space.size - 1)]
     # Implement the exchange and its constant offset on every bond.
@@ -56,9 +52,7 @@ def main():
     # Use base two so a maximally entangled pair contributes one bit.
     entropy = -occupied @ np.log2(occupied)
     # Show the leading weights and total entropy.
-    print(
-        f"Leading Schmidt weights = {probabilities[:4].round(5)}   entropy = {entropy:.5f} bits"
-    )
+    print(f"Leading Schmidt weights = {probabilities[:4].round(5)}   entropy = {entropy:.5f} bits")
 
 
 if __name__ == "__main__":

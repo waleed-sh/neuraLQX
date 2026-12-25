@@ -15,15 +15,35 @@
 
 """Resolve the static structure factor of a periodic convolutional state.
 
-Use a circular convolution on a ring of eight spins. Fourier transforming
-each configuration before taking the Born average gives the intensity at
-each lattice momentum.
+Minimise the classical free energy of an antiferromagnetic Ising ring
+at unit temperature. Look for an intensity peak at momentum pi as the
+periodic convolutions learn to favour alternating spins.
 """
 
+import jax.numpy as jnp
 import numpy as np
+import optax
+from flax import nnx
 
 import jax
 import neuralqx as nqx
+
+
+def free_energy(network, basis, energies):
+    """Evaluate the energy minus the entropy at unit temperature."""
+    # Convert the real log amplitudes into a normalised log distribution.
+    log_p = jax.nn.log_softmax(2 * network(basis).real)
+    # Sum p(s) [E(s) + log p(s)] over every spin pattern.
+    return jnp.sum(jnp.exp(log_p) * (energies + log_p))
+
+
+@nnx.jit
+def relax(network, optimizer, basis, energies):
+    """Lower the free energy using an exact gradient on the ring."""
+    # Backpropagate through the normalisation over configurations.
+    gradient = nnx.grad(free_energy)(network, basis, energies)
+    # Update the convolution kernels and the shared readout.
+    optimizer.update(network, gradient)
 
 
 def main():
@@ -34,14 +54,20 @@ def main():
         [((i, 0, 0), ((i + 1) % length, 0, 0)) for i in range(length)], is_planar=True
     )
     # Use Pauli Z eigenvalues for the spin on each edge.
-    space = nqx.hilbert.HomogeneousHilbert(
-        graph, nqx.hilbert.ExplicitLocalSpace((-1, 1))
-    )
+    space = nqx.hilbert.HomogeneousHilbert(graph, nqx.hilbert.ExplicitLocalSpace((-1, 1)))
     # Convolve along the periodic direction and pool over translations.
-    network = nqx.nn.CNN((length,), features=(8, 8), kernel_size=3, rngs=9)
+    network = nqx.nn.CNN((length,), features=(8, 8), kernel_size=3, complex_output=False, rngs=9)
     # Enumerate every periodic spin pattern.
     basis = space.all_states(max_states=256)
-    # Weight the patterns with the initial neural state's Born probabilities.
+    # A positive coupling favours opposing spins, including the closing bond.
+    energies = jnp.sum(basis * jnp.roll(basis, 1, axis=-1), axis=-1)
+    # Use Adam to lower the free energy of this finite ensemble.
+    optimizer = nnx.Optimizer(network, optax.adam(0.015), wrt=nnx.Param)
+    # Represent the thermal distribution with a short variational fit.
+    for _ in range(80):
+        # Reuse the complete basis and its fixed energy table.
+        relax(network, optimizer, basis, energies)
+    # Weight the patterns with the fitted neural state's Born probabilities.
     weights = jax.nn.softmax(2 * network(basis).real)
     # Take one real Fourier transform per configuration.
     modes = np.fft.rfft(basis, axis=1)

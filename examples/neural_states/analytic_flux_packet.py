@@ -55,9 +55,7 @@ def main():
         # Measure the complex mean of the elementary translation.
         mean = jnp.vdot(vector, shift @ vector)
         # The phase rotates the holonomy expectation.
-        print(
-            f"angle/pi = {angle / jnp.pi:.2f}   <U> = {mean.real:+.5f} {mean.imag:+.5f}i"
-        )
+        print(f"angle/pi = {angle / jnp.pi:.2f}   <U> = {mean.real:+.5f} {mean.imag:+.5f}i")
 
 
 if __name__ == "__main__":

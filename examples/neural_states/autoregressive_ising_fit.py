@@ -47,13 +47,9 @@ def train_step(network, optimizer, basis, target):
 
 def main():
     # Place six link variables in order along an open chain.
-    graph = nqx.graph.Graph(
-        [((i, 0, 0), (i + 1, 0, 0)) for i in range(6)], is_planar=True
-    )
+    graph = nqx.graph.Graph([((i, 0, 0), (i + 1, 0, 0)) for i in range(6)], is_planar=True)
     # Use Pauli Z eigenvalues for the spin on each edge.
-    space = nqx.hilbert.HomogeneousHilbert(
-        graph, nqx.hilbert.ExplicitLocalSpace((-1, 1))
-    )
+    space = nqx.hilbert.HomogeneousHilbert(graph, nqx.hilbert.ExplicitLocalSpace((-1, 1)))
     # Enumerate the spin strings for a full-batch likelihood calculation.
     basis = space.all_states(max_states=64)
     # Weight aligned neighbours more strongly at inverse temperature 0.8.

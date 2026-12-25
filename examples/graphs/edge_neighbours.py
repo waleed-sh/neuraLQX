@@ -33,9 +33,7 @@ def main():
     link = graph.index_to_edge(0)
 
     # Find the dual sites reachable in a single exchange with that link.
-    neighbours = sorted(
-        graph.map_edge_to_dual_vertex(edge) for edge in graph.dual_adjacency[link]
-    )
+    neighbours = sorted(graph.map_edge_to_dual_vertex(edge) for edge in graph.dual_adjacency[link])
 
     # Draw the dual couplings over the original links.
     figure, axes = graph.plot(
