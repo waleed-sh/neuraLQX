@@ -22,6 +22,7 @@ from typing import Any
 import jax.numpy as jnp
 
 from neuralqx.utils.struct import Struct
+from neuralqx.utils.struct import field
 
 from .formatting import scalar_item
 from .formatting import stats_repr
@@ -41,7 +42,8 @@ class Stats(Struct):
     variance: Any
     error_of_mean: Any
     n_samples: Any
-    r_hat: Any = jnp.asarray(jnp.nan)
+    # Creating a device array during import can preempt JAX distributed startup.
+    r_hat: Any = field(default_factory=lambda: jnp.asarray(jnp.nan))
     tau_int: Any = None
 
     @property
