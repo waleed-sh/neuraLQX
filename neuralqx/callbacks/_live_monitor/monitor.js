@@ -65,7 +65,7 @@
     $("stop").disabled = status !== "running";
     $("stop").textContent = status === "stopping" ? "Stop requested" : "Stop simulation";
     $("stop-help").textContent = status === "validating" ? "Checking the fitted state." : ["completed", "stopped", "failed"].includes(status) ? "Run finished. History is ready to export." : "Stops after the current step."
-    $("connection-note").textContent = paused ? "View paused · Your simulation continues" : metadata.message || (status === "offline" ? "Waiting for the local monitor to reconnect…" : `${["running", "validating"].includes(status) ? "Live updates" : "Recorded history"} · ${metadata.max_points?.toLocaleString() || "10,000"} point history limit${metadata.dropped ? ` · ${metadata.dropped} updates skipped` : ""}`)
+    $("connection-note").textContent = paused ? "View paused · Your simulation continues" : metadata.message || (status === "offline" ? "Waiting for the local monitor to reconnect…" : `${["running", "validating"].includes(status) ? "Live updates" : "Recorded history"} - ${metadata.max_points?.toLocaleString() || "10,000"} point history limit${metadata.dropped ? ` · ${metadata.dropped} updates skipped` : ""}`)
     renderMetrics();
   }
   function renderMetrics() {
