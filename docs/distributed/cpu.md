@@ -6,7 +6,7 @@ title: CPU
 
 ## Installation and environment
 
-The standard installation provides the numerical dependencies for a CPU calculation. Create an environment with Python 3.11 or newer, then install the released package:
+The standard installation provides the numerical dependencies for a CPU calculation. Create an environment with Python 3.11 through 3.14, then install the released package.
 
 ```bash
 python3 -m venv .venv

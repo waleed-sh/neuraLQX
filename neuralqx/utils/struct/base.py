@@ -69,6 +69,7 @@ from ._internals.runtime import INIT_FLAG
 from ._internals.runtime import DeferredDerivedValue
 from ._internals.runtime import apply_converter
 from ._internals.runtime import assign_initial_fields
+from ._internals.runtime import class_annotations
 from ._internals.runtime import finalize_instance
 from ._internals.runtime import materialize_deferred_derived_field
 from ._internals.runtime import process_struct_class
@@ -584,7 +585,7 @@ def register_class(
             "__doc__": raw_cls.__doc__,
         }
 
-        annotations = dict(getattr(raw_cls, "__annotations__", {}))
+        annotations = class_annotations(raw_cls)
         if annotations:
             namespace["__annotations__"] = annotations
             for field_name in annotations:

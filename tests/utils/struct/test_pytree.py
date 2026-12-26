@@ -180,6 +180,22 @@ def test_contradictory_field_definitions_are_rejected(kwargs):
         field(**kwargs)
 
 
+def test_subclass_constructor_keeps_inherited_and_new_fields():
+    class Operator(Struct):
+        basis: str = field(static=True)
+
+    class Rows(Operator):
+        matrix: object
+        hermitian: bool = field(static=True, default=False)
+
+    matrix = jnp.eye(2)
+    rows = Rows("spin", matrix, hermitian=True)
+    assert rows.basis == "spin" and rows.matrix is matrix and rows.hermitian
+    assert not Rows("spin", matrix).hermitian
+    assert struct.node_fields(Rows) == ("matrix",)
+    assert struct.static_fields(Rows) == ("basis", "hermitian")
+
+
 def test_inherited_and_keyword_only_constructors_keep_validation_order():
     calls = []
 
