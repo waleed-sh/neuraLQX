@@ -69,4 +69,7 @@ def test_unitary_flip_transports_norm_onto_excluded_states(mode, row):
         stats, g = v.expect_and_grad(op.squared())
         np.testing.assert_allclose(stats.mean, 1, atol=5e-6)
         for leaf in jax.tree.leaves(g):
-            np.testing.assert_allclose(leaf, 0, atol=1.5e-5)
+            # Odd reversal subtracts nearly equal amplitudes. The normalized
+            # float32 gradient then depends on the order of the shard reductions.
+            atol = 3e-5 if row and leaf.dtype == jnp.float32 else 1.5e-5
+            np.testing.assert_allclose(leaf, 0, rtol=0, atol=atol)

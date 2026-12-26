@@ -12,6 +12,7 @@
   <a href="https://pypi.org/project/neuraLQX/"><img src="https://img.shields.io/pypi/v/neuraLQX.svg" alt="PyPI version"></a>
   <a href="#installation"><img src="https://img.shields.io/badge/python-3.11--3.14-blue" alt="Python 3.11 through 3.14"></a>
   <a href="https://github.com/waleed-sh/neuraLQX/actions?query=branch%3Amain"><img src="https://img.shields.io/github/check-suites/waleed-sh/neuraLQX/main?label=CI&amp;logo=github" alt="CI status on main"></a>
+  <a href="https://codecov.io/gh/waleed-sh/neuraLQX"><img src="https://codecov.io/gh/waleed-sh/neuraLQX/graph/badge.svg?token=V71NJPJHRE" alt="codecov"></a>
   <a href="https://neuralqx.readthedocs.io/en/latest/"><img src="https://readthedocs.org/projects/neuralqx/badge/?version=latest" alt="Documentation status"></a>
   <a href="https://github.com/waleed-sh/neuraLQX/blob/main/LICENSE"><img src="https://img.shields.io/github/license/waleed-sh/neuraLQX.svg" alt="Apache License 2.0"></a>
 </p>

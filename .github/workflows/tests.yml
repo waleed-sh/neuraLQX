@@ -50,6 +50,28 @@ jobs:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/build-docs
 
+  package:
+    name: Build distributions and test the installed wheel
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      JAX_PLATFORMS: cpu
+      JAX_NUM_CPU_DEVICES: '4'
+      NEURALQX_ENABLE_X64: 'true'
+      JAX_ENABLE_X64: 'true'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/build-package
+      - name: Exercise the installed wheel outside the checkout
+        run: |
+          wheel=(dist/*.whl)
+          python -m pip install "${wheel[0]}[dev]"
+          cd "$RUNNER_TEMP"
+          python -I -m pytest "$GITHUB_WORKSPACE/tests" -m installed_wheel -q
+
   cpu:
     name: CPU / ${{ matrix.os }} / Python ${{ matrix.python }} / x64 ${{ matrix.x64 }}
     runs-on: ${{ matrix.os }}
@@ -87,6 +109,13 @@ jobs:
           assert jax.default_backend() == "cpu"
           assert jax.local_device_count() == int(os.environ["JAX_NUM_CPU_DEVICES"])
           assert jax.config.x64_enabled == (os.environ["NEURALQX_ENABLE_X64"] == "true")
+      - name: Check nodal gradients before the long float32 suites
+        if: matrix.x64 == 'false'
+        env:
+          JAX_NUM_CPU_DEVICES: '4'
+        run: |
+          python -m coverage run --parallel-mode -m pytest tests/sharding/nn/test_nodal_residual.py \
+            --hypothesis-profile=nqx-ci --junitxml=test-results/nodal.xml
       - name: Exercise single-device VQS connection planning
         if: matrix.devices > 1
         env:
@@ -99,13 +128,17 @@ jobs:
         if: matrix.devices < 4
         env:
           JAX_NUM_CPU_DEVICES: '4'
+          COVERAGE_FILE: ${{ github.workspace }}/.coverage.sharding
         run: |
           mkdir -p test-results
           suites=(tests/sharding)
           if [[ "${{ matrix.devices }}" == "2" ]]; then
             suites=(tests/sharding/jax tests/sharding/vqs)
           fi
-          python -m coverage run --parallel-mode -m pytest "${suites[@]}" -m multidevice \
+          # Only collect this subset here. The full CPU run combines it with
+          # the remaining measurements before enforcing the 93% floor.
+          python -m pytest -n 2 "${suites[@]}" -m multidevice \
+            --cov=neuralqx --cov-report= --cov-fail-under=0 \
             --hypothesis-profile=nqx-ci --junitxml=test-results/sharding.xml
       - name: Exercise simultaneous sample, operator and tensor partitioning
         if: matrix.devices == 4
@@ -119,7 +152,7 @@ jobs:
         id: measure
         run: |
           python -m coverage combine
-          python -m pytest -n 2 -m "not distributed" --hypothesis-profile=nqx-ci \
+          python -m pytest -n 2 -m "not distributed" --hypothesis-profile=nqx-ci --durations=20 \
             --junitxml=test-results/junit.xml --cov=neuralqx --cov-append --cov-report=term-missing \
             --cov-report=xml:test-results/coverage.xml --cov-report=json:test-results/coverage.json
           cp .coverage "test-results/x64-${{ matrix.x64 }}.coverage"
@@ -129,14 +162,6 @@ jobs:
         with:
           name: cpu-${{ matrix.os }}-py${{ matrix.python }}
           path: test-results/
-      - name: Exercise the installed wheel outside the checkout
-        if: matrix.python == '3.13'
-        run: |
-          python -m pip wheel --no-deps --wheel-dir "$RUNNER_TEMP/nqx-wheels" .
-          python -m pip install --no-deps --force-reinstall "$RUNNER_TEMP"/nqx-wheels/*.whl
-          cd "$RUNNER_TEMP"
-          python -I -c "import neuralqx, sysconfig; from pathlib import Path; assert Path(neuralqx.__file__).resolve().is_relative_to(Path(sysconfig.get_path('purelib')).resolve())"
-          python -I -m pytest "$GITHUB_WORKSPACE/tests" -m installed_wheel -q
 
   distributed:
     name: Two-process JAX CPU / x64 ${{ matrix.x64 }}
@@ -173,15 +198,19 @@ jobs:
 
   merge-tests:
     name: Merge tests
-    needs: [cpu, distributed]
+    needs: [cpu, distributed, package]
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - name: Require every CPU and two-process job to pass
+      - name: Require all CPU, two-process and installed wheel tests to pass
         env:
           CPU_RESULT: ${{ needs.cpu.result }}
           DISTRIBUTED_RESULT: ${{ needs.distributed.result }}
-        run: test "$CPU_RESULT" = success && test "$DISTRIBUTED_RESULT" = success
+          PACKAGE_RESULT: ${{ needs.package.result }}
+        run: |
+          test "$CPU_RESULT" = success
+          test "$DISTRIBUTED_RESULT" = success
+          test "$PACKAGE_RESULT" = success
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
         with:
@@ -210,6 +239,31 @@ jobs:
         with:
           name: combined-coverage
           path: test-results/combined/
+
+  codecov:
+    name: Upload combined coverage to Codecov
+    needs: merge-tests
+    if: >-
+      github.event_name == 'push' ||
+      (github.event_name == 'pull_request' &&
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       github.event.pull_request.user.login != 'dependabot[bot]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: combined-coverage
+          path: test-results/combined
+      - uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: test-results/combined/coverage.xml
+          disable_search: true
+          fail_ci_if_error: true
 
   accelerator:
     name: JAX / ${{ inputs.accelerator }}
