@@ -12,30 +12,35 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""
-This module implements several physical models in neuraLQX.
+
+"""Model facades that construct geometric operators and quantum constraints.
+
+Each facade binds a Hilbert space and graph to a model's operator factories.
+The model classes document their charge conventions, dimensional restrictions,
+and the linear or quadratic constraints returned by their default factories.
 """
 
-from . import wcl
-from . import qr
-from . import spherical
+from .base import LQXModel
+from .qr import LqxQR
+from .spherical import LqxSphericalBojowaldSwiderski
+from .spherical import LqxSphericalBoSw
 
-from .qr import LqxSingleVertexQR
+from .su2 import LqxEuclideanSU2
+from .su2 import LqxSU2
 from .wcl import LqxWCL
-from .spherical import LqxBojowaldSwiderski
-
-from .abstract_lqx_interface import AbstractLqxInterface
-from .abstract_lqx_model import AbstractLqxModel
+from .wcl import LqxWCL1D
+from .wcl import LqxWCL3D
+from .wcl import LqxWCL4D
 
 __all__ = [
-    "wcl",
-    "qr",
-    "spherical",
-    # direct hooks
-    "LqxSingleVertexQR",
+    "LQXModel",
+    "LqxEuclideanSU2",
+    "LqxQR",
+    "LqxSU2",
+    "LqxSphericalBoSw",
+    "LqxSphericalBojowaldSwiderski",
     "LqxWCL",
-    "LqxBojowaldSwiderski",
-    # abstract classes
-    "AbstractLqxInterface",
-    "AbstractLqxModel",
+    "LqxWCL1D",
+    "LqxWCL3D",
+    "LqxWCL4D",
 ]

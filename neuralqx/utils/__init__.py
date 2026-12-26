@@ -12,41 +12,21 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""
-This module includes several miscellaneous functions grouped in different files based on their
-functionality and purpose
-"""
 
-from . import module
-from . import misc
-from . import jax
-from . import io
-from . import serialization
-from . import symmetries
+from . import typing
+from . import struct
 from . import errors
-from . import deprecation
-from . import experimental
-from ._info import SystemInfoManager
-from . import numbers
-from . import jit
-from . import parsing
-from . import distributed
-from . import dtypes
+from . import module
+from . import frameworks
+from . import stats
+from . import io
 
 __all__ = [
-    "misc",
-    "jax",
-    "module",
-    "io",
-    "serialization",
-    "symmetries",
+    "typing",
+    "struct",
     "errors",
-    "deprecation",
-    "experimental",
-    "SystemInfoManager",
-    "numbers",
-    "jit",
-    "parsing",
-    "distributed",
-    "dtypes",
+    "module",
+    "frameworks",
+    "stats",
+    "io",
 ]

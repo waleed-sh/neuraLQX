@@ -1,0 +1,119 @@
+<!--
+Copyright (c) 2026 The neuraLQX Authors - All rights reserved.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+   http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="680" viewBox="0 0 800 680" role="img" aria-labelledby="title desc">
+<title id="title">SU(2) spins and intertwiners on K5</title>
+<desc id="desc">Ten edges of the complete graph on five vertices all have spin one half. Each four-valent vertex has one stored recoupling channel. Vertex zero uses intermediate spin one and the other vertices use intermediate spin zero. The array is ten ones followed by two, zero, zero, zero, zero, using doubled labels.</desc>
+<g font-family="Arial, Helvetica, sans-serif" fill="#18363b">
+<rect x="0" y="0" width="800" height="680" rx="18" fill="#edf6f9" stroke="none" stroke-width="1.5"/>
+<text x="28" y="45" font-size="27" fill="#18363b" font-weight="bold" text-anchor="start">SU(2) spins and intertwiners on K5</text>
+<rect x="28" y="75" width="744" height="347" rx="8" fill="#ffffff" stroke="none" stroke-width="1.5"/>
+<path d="M205 121 L330.539 212.21" fill="none" stroke="#83c5be" stroke-width="5" stroke-linecap="round"/>
+<path d="M205 121 L282.588 359.79" fill="none" stroke="#83c5be" stroke-width="5" stroke-linecap="round"/>
+<path d="M205 121 L127.412 359.79" fill="none" stroke="#83c5be" stroke-width="5" stroke-linecap="round"/>
+<path d="M205 121 L79.4605 212.21" fill="none" stroke="#83c5be" stroke-width="5" stroke-linecap="round"/>
+<path d="M330.539 212.21 L282.588 359.79" fill="none" stroke="#83c5be" stroke-width="5" stroke-linecap="round"/>
+<path d="M330.539 212.21 L127.412 359.79" fill="none" stroke="#83c5be" stroke-width="5" stroke-linecap="round"/>
+<path d="M330.539 212.21 L79.4605 212.21" fill="none" stroke="#83c5be" stroke-width="5" stroke-linecap="round"/>
+<path d="M282.588 359.79 L127.412 359.79" fill="none" stroke="#83c5be" stroke-width="5" stroke-linecap="round"/>
+<path d="M282.588 359.79 L79.4605 212.21" fill="none" stroke="#83c5be" stroke-width="5" stroke-linecap="round"/>
+<path d="M127.412 359.79 L79.4605 212.21" fill="none" stroke="#83c5be" stroke-width="5" stroke-linecap="round"/>
+<circle cx="205" cy="121" r="16" fill="#e29578" stroke="#18363b" stroke-width="2"/>
+<text x="205" y="97.96" font-size="19" fill="#18363b" font-weight="normal" text-anchor="middle">v₀</text>
+<circle cx="330.539" cy="212.21" r="16" fill="#ffddd2" stroke="#18363b" stroke-width="2"/>
+<text x="358.158" y="209.236" font-size="19" fill="#18363b" font-weight="normal" text-anchor="middle">v₁</text>
+<circle cx="282.588" cy="359.79" r="16" fill="#ffddd2" stroke="#18363b" stroke-width="2"/>
+<text x="299.657" y="389.284" font-size="19" fill="#18363b" font-weight="normal" text-anchor="middle">v₂</text>
+<circle cx="127.412" cy="359.79" r="16" fill="#ffddd2" stroke="#18363b" stroke-width="2"/>
+<text x="110.343" y="389.284" font-size="19" fill="#18363b" font-weight="normal" text-anchor="middle">v₃</text>
+<circle cx="79.4605" cy="212.21" r="16" fill="#ffddd2" stroke="#18363b" stroke-width="2"/>
+<text x="51.8419" y="209.236" font-size="19" fill="#18363b" font-weight="normal" text-anchor="middle">v₄</text>
+<rect x="400" y="110" width="20" height="20" rx="4" fill="#83c5be" stroke="#006d77" stroke-width="1.5"/>
+<text x="433" y="127" font-size="20" fill="#18363b" font-weight="bold" text-anchor="start">Every edge: spin j = 1/2</text>
+<text x="433" y="156" font-size="21" fill="#18363b" font-weight="normal" text-anchor="start">Stored value: 2j = 1</text>
+<rect x="400" y="207" width="20" height="20" rx="4" fill="#e29578" stroke="none" stroke-width="1.5"/>
+<text x="433" y="224" font-size="20" fill="#18363b" font-weight="bold" text-anchor="start">v₀: channel k = 1</text>
+<text x="433" y="253" font-size="21" fill="#18363b" font-weight="normal" text-anchor="start">Stored value: 2k = 2</text>
+<rect x="400" y="304" width="20" height="20" rx="4" fill="#ffddd2" stroke="none" stroke-width="1.5"/>
+<text x="433" y="321" font-size="20" fill="#18363b" font-weight="bold" text-anchor="start">Other vertices: k = 0</text>
+<text x="433" y="350" font-size="21" fill="#18363b" font-weight="normal" text-anchor="start">Stored value: 2k = 0</text>
+<text x="28" y="461" font-size="20" fill="#18363b" font-weight="bold" text-anchor="start">One admissible spin network configuration</text>
+<path d="M63 502 h-7 v48 h7 M737 502 h7 v48 h-7" fill="none" stroke="#18363b" stroke-width="2"/>
+<rect x="72" y="504" width="40" height="44" rx="4" fill="#83c5be" stroke="none" stroke-width="1.5"/>
+<text x="92" y="533" font-size="24" fill="#18363b" font-weight="normal" text-anchor="middle">1</text>
+<text x="92" y="490" font-size="18" fill="#18363b" font-weight="normal" text-anchor="middle">e₀</text>
+<text x="92" y="573" font-size="16" fill="#49676b" font-weight="normal" text-anchor="middle">0</text>
+<rect x="116" y="504" width="40" height="44" rx="4" fill="#83c5be" stroke="none" stroke-width="1.5"/>
+<text x="136" y="533" font-size="24" fill="#18363b" font-weight="normal" text-anchor="middle">1</text>
+<text x="136" y="490" font-size="18" fill="#18363b" font-weight="normal" text-anchor="middle">e₁</text>
+<text x="136" y="573" font-size="16" fill="#49676b" font-weight="normal" text-anchor="middle">1</text>
+<rect x="160" y="504" width="40" height="44" rx="4" fill="#83c5be" stroke="none" stroke-width="1.5"/>
+<text x="180" y="533" font-size="24" fill="#18363b" font-weight="normal" text-anchor="middle">1</text>
+<text x="180" y="490" font-size="18" fill="#18363b" font-weight="normal" text-anchor="middle">e₂</text>
+<text x="180" y="573" font-size="16" fill="#49676b" font-weight="normal" text-anchor="middle">2</text>
+<rect x="204" y="504" width="40" height="44" rx="4" fill="#83c5be" stroke="none" stroke-width="1.5"/>
+<text x="224" y="533" font-size="24" fill="#18363b" font-weight="normal" text-anchor="middle">1</text>
+<text x="224" y="490" font-size="18" fill="#18363b" font-weight="normal" text-anchor="middle">e₃</text>
+<text x="224" y="573" font-size="16" fill="#49676b" font-weight="normal" text-anchor="middle">3</text>
+<rect x="248" y="504" width="40" height="44" rx="4" fill="#83c5be" stroke="none" stroke-width="1.5"/>
+<text x="268" y="533" font-size="24" fill="#18363b" font-weight="normal" text-anchor="middle">1</text>
+<text x="268" y="490" font-size="18" fill="#18363b" font-weight="normal" text-anchor="middle">e₄</text>
+<text x="268" y="573" font-size="16" fill="#49676b" font-weight="normal" text-anchor="middle">4</text>
+<rect x="292" y="504" width="40" height="44" rx="4" fill="#83c5be" stroke="none" stroke-width="1.5"/>
+<text x="312" y="533" font-size="24" fill="#18363b" font-weight="normal" text-anchor="middle">1</text>
+<text x="312" y="490" font-size="18" fill="#18363b" font-weight="normal" text-anchor="middle">e₅</text>
+<text x="312" y="573" font-size="16" fill="#49676b" font-weight="normal" text-anchor="middle">5</text>
+<rect x="336" y="504" width="40" height="44" rx="4" fill="#83c5be" stroke="none" stroke-width="1.5"/>
+<text x="356" y="533" font-size="24" fill="#18363b" font-weight="normal" text-anchor="middle">1</text>
+<text x="356" y="490" font-size="18" fill="#18363b" font-weight="normal" text-anchor="middle">e₆</text>
+<text x="356" y="573" font-size="16" fill="#49676b" font-weight="normal" text-anchor="middle">6</text>
+<rect x="380" y="504" width="40" height="44" rx="4" fill="#83c5be" stroke="none" stroke-width="1.5"/>
+<text x="400" y="533" font-size="24" fill="#18363b" font-weight="normal" text-anchor="middle">1</text>
+<text x="400" y="490" font-size="18" fill="#18363b" font-weight="normal" text-anchor="middle">e₇</text>
+<text x="400" y="573" font-size="16" fill="#49676b" font-weight="normal" text-anchor="middle">7</text>
+<rect x="424" y="504" width="40" height="44" rx="4" fill="#83c5be" stroke="none" stroke-width="1.5"/>
+<text x="444" y="533" font-size="24" fill="#18363b" font-weight="normal" text-anchor="middle">1</text>
+<text x="444" y="490" font-size="18" fill="#18363b" font-weight="normal" text-anchor="middle">e₈</text>
+<text x="444" y="573" font-size="16" fill="#49676b" font-weight="normal" text-anchor="middle">8</text>
+<rect x="468" y="504" width="40" height="44" rx="4" fill="#83c5be" stroke="none" stroke-width="1.5"/>
+<text x="488" y="533" font-size="24" fill="#18363b" font-weight="normal" text-anchor="middle">1</text>
+<text x="488" y="490" font-size="18" fill="#18363b" font-weight="normal" text-anchor="middle">e₉</text>
+<text x="488" y="573" font-size="16" fill="#49676b" font-weight="normal" text-anchor="middle">9</text>
+<rect x="512" y="504" width="40" height="44" rx="4" fill="#e29578" stroke="none" stroke-width="1.5"/>
+<text x="532" y="533" font-size="24" fill="#18363b" font-weight="normal" text-anchor="middle">2</text>
+<text x="532" y="490" font-size="18" fill="#18363b" font-weight="normal" text-anchor="middle">v₀</text>
+<text x="532" y="573" font-size="16" fill="#49676b" font-weight="normal" text-anchor="middle">10</text>
+<rect x="556" y="504" width="40" height="44" rx="4" fill="#ffddd2" stroke="none" stroke-width="1.5"/>
+<text x="576" y="533" font-size="24" fill="#18363b" font-weight="normal" text-anchor="middle">0</text>
+<text x="576" y="490" font-size="18" fill="#18363b" font-weight="normal" text-anchor="middle">v₁</text>
+<text x="576" y="573" font-size="16" fill="#49676b" font-weight="normal" text-anchor="middle">11</text>
+<rect x="600" y="504" width="40" height="44" rx="4" fill="#ffddd2" stroke="none" stroke-width="1.5"/>
+<text x="620" y="533" font-size="24" fill="#18363b" font-weight="normal" text-anchor="middle">0</text>
+<text x="620" y="490" font-size="18" fill="#18363b" font-weight="normal" text-anchor="middle">v₂</text>
+<text x="620" y="573" font-size="16" fill="#49676b" font-weight="normal" text-anchor="middle">12</text>
+<rect x="644" y="504" width="40" height="44" rx="4" fill="#ffddd2" stroke="none" stroke-width="1.5"/>
+<text x="664" y="533" font-size="24" fill="#18363b" font-weight="normal" text-anchor="middle">0</text>
+<text x="664" y="490" font-size="18" fill="#18363b" font-weight="normal" text-anchor="middle">v₃</text>
+<text x="664" y="573" font-size="16" fill="#49676b" font-weight="normal" text-anchor="middle">13</text>
+<rect x="688" y="504" width="40" height="44" rx="4" fill="#ffddd2" stroke="none" stroke-width="1.5"/>
+<text x="708" y="533" font-size="24" fill="#18363b" font-weight="normal" text-anchor="middle">0</text>
+<text x="708" y="490" font-size="18" fill="#18363b" font-weight="normal" text-anchor="middle">v₄</text>
+<text x="708" y="573" font-size="16" fill="#49676b" font-weight="normal" text-anchor="middle">14</text>
+<path d="M72 584 v5 H508 v-5" fill="none" stroke="#006d77" stroke-width="1.5"/>
+<text x="290" y="614" font-size="19" fill="#18363b" font-weight="normal" text-anchor="middle">Doubled edge spins</text>
+<path d="M512 584 v5 H728 v-5" fill="none" stroke="#006d77" stroke-width="1.5"/>
+<text x="620" y="614" font-size="19" fill="#18363b" font-weight="normal" text-anchor="middle">Doubled channels</text>
+<text x="400" y="643" font-size="19" fill="#18363b" font-weight="normal" text-anchor="middle">15 stored labels. Vertex channels must be admissible for the edge spins.</text>
+</g></svg>

@@ -12,14 +12,21 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from ._common import make_hashable
-from ._common import check_one_state_jax
-from . import layout
-from . import index
+
+from .dtype import canonical_dtype
+from .integers import INDEX_LIMIT
+from .integers import product
+from .labels import normalize_labels
+from .shape import batch_shape
+from .shape import ensure_2d_trailing
+from .shape import restore_trailing
 
 __all__ = [
-    "check_one_state_jax",
-    "make_hashable",
-    "layout",
-    "index",
+    "INDEX_LIMIT",
+    "batch_shape",
+    "canonical_dtype",
+    "ensure_2d_trailing",
+    "normalize_labels",
+    "product",
+    "restore_trailing",
 ]

@@ -1,0 +1,289 @@
+# Copyright (c) 2026 The neuraLQX Authors - All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#    http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  merge_group:
+    types: [checks_requested]
+  workflow_dispatch:
+    inputs:
+      accelerator:
+        description: Optional self-hosted accelerator
+        type: choice
+        options: [none, gpu, tpu]
+        default: none
+
+permissions:
+  contents: read
+
+concurrency:
+  # Supersede stale PR runs, but give each push to main its own run.
+  group: tests-${{ github.event_name }}-${{ github.event_name == 'push' && github.run_id || github.ref }}-${{ inputs.accelerator }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  MPLBACKEND: Agg
+  PYTHONDONTWRITEBYTECODE: '1'
+
+jobs:
+  docs:
+    name: Build documentation
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/build-docs
+
+  package:
+    name: Build distributions and test the installed wheel
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      JAX_PLATFORMS: cpu
+      JAX_NUM_CPU_DEVICES: '4'
+      NEURALQX_ENABLE_X64: 'true'
+      JAX_ENABLE_X64: 'true'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/build-package
+      - name: Exercise the installed wheel outside the checkout
+        run: |
+          wheel=(dist/*.whl)
+          python -m pip install "${wheel[0]}[dev]"
+          cd "$RUNNER_TEMP"
+          python -I -m pytest "$GITHUB_WORKSPACE/tests" -m installed_wheel -q
+
+  cpu:
+    name: CPU / ${{ matrix.os }} / Python ${{ matrix.python }} / x64 ${{ matrix.x64 }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    outputs:
+      configurations: ${{ steps.measure.outputs.configurations }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, python: '3.11', x64: 'false', devices: 1}
+          - {os: macos-latest, python: '3.12', x64: 'true', devices: 2}
+          - {os: ubuntu-latest, python: '3.13', x64: 'true', devices: 4}
+          - {os: ubuntu-latest, python: '3.14', x64: 'false', devices: 4}
+    env:
+      JAX_PLATFORMS: cpu
+      JAX_NUM_CPU_DEVICES: ${{ matrix.devices }}
+      NEURALQX_ENABLE_X64: ${{ matrix.x64 }}
+      JAX_ENABLE_X64: ${{ matrix.x64 }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install test dependencies
+        run: python -m pip install -e ".[dev]"
+      - name: Verify the configured runtime
+        shell: python
+        run: |
+          import os
+          import jax
+          import neuralqx
+          assert jax.default_backend() == "cpu"
+          assert jax.local_device_count() == int(os.environ["JAX_NUM_CPU_DEVICES"])
+          assert jax.config.x64_enabled == (os.environ["NEURALQX_ENABLE_X64"] == "true")
+      - name: Check nodal gradients before the long float32 suites
+        if: matrix.x64 == 'false'
+        env:
+          JAX_NUM_CPU_DEVICES: '4'
+        run: |
+          python -m coverage run --parallel-mode -m pytest tests/sharding/nn/test_nodal_residual.py \
+            --hypothesis-profile=nqx-ci --junitxml=test-results/nodal.xml
+      - name: Exercise single-device VQS connection planning
+        if: matrix.devices > 1
+        env:
+          JAX_NUM_CPU_DEVICES: '1'
+        run: |
+          python -m coverage run --parallel-mode -m pytest \
+            tests/vqs/test_connection_plans.py tests/vqs/test_exact_derivatives.py \
+            -k 'test_connection_plans or compaction_and_streaming' --hypothesis-profile=nqx-ci
+      - name: Measure four-device layouts on smaller CPU runners
+        if: matrix.devices < 4
+        env:
+          JAX_NUM_CPU_DEVICES: '4'
+          COVERAGE_FILE: ${{ github.workspace }}/.coverage.sharding
+        run: |
+          mkdir -p test-results
+          suites=(tests/sharding)
+          if [[ "${{ matrix.devices }}" == "2" ]]; then
+            suites=(tests/sharding/jax tests/sharding/vqs)
+          fi
+          # Only collect this subset here. The full CPU run combines it with
+          # the remaining measurements before enforcing the 93% floor.
+          python -m pytest -n 2 "${suites[@]}" -m multidevice \
+            --cov=neuralqx --cov-report= --cov-fail-under=0 \
+            --hypothesis-profile=nqx-ci --junitxml=test-results/sharding.xml
+      - name: Exercise simultaneous sample, operator and tensor partitioning
+        if: matrix.devices == 4
+        env:
+          JAX_NUM_CPU_DEVICES: '8'
+        run: |
+          mkdir -p test-results
+          python -m coverage run --parallel-mode -m pytest tests/sharding -m multidevice \
+            -k all_three_axes --hypothesis-profile=nqx-ci --junitxml=test-results/three-axis.xml
+      - name: Run scientific and execution tests
+        id: measure
+        run: |
+          python -m coverage combine
+          python -m pytest -n 2 -m "not distributed" --hypothesis-profile=nqx-ci --durations=20 \
+            --junitxml=test-results/junit.xml --cov=neuralqx --cov-append --cov-report=term-missing \
+            --cov-report=xml:test-results/coverage.xml --cov-report=json:test-results/coverage.json
+          cp .coverage "test-results/x64-${{ matrix.x64 }}.coverage"
+          echo "configurations=${{ strategy.job-total }}" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: cpu-${{ matrix.os }}-py${{ matrix.python }}
+          path: test-results/
+
+  distributed:
+    name: Two-process JAX CPU / x64 ${{ matrix.x64 }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        x64: ['false', 'true']
+    env:
+      JAX_PLATFORMS: cpu
+      COVERAGE_FILE: ${{ github.workspace }}/test-results/ranks.coverage
+      NEURALQX_ENABLE_X64: ${{ matrix.x64 }}
+      JAX_ENABLE_X64: ${{ matrix.x64 }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: python -m pip install -e ".[dev]"
+      - name: Exercise and measure both ranks
+        run: |
+          mkdir -p test-results
+          python -m coverage run --parallel-mode -m pytest -m distributed \
+            --hypothesis-profile=nqx-ci --junitxml=test-results/distributed.xml
+          python -m coverage combine
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: distributed-cpu-x64-${{ matrix.x64 }}
+          path: test-results/
+
+  merge-tests:
+    name: Merge tests
+    needs: [cpu, distributed, package]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require all CPU, two-process and installed wheel tests to pass
+        env:
+          CPU_RESULT: ${{ needs.cpu.result }}
+          DISTRIBUTED_RESULT: ${{ needs.distributed.result }}
+          PACKAGE_RESULT: ${{ needs.package.result }}
+        run: |
+          test "$CPU_RESULT" = success
+          test "$DISTRIBUTED_RESULT" = success
+          test "$PACKAGE_RESULT" = success
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install 'coverage[toml]>=7.6'
+      - uses: actions/download-artifact@v8
+        with:
+          path: test-results/jobs
+      - name: Check both coverage floors for each CPU configuration and its ranks
+        env:
+          CPU_CONFIGURATIONS: ${{ needs.cpu.outputs.configurations }}
+          PYTHONPATH: ${{ github.workspace }}
+        shell: python
+        run: |
+          import os
+          from pathlib import Path
+          from tests.infrastructure import check_job_coverage
+
+          passed = check_job_coverage(
+              Path("test-results/jobs"), Path("test-results/combined"),
+              jobs=int(os.environ["CPU_CONFIGURATIONS"]), project=Path.cwd(),
+          )
+          raise SystemExit(0 if passed else 1)
+      - uses: actions/upload-artifact@v7
+        if: always() && hashFiles('test-results/combined/*.json') != ''
+        with:
+          name: combined-coverage
+          path: test-results/combined/
+
+  codecov:
+    name: Upload combined coverage to Codecov
+    needs: merge-tests
+    if: >-
+      github.event_name == 'push' ||
+      (github.event_name == 'pull_request' &&
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       github.event.pull_request.user.login != 'dependabot[bot]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: combined-coverage
+          path: test-results/combined
+      - uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: test-results/combined/coverage.xml
+          disable_search: true
+          fail_ci_if_error: true
+
+  accelerator:
+    name: JAX / ${{ inputs.accelerator }}
+    if: github.event_name == 'workflow_dispatch' && inputs.accelerator != 'none'
+    runs-on: [self-hosted, linux, '${{ inputs.accelerator }}']
+    timeout-minutes: 30
+    env:
+      BACKEND: ${{ inputs.accelerator }}
+      JAX_PLATFORMS: ${{ inputs.accelerator == 'gpu' && 'cuda' || 'tpu' }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -e ".[dev,$JAX_PLATFORMS]"
+      - name: Require the selected hardware
+        run: python -c "import os, jax; assert jax.default_backend() == os.environ['BACKEND'], jax.devices()"
+      - run: python -m pytest -m "jaxjit or $BACKEND" --hypothesis-profile=nqx-ci --junitxml=test-results/accelerator.xml
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: accelerator-${{ inputs.accelerator }}
+          path: test-results/

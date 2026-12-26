@@ -12,14 +12,37 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""
-A module which handles creating optax based optimisers for the minimisation process
-"""
 
-from .optimizer import Optimizer
-from . import solvers
+from . import solver
+from .linear_operator import DenseLinearOperator
+from .linear_operator import LinearOperator
+from .linear_operator import Solver
+from .preconditioner import AbstractLinearPreconditioner
+from .preconditioner import IdentityPreconditioner
+from .preconditioner import LinearPreconditioner
+from .preconditioner import identity_preconditioner
+from .qgt_auto import prefer_dense_qgt
+from .qgt_auto import qgt_auto
+from .qgt import QGTOnTheFly
+from .qgt import qgt_onthefly
+from .qgt_jacobian import QGTJacobianDense
+from .qgt_jacobian import qgt_jacobian_dense
+from .sr import SR
 
 __all__ = [
-    "Optimizer",
-    "solvers",
+    "SR",
+    "AbstractLinearPreconditioner",
+    "DenseLinearOperator",
+    "IdentityPreconditioner",
+    "LinearOperator",
+    "LinearPreconditioner",
+    "QGTJacobianDense",
+    "QGTOnTheFly",
+    "Solver",
+    "identity_preconditioner",
+    "prefer_dense_qgt",
+    "qgt_auto",
+    "qgt_jacobian_dense",
+    "qgt_onthefly",
+    "solver",
 ]

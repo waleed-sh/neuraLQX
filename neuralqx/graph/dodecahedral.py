@@ -12,35 +12,40 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import networkx as nx
 
-from .core.utils.build import relabel_edges_to_nonplanar
-from .core.utils.build import relabel_nx_edges
-from .core.utils.checks import validate_and_insert_keys
+"""Dodecahedral graph family.
+
+This module exposes :class:`DodecahedralGraph`, a fixed 20-vertex graph with
+the connectivity of the regular dodecahedron. The coordinates are arranged on a
+circle for deterministic plotting, while the edge list preserves the standard
+three-regular topology.
+"""
+
+from __future__ import annotations
+
+from ._families import FamilyEdge
+from ._families import circular_vertices
+from ._families import graph_repr
+from ._families import maybe_relabel_nonplanar
 from .graph import Graph
 
 
 class DodecahedralGraph(Graph):
-    r"""
-    Dodecahedral graph.
+    """The 20-vertex, 30-edge dodecahedral graph.
 
-    This is the 1-skeleton of the regular dodecahedron. It is a 3-regular graph with
+    The graph is useful as a compact cubic graph with many pentagonal cycles.
+    The constructor accepts the same plotting and embedding options as
+    :class:`Graph`, but the topology itself is fixed.
 
-    .. math::
-
-        |V| = 20,\qquad |E| = 30.
-
-    The graph is constructed from :func:`networkx.generators.dodecahedral_graph`, then relabelled
-    to consecutive integer vertex labels before being passed to :class:`~neuralqx.graph.graph.Graph`.
-    If ``non_planar=True``, vertices are relabelled to fixed-length 3-tuples and may be given a
-    random spatial embedding.
-
-    :param plot: If True, produce a visualisation via the base graph machinery.
-    :param non_planar: If True, relabel vertices to 3-tuples to trigger the non-planar pipeline.
-    :param random_embedding: If True, assign a random 3D embedding to vertices (non-planar only).
-    :param random_embedding_mean: Mean of the Gaussian used for the random embedding.
-    :param random_embedding_std: Standard deviation of the Gaussian used for the random embedding.
-    :param random_embedding_seed: Seed controlling the random embedding.
+    Args:
+        plot: Whether to display the graph immediately after construction.
+        non_planar: Whether to relabel coordinates for non-planar sign
+            conventions.
+        random_embedding: Whether to randomize non-planar coordinates.
+        random_embedding_mean: Mean of the Gaussian random embedding.
+        random_embedding_std: Standard deviation of the Gaussian random
+            embedding.
+        random_embedding_seed: Seed for deterministic random embedding.
     """
 
     def __init__(
@@ -51,25 +56,78 @@ class DodecahedralGraph(Graph):
         random_embedding: bool = False,
         random_embedding_mean: float = 0.0,
         random_embedding_std: float = 5.0,
-        random_embedding_seed: int = 123,
-    ):
+        random_embedding_seed: int | str | bytes | None = 123,
+    ) -> None:
+        """Initializes the fixed dodecahedral graph.
 
-        # create a temporary networkx dodecahedral graph
-        _tmp_nx = nx.generators.dodecahedral_graph()
-
-        # relabel all edges
-        edges = relabel_nx_edges(_tmp_nx)
-
-        # if non-planar, relabel to out (x, y, z) labeling
-        if non_planar:
-            edges = validate_and_insert_keys(edges)
-            edges, _ = relabel_edges_to_nonplanar(edges)
-
+        Args:
+            plot: Whether to display the graph immediately after construction.
+            non_planar: Whether to use deterministic non-planar relabelling.
+            random_embedding: Whether to randomize non-planar coordinates.
+            random_embedding_mean: Mean of the Gaussian random embedding.
+            random_embedding_std: Standard deviation of the Gaussian random
+                embedding.
+            random_embedding_seed: Seed for deterministic random embedding.
+        """
+        edges = _dodecahedral_edges()
         super().__init__(
-            edges,
-            plot,
+            maybe_relabel_nonplanar(edges, non_planar=non_planar),
+            is_planar=not non_planar,
             random_embedding=random_embedding,
             random_embedding_mean=random_embedding_mean,
             random_embedding_std=random_embedding_std,
             random_embedding_seed=random_embedding_seed,
+            plot=plot,
         )
+
+    def __repr__(self) -> str:
+        """Returns a compact representation of the dodecahedral graph."""
+        return graph_repr(self)
+
+
+def _dodecahedral_edges() -> list[FamilyEdge]:
+    """Builds the fixed dodecahedral edge list.
+
+    Returns:
+        Thirty coordinate edges joining the vertices of the dodecahedral
+        graph.
+    """
+    vertices = circular_vertices(20)
+    index_edges = [
+        (0, 1),
+        (0, 10),
+        (0, 19),
+        (1, 2),
+        (1, 8),
+        (2, 3),
+        (2, 6),
+        (3, 4),
+        (3, 19),
+        (4, 5),
+        (4, 17),
+        (5, 6),
+        (5, 15),
+        (6, 7),
+        (7, 8),
+        (7, 14),
+        (8, 9),
+        (9, 10),
+        (9, 13),
+        (10, 11),
+        (11, 12),
+        (11, 18),
+        (12, 13),
+        (12, 16),
+        (13, 14),
+        (14, 15),
+        (15, 16),
+        (16, 17),
+        (17, 18),
+        (18, 19),
+    ]
+    return [(vertices[start], vertices[end]) for start, end in index_edges]
+
+
+__all__ = [
+    "DodecahedralGraph",
+]

@@ -12,84 +12,127 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import networkx as nx
 
-from .core.utils.build import relabel_edges_to_nonplanar
-from .core.utils.build import relabel_nx_edges
-from .core.utils.checks import validate_and_insert_keys
+"""Hypercube graph family.
+
+This module exposes :class:`HypercubeGraph`, a deterministic coordinate
+realization of the ``N``-dimensional cube graph ``Q_N``. The topology is built
+from bit-flip adjacency while the display coordinates are arranged on a compact
+two-dimensional grid before optional non-planar relabelling.
+"""
+
+from __future__ import annotations
+
+import math
+
+from ._families import FamilyEdge
+from ._families import graph_repr
+from ._families import maybe_relabel_nonplanar
+from ._families import require_int
+from ._families import vertex
 from .graph import Graph
 
 
 class HypercubeGraph(Graph):
-    r"""
-    :math:`N`-dimensional hypercube graph :math:`Q_N`.
+    """An ``N``-dimensional hypercube graph ``Q_N``.
 
-    Vertices correspond to bit-strings of length :math:`N`, i.e. :math:`\{0,1\}^N`, and two vertices
-    are adjacent iff they differ in exactly one bit (Hamming distance one). Consequently:
+    Vertices correspond to binary strings of length ``N``. Two vertices are
+    adjacent when their labels differ in exactly one bit. The class defaults to
+    planar conventions only for dimensions one and two, because higher
+    hypercubes are naturally non-planar as geometric graph families.
 
-    .. math::
+    Args:
+        N: Dimension of the hypercube. Must be positive.
+        plot: Whether to display the graph immediately after construction.
+        non_planar: Whether to use non-planar sign conventions. When ``None``,
+            the value defaults to ``True`` for dimensions greater than two.
+        random_embedding: Whether to randomize non-planar coordinates.
+        random_embedding_mean: Mean of the Gaussian random embedding.
+        random_embedding_std: Standard deviation of the Gaussian random
+            embedding.
+        random_embedding_seed: Seed for deterministic random embedding.
 
-        |V| = 2^N,\qquad |E| = N\,2^{N-1}.
-
-    The graph is constructed from :func:`networkx.generators.hypercube_graph`, then relabelled to
-    consecutive integer vertex labels before being passed to :class:`~neuralqx.graph.graph.Graph`.
-    If ``non_planar=True``, vertices are relabelled to 3-tuples and may be given a random spatial
-    embedding.
-
-    :param N: Hypercube dimension.
-    :param plot: If True, produce a visualisation via the base graph machinery.
-    :param non_planar: If True, relabel vertices to 3-tuples to trigger the non-planar pipeline.
-    :param random_embedding: If True, assign a random 3D embedding to vertices (non-planar only).
-    :param random_embedding_mean: Mean of the Gaussian used for the random embedding.
-    :param random_embedding_std: Standard deviation of the Gaussian used for the random embedding.
-    :param random_embedding_seed: Seed controlling the random embedding.
+    Attributes:
+        _N: Hypercube dimension used to build the graph.
     """
+
+    _N: int
+    """Hypercube dimension used to build the graph."""
 
     def __init__(
         self,
         N: int,
         *,
         plot: bool = False,
-        non_planar: bool = False,
+        non_planar: bool | None = None,
         random_embedding: bool = False,
         random_embedding_mean: float = 0.0,
         random_embedding_std: float = 5.0,
-        random_embedding_seed: int = 123,
-    ):
+        random_embedding_seed: int | str | bytes | None = 123,
+    ) -> None:
+        """Initializes the hypercube graph.
 
-        # create a temporary networkx N-dimensional hypercube graph
-        _tmp_nx = nx.generators.hypercube_graph(N)
-
-        # relabel the networkx edges
-        edges = relabel_nx_edges(_tmp_nx)
-
-        # if non-planar, relabel to out (x, y, z) labeling
-        if non_planar:
-            edges = validate_and_insert_keys(edges)
-            edges, _ = relabel_edges_to_nonplanar(edges)
+        Args:
+            N: Dimension of the hypercube. Must be positive.
+            plot: Whether to display the graph immediately after construction.
+            non_planar: Whether to use non-planar sign conventions. If
+                ``None``, dimensions greater than two are treated as
+                non-planar.
+            random_embedding: Whether to randomize non-planar coordinates.
+            random_embedding_mean: Mean of the Gaussian random embedding.
+            random_embedding_std: Standard deviation of the Gaussian random
+                embedding.
+            random_embedding_seed: Seed for deterministic random embedding.
+        """
+        require_int("N", N, minimum=1)
+        if non_planar is None:
+            non_planar = N > 2
 
         self._N = N
 
         super().__init__(
-            edges,
-            plot,
+            maybe_relabel_nonplanar(_hypercube_edges(N), non_planar=non_planar),
+            is_planar=not non_planar,
             random_embedding=random_embedding,
             random_embedding_mean=random_embedding_mean,
             random_embedding_std=random_embedding_std,
             random_embedding_seed=random_embedding_seed,
+            plot=plot,
         )
 
     @property
-    def N(self):
+    def N(self) -> int:
+        """Hypercube dimension used to build the graph."""
         return self._N
 
-    def __repr__(self):
-        return (
-            f"{type(self).__name__}("
-            f"n_edges={self.n_edges}, "
-            f"n_vertices={self.n_vertices}, "
-            f"n_minimal_loops={self.n_minimal_loops}, "
-            f"is_planar={self.is_planar}, "
-            f"N={self.N}"
-            f")"
-        )
+    def __repr__(self) -> str:
+        """Returns a compact representation including the hypercube dimension."""
+        return graph_repr(self, N=self.N)
+
+
+def _hypercube_edges(dimension: int) -> list[FamilyEdge]:
+    """Builds deterministic bit-flip edges for a hypercube.
+
+    Args:
+        dimension: Number of binary coordinates in each hypercube vertex.
+
+    Returns:
+        Coordinate edges joining labels that differ by one bit.
+    """
+    n_vertices = 2**dimension
+    columns = math.ceil(math.sqrt(n_vertices))
+    points = {
+        index: vertex(index % columns, index // columns) for index in range(n_vertices)
+    }
+    edges: list[FamilyEdge] = []
+    for index in range(n_vertices):
+        for bit in range(dimension):
+            neighbour = index ^ (1 << bit)
+            if index < neighbour:
+                edges.append((points[index], points[neighbour]))
+    return edges
+
+
+__all__ = [
+    "HypercubeGraph",
+]

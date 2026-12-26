@@ -1,0 +1,90 @@
+<!--
+Copyright (c) 2026 The neuraLQX Authors - All rights reserved.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+   http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="630" viewBox="0 0 800 630" role="img" aria-labelledby="title desc">
+<title id="title">Edge labels followed by vertex labels</title>
+<desc id="desc">Four edges have charges minus one, zero, one and four vertices have occupations zero or one. The example configuration stores four edge values first, then four vertex values, with matching graph and array colors.</desc>
+<g font-family="Arial, Helvetica, sans-serif" fill="#18363b">
+<rect x="0" y="0" width="800" height="630" rx="18" fill="#edf6f9" stroke="none" stroke-width="1.5"/>
+<text x="28" y="45" font-size="27" fill="#18363b" font-weight="bold" text-anchor="start">Edge labels followed by vertex labels</text>
+<rect x="28" y="75" width="744" height="315" rx="8" fill="#ffffff" stroke="none" stroke-width="1.5"/>
+<path d="M92 130 L92 320" fill="none" stroke="#83c5be" stroke-width="9" stroke-linecap="round"/>
+<rect x="43" y="209" width="46" height="32" rx="7" fill="#83c5be" stroke="none" stroke-width="1.5"/>
+<text x="66" y="232" font-size="20" fill="#18363b" font-weight="normal" text-anchor="middle">e₀</text>
+<path d="M282 130 L282 320" fill="none" stroke="#83c5be" stroke-width="9" stroke-linecap="round"/>
+<rect x="285" y="209" width="46" height="32" rx="7" fill="#83c5be" stroke="none" stroke-width="1.5"/>
+<text x="308" y="232" font-size="20" fill="#18363b" font-weight="normal" text-anchor="middle">e₁</text>
+<path d="M92 130 L282 130" fill="none" stroke="#83c5be" stroke-width="9" stroke-linecap="round"/>
+<rect x="164" y="89" width="46" height="32" rx="7" fill="#83c5be" stroke="none" stroke-width="1.5"/>
+<text x="187" y="112" font-size="20" fill="#18363b" font-weight="normal" text-anchor="middle">e₂</text>
+<path d="M92 320 L282 320" fill="none" stroke="#83c5be" stroke-width="9" stroke-linecap="round"/>
+<rect x="164" y="329" width="46" height="32" rx="7" fill="#83c5be" stroke="none" stroke-width="1.5"/>
+<text x="187" y="352" font-size="20" fill="#18363b" font-weight="normal" text-anchor="middle">e₃</text>
+<circle cx="92" cy="130" r="13" fill="#ffddd2" stroke="#18363b" stroke-width="2"/>
+<text x="72" y="116" font-size="18" fill="#18363b" font-weight="normal" text-anchor="end">v₀</text>
+<circle cx="92" cy="320" r="13" fill="#ffddd2" stroke="#18363b" stroke-width="2"/>
+<text x="72" y="348" font-size="18" fill="#18363b" font-weight="normal" text-anchor="end">v₁</text>
+<circle cx="282" cy="130" r="13" fill="#ffddd2" stroke="#18363b" stroke-width="2"/>
+<text x="302" y="116" font-size="18" fill="#18363b" font-weight="normal" text-anchor="start">v₂</text>
+<circle cx="282" cy="320" r="13" fill="#ffddd2" stroke="#18363b" stroke-width="2"/>
+<text x="302" y="348" font-size="18" fill="#18363b" font-weight="normal" text-anchor="start">v₃</text>
+<rect x="385" y="110" width="20" height="20" rx="4" fill="#83c5be" stroke="#006d77" stroke-width="1.5"/>
+<text x="418" y="127" font-size="20" fill="#18363b" font-weight="bold" text-anchor="start">Edge charge q</text>
+<text x="418" y="156" font-size="21" fill="#18363b" font-weight="normal" text-anchor="start">q ∈ {−1, 0, 1}</text>
+<rect x="385" y="204" width="20" height="20" rx="4" fill="#ffddd2" stroke="none" stroke-width="1.5"/>
+<text x="418" y="221" font-size="20" fill="#18363b" font-weight="bold" text-anchor="start">Vertex occupation n</text>
+<text x="418" y="250" font-size="21" fill="#18363b" font-weight="normal" text-anchor="start">n ∈ {0, 1}</text>
+<text x="385" y="311" font-size="20" fill="#18363b" font-weight="normal" text-anchor="start">Both kinds of labels belong</text>
+<text x="385" y="339" font-size="20" fill="#18363b" font-weight="normal" text-anchor="start">to the same configuration.</text>
+<text x="28" y="426" font-size="20" fill="#18363b" font-weight="bold" text-anchor="start">One valid configuration</text>
+<path d="M145 461 h-7 v48 h7 M655 461 h7 v48 h-7" fill="none" stroke="#18363b" stroke-width="2"/>
+<rect x="154" y="463" width="58" height="44" rx="4" fill="#83c5be" stroke="none" stroke-width="1.5"/>
+<text x="183" y="492" font-size="24" fill="#18363b" font-weight="normal" text-anchor="middle">−1</text>
+<text x="183" y="449" font-size="18" fill="#18363b" font-weight="normal" text-anchor="middle">e₀</text>
+<text x="183" y="532" font-size="16" fill="#49676b" font-weight="normal" text-anchor="middle">0</text>
+<rect x="216" y="463" width="58" height="44" rx="4" fill="#83c5be" stroke="none" stroke-width="1.5"/>
+<text x="245" y="492" font-size="24" fill="#18363b" font-weight="normal" text-anchor="middle">0</text>
+<text x="245" y="449" font-size="18" fill="#18363b" font-weight="normal" text-anchor="middle">e₁</text>
+<text x="245" y="532" font-size="16" fill="#49676b" font-weight="normal" text-anchor="middle">1</text>
+<rect x="278" y="463" width="58" height="44" rx="4" fill="#83c5be" stroke="none" stroke-width="1.5"/>
+<text x="307" y="492" font-size="24" fill="#18363b" font-weight="normal" text-anchor="middle">1</text>
+<text x="307" y="449" font-size="18" fill="#18363b" font-weight="normal" text-anchor="middle">e₂</text>
+<text x="307" y="532" font-size="16" fill="#49676b" font-weight="normal" text-anchor="middle">2</text>
+<rect x="340" y="463" width="58" height="44" rx="4" fill="#83c5be" stroke="none" stroke-width="1.5"/>
+<text x="369" y="492" font-size="24" fill="#18363b" font-weight="normal" text-anchor="middle">−1</text>
+<text x="369" y="449" font-size="18" fill="#18363b" font-weight="normal" text-anchor="middle">e₃</text>
+<text x="369" y="532" font-size="16" fill="#49676b" font-weight="normal" text-anchor="middle">3</text>
+<rect x="402" y="463" width="58" height="44" rx="4" fill="#ffddd2" stroke="none" stroke-width="1.5"/>
+<text x="431" y="492" font-size="24" fill="#18363b" font-weight="normal" text-anchor="middle">0</text>
+<text x="431" y="449" font-size="18" fill="#18363b" font-weight="normal" text-anchor="middle">v₀</text>
+<text x="431" y="532" font-size="16" fill="#49676b" font-weight="normal" text-anchor="middle">4</text>
+<rect x="464" y="463" width="58" height="44" rx="4" fill="#ffddd2" stroke="none" stroke-width="1.5"/>
+<text x="493" y="492" font-size="24" fill="#18363b" font-weight="normal" text-anchor="middle">1</text>
+<text x="493" y="449" font-size="18" fill="#18363b" font-weight="normal" text-anchor="middle">v₁</text>
+<text x="493" y="532" font-size="16" fill="#49676b" font-weight="normal" text-anchor="middle">5</text>
+<rect x="526" y="463" width="58" height="44" rx="4" fill="#ffddd2" stroke="none" stroke-width="1.5"/>
+<text x="555" y="492" font-size="24" fill="#18363b" font-weight="normal" text-anchor="middle">1</text>
+<text x="555" y="449" font-size="18" fill="#18363b" font-weight="normal" text-anchor="middle">v₂</text>
+<text x="555" y="532" font-size="16" fill="#49676b" font-weight="normal" text-anchor="middle">6</text>
+<rect x="588" y="463" width="58" height="44" rx="4" fill="#ffddd2" stroke="none" stroke-width="1.5"/>
+<text x="617" y="492" font-size="24" fill="#18363b" font-weight="normal" text-anchor="middle">0</text>
+<text x="617" y="449" font-size="18" fill="#18363b" font-weight="normal" text-anchor="middle">v₃</text>
+<text x="617" y="532" font-size="16" fill="#49676b" font-weight="normal" text-anchor="middle">7</text>
+<path d="M154 543 v5 H398 v-5" fill="none" stroke="#006d77" stroke-width="1.5"/>
+<text x="276" y="573" font-size="19" fill="#18363b" font-weight="normal" text-anchor="middle">Edge block</text>
+<path d="M402 543 v5 H646 v-5" fill="none" stroke="#006d77" stroke-width="1.5"/>
+<text x="524" y="573" font-size="19" fill="#18363b" font-weight="normal" text-anchor="middle">Vertex block</text>
+<text x="400" y="605" font-size="21" fill="#18363b" font-weight="normal" text-anchor="middle">8 scalar sites and 3⁴ × 2⁴ = 1296 basis states</text>
+</g></svg>

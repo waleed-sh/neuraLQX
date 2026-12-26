@@ -12,8 +12,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from .single_vertex_qr_interface import LqxSingleVertexQR
 
-__all__ = [
-    "LqxSingleVertexQR",
-]
+"""QR model facades."""
+
+from .single_vertex import LqxQR
+
+__all__ = ["LqxQR"]

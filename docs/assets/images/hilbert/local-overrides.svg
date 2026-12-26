@@ -1,0 +1,85 @@
+<!--
+Copyright (c) 2026 The neuraLQX Authors - All rights reserved.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+   http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="655" viewBox="0 0 800 655" role="img" aria-labelledby="title desc">
+<title id="title">Override local domains without changing the graph</title>
+<desc id="desc">Edge zero has five labels and vertex one has three labels. Edge three and vertex three have no local space. The remaining entities keep their defaults. The six stored labels are ordered as edges zero, one, two, then vertices zero, one, two. Omitted degrees of freedom do not contribute padding entries.</desc>
+<g font-family="Arial, Helvetica, sans-serif" fill="#18363b">
+<rect x="0" y="0" width="800" height="655" rx="18" fill="#edf6f9" stroke="none" stroke-width="1.5"/>
+<text x="28" y="45" font-size="27" fill="#18363b" font-weight="bold" text-anchor="start">Override local domains without changing the graph</text>
+<rect x="28" y="75" width="744" height="342" rx="8" fill="#ffffff" stroke="none" stroke-width="1.5"/>
+<path d="M92 130 L92 320" fill="none" stroke="#e29578" stroke-width="9" stroke-linecap="round"/>
+<rect x="43" y="209" width="46" height="32" rx="7" fill="#e29578" stroke="none" stroke-width="1.5"/>
+<text x="66" y="232" font-size="20" fill="#18363b" font-weight="normal" text-anchor="middle">e₀</text>
+<path d="M282 130 L282 320" fill="none" stroke="#83c5be" stroke-width="9" stroke-linecap="round"/>
+<rect x="285" y="209" width="46" height="32" rx="7" fill="#83c5be" stroke="none" stroke-width="1.5"/>
+<text x="308" y="232" font-size="20" fill="#18363b" font-weight="normal" text-anchor="middle">e₁</text>
+<path d="M92 130 L282 130" fill="none" stroke="#83c5be" stroke-width="9" stroke-linecap="round"/>
+<rect x="164" y="89" width="46" height="32" rx="7" fill="#83c5be" stroke="none" stroke-width="1.5"/>
+<text x="187" y="112" font-size="20" fill="#18363b" font-weight="normal" text-anchor="middle">e₂</text>
+<path d="M92 320 L282 320" fill="none" stroke="#49676b" stroke-width="2" stroke-linecap="round" stroke-dasharray="6 6"/>
+<rect x="164" y="329" width="46" height="32" rx="7" fill="#ffffff" stroke="none" stroke-width="1.5"/>
+<text x="187" y="352" font-size="20" fill="#18363b" font-weight="normal" text-anchor="middle">e₃</text>
+<circle cx="92" cy="130" r="13" fill="#ffddd2" stroke="#18363b" stroke-width="2"/>
+<text x="72" y="116" font-size="18" fill="#18363b" font-weight="normal" text-anchor="end">v₀</text>
+<circle cx="92" cy="320" r="13" fill="#006d77" stroke="#18363b" stroke-width="2"/>
+<text x="72" y="348" font-size="18" fill="#18363b" font-weight="normal" text-anchor="end">v₁</text>
+<circle cx="282" cy="130" r="13" fill="#ffddd2" stroke="#18363b" stroke-width="2"/>
+<text x="302" y="116" font-size="18" fill="#18363b" font-weight="normal" text-anchor="start">v₂</text>
+<circle cx="282" cy="320" r="8" fill="#ffffff" stroke="#18363b" stroke-width="2"/>
+<text x="302" y="348" font-size="18" fill="#18363b" font-weight="normal" text-anchor="start">v₃</text>
+<rect x="380" y="98" width="20" height="20" rx="4" fill="#e29578" stroke="none" stroke-width="1.5"/>
+<text x="413" y="115" font-size="20" fill="#18363b" font-weight="bold" text-anchor="start">e₀: override</text>
+<text x="413" y="144" font-size="21" fill="#18363b" font-weight="normal" text-anchor="start">{−2, −1, 0, 1, 2}</text>
+<rect x="380" y="179" width="20" height="20" rx="4" fill="#006d77" stroke="none" stroke-width="1.5"/>
+<text x="413" y="196" font-size="20" fill="#18363b" font-weight="bold" text-anchor="start">v₁: override</text>
+<text x="413" y="225" font-size="21" fill="#18363b" font-weight="normal" text-anchor="start">{0, 1, 2}</text>
+<rect x="380" y="270" width="18" height="18" rx="4" fill="#83c5be" stroke="none" stroke-width="1.5"/>
+<text x="410" y="286" font-size="19" fill="#18363b" font-weight="normal" text-anchor="start">e₁, e₂ keep {−1, 0, 1}</text>
+<rect x="380" y="307" width="18" height="18" rx="4" fill="#ffddd2" stroke="none" stroke-width="1.5"/>
+<text x="410" y="323" font-size="19" fill="#18363b" font-weight="normal" text-anchor="start">v₀, v₂ keep {0, 1}</text>
+<text x="380" y="379" font-size="19" fill="#18363b" font-weight="normal" text-anchor="start">e₃ and v₃ have no array entry</text>
+<text x="28" y="454" font-size="20" fill="#18363b" font-weight="bold" text-anchor="start">Only enabled labels are stored</text>
+<path d="M195 488 h-7 v48 h7 M605 488 h7 v48 h-7" fill="none" stroke="#18363b" stroke-width="2"/>
+<rect x="204" y="490" width="62" height="44" rx="4" fill="#e29578" stroke="none" stroke-width="1.5"/>
+<text x="235" y="519" font-size="24" fill="#18363b" font-weight="normal" text-anchor="middle">−2</text>
+<text x="235" y="476" font-size="18" fill="#18363b" font-weight="normal" text-anchor="middle">e₀</text>
+<text x="235" y="559" font-size="16" fill="#49676b" font-weight="normal" text-anchor="middle">0</text>
+<rect x="270" y="490" width="62" height="44" rx="4" fill="#83c5be" stroke="none" stroke-width="1.5"/>
+<text x="301" y="519" font-size="24" fill="#18363b" font-weight="normal" text-anchor="middle">0</text>
+<text x="301" y="476" font-size="18" fill="#18363b" font-weight="normal" text-anchor="middle">e₁</text>
+<text x="301" y="559" font-size="16" fill="#49676b" font-weight="normal" text-anchor="middle">1</text>
+<rect x="336" y="490" width="62" height="44" rx="4" fill="#83c5be" stroke="none" stroke-width="1.5"/>
+<text x="367" y="519" font-size="24" fill="#18363b" font-weight="normal" text-anchor="middle">1</text>
+<text x="367" y="476" font-size="18" fill="#18363b" font-weight="normal" text-anchor="middle">e₂</text>
+<text x="367" y="559" font-size="16" fill="#49676b" font-weight="normal" text-anchor="middle">2</text>
+<rect x="402" y="490" width="62" height="44" rx="4" fill="#ffddd2" stroke="none" stroke-width="1.5"/>
+<text x="433" y="519" font-size="24" fill="#18363b" font-weight="normal" text-anchor="middle">0</text>
+<text x="433" y="476" font-size="18" fill="#18363b" font-weight="normal" text-anchor="middle">v₀</text>
+<text x="433" y="559" font-size="16" fill="#49676b" font-weight="normal" text-anchor="middle">3</text>
+<rect x="468" y="490" width="62" height="44" rx="4" fill="#006d77" stroke="none" stroke-width="1.5"/>
+<text x="499" y="519" font-size="24" fill="#ffffff" font-weight="normal" text-anchor="middle">2</text>
+<text x="499" y="476" font-size="18" fill="#18363b" font-weight="normal" text-anchor="middle">v₁</text>
+<text x="499" y="559" font-size="16" fill="#49676b" font-weight="normal" text-anchor="middle">4</text>
+<rect x="534" y="490" width="62" height="44" rx="4" fill="#ffddd2" stroke="none" stroke-width="1.5"/>
+<text x="565" y="519" font-size="24" fill="#18363b" font-weight="normal" text-anchor="middle">1</text>
+<text x="565" y="476" font-size="18" fill="#18363b" font-weight="normal" text-anchor="middle">v₂</text>
+<text x="565" y="559" font-size="16" fill="#49676b" font-weight="normal" text-anchor="middle">5</text>
+<path d="M204 570 v5 H398 v-5" fill="none" stroke="#006d77" stroke-width="1.5"/>
+<text x="301" y="600" font-size="19" fill="#18363b" font-weight="normal" text-anchor="middle">Edge block</text>
+<path d="M402 570 v5 H596 v-5" fill="none" stroke="#006d77" stroke-width="1.5"/>
+<text x="499" y="600" font-size="19" fill="#18363b" font-weight="normal" text-anchor="middle">Vertex block</text>
+<text x="400" y="631" font-size="20" fill="#18363b" font-weight="normal" text-anchor="middle">No zero placeholder is added for a missing local space</text>
+</g></svg>

@@ -12,49 +12,60 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import networkx as nx
 
-from .core.utils.build import relabel_edges_to_nonplanar
-from .core.utils.build import relabel_nx_edges
-from .core.utils.checks import validate_and_insert_keys
+"""Rectangular square-lattice graph family.
+
+This module exposes :class:`Grid2D`, the standard finite rectangular lattice
+used by many small graph examples and U(1) lattice models. Vertices are placed
+at integer row/column coordinates in the plane, with directed horizontal and
+vertical edges generated in a deterministic order.
+"""
+
+from __future__ import annotations
+
+from ._families import FamilyEdge
+from ._families import graph_repr
+from ._families import maybe_relabel_nonplanar
+from ._families import require_int
+from ._families import vertex
 from .graph import Graph
 
 
 class Grid2D(Graph):
-    r"""
-    Two-dimensional rectangular grid graph :math:`P_m \,\square\, P_n`, optionally periodic.
+    """A two-dimensional rectangular square-lattice graph.
 
-    For ``periodic=False``, the graph is the Cartesian product of two path graphs, giving the
-    usual :math:`m\times n` rectangular lattice. For ``periodic=True``, periodic boundary
-    conditions are applied in both directions, yielding a torus graph :math:`C_m \,\square\, C_n`.
+    ``Grid2D`` contains ``m * n`` vertices arranged on integer coordinates
+    ``(row, col, 0)``. Edges connect nearest horizontal and vertical neighbors.
+    When ``periodic`` is enabled, rows and columns wrap around only when the
+    corresponding direction has more than two sites, avoiding duplicate
+    two-site wrap edges.
 
-    When non-periodic:
+    Args:
+        m: Number of rows.
+        n: Number of columns.
+        periodic: If ``True``, connect opposite boundaries in both directions.
+        plot: If ``True``, display the graph after construction.
+        non_planar: If ``True``, use non-planar sign conventions after a
+            deterministic 3D relabelling.
+        random_embedding: If ``True``, randomise non-planar coordinates.
+        random_embedding_mean: Mean of the random embedding.
+        random_embedding_std: Standard deviation of the random embedding.
+        random_embedding_seed: Seed for the random embedding.
 
-    .. math::
-
-        |V| = mn,\qquad |E| = m(n-1) + (m-1)n.
-
-    When periodic:
-
-    .. math::
-
-        |V| = mn,\qquad |E| = 2mn.
-
-    The NetworkX generator uses 2D lattice coordinates internally; these are relabelled to
-    consecutive integers before constructing :class:`~neuralqx.graph.graph.Graph`. If
-    ``non_planar=True``, vertices are relabelled to 3-tuples and may be given a random spatial
-    embedding.
-
-    :param m: Number of rows.
-    :param n: Number of columns.
-    :param periodic: If True, impose periodic boundary conditions in both directions.
-    :param plot: If True, produce a visualisation via the base graph machinery.
-    :param non_planar: If True, relabel vertices to 3-tuples to trigger the non-planar pipeline.
-    :param random_embedding: If True, assign a random 3D embedding to vertices (non-planar only).
-    :param random_embedding_mean: Mean of the Gaussian used for the random embedding.
-    :param random_embedding_std: Standard deviation of the Gaussian used for the random embedding.
-    :param random_embedding_seed: Seed controlling the random embedding.
+    Attributes:
+        _m: Number of grid rows used to generate the rectangular lattice.
+        _n: Number of grid columns used to generate the rectangular lattice.
+        _periodic: Whether both grid directions have periodic boundaries.
     """
+
+    _m: int
+    """Number of grid rows used to generate the rectangular lattice."""
+
+    _n: int
+    """Number of grid columns used to generate the rectangular lattice."""
+
+    _periodic: bool
+    """Whether both grid directions have periodic boundaries."""
 
     def __init__(
         self,
@@ -67,54 +78,93 @@ class Grid2D(Graph):
         random_embedding: bool = False,
         random_embedding_mean: float = 0.0,
         random_embedding_std: float = 5.0,
-        random_embedding_seed: int = 123,
-    ):
+        random_embedding_seed: int | str | bytes | None = 123,
+    ) -> None:
+        """Initializes the rectangular grid graph.
 
-        # create a temporary networkx 2d grid graph
-        _tmp_nx = nx.generators.grid_2d_graph(m, n, periodic=periodic)
+        Args:
+            m: Number of rows in the grid. Must be positive.
+            n: Number of columns in the grid. Must be positive.
+            periodic: Whether to connect opposite boundaries in both lattice
+                directions.
+            plot: Whether to display the graph immediately after construction.
+            non_planar: Whether to relabel the planar coordinates into a
+                deterministic non-planar embedding and use non-planar signs.
+            random_embedding: Whether to randomize non-planar coordinates.
+            random_embedding_mean: Mean of the Gaussian random embedding.
+            random_embedding_std: Standard deviation of the Gaussian random
+                embedding.
+            random_embedding_seed: Seed for deterministic random embedding.
+        """
+        require_int("m", m, minimum=1)
+        require_int("n", n, minimum=1)
 
-        # relabel all edges
-        edges = relabel_nx_edges(_tmp_nx)
-
-        # if non-planar, relabel to out (x, y, z) labeling
-        if non_planar:
-            edges = validate_and_insert_keys(edges)
-            edges, _ = relabel_edges_to_nonplanar(edges)
+        edges = _grid_edges(m, n, periodic=periodic)
 
         self._m = m
         self._n = n
-        self._periodic = periodic
+        self._periodic = bool(periodic)
 
         super().__init__(
-            edges,
-            plot,
+            maybe_relabel_nonplanar(edges, non_planar=non_planar),
+            is_planar=not non_planar,
             random_embedding=random_embedding,
             random_embedding_mean=random_embedding_mean,
             random_embedding_std=random_embedding_std,
             random_embedding_seed=random_embedding_seed,
+            plot=plot,
         )
 
     @property
-    def m(self):
+    def m(self) -> int:
+        """Number of grid rows used to generate the rectangular lattice."""
         return self._m
 
     @property
-    def n(self):
+    def n(self) -> int:
+        """Number of grid columns used to generate the rectangular lattice."""
         return self._n
 
     @property
-    def periodic(self):
+    def periodic(self) -> bool:
+        """Whether both grid directions have periodic boundaries."""
         return self._periodic
 
-    def __repr__(self):
-        return (
-            f"{type(self).__name__}("
-            f"n_edges={self.n_edges}, "
-            f"n_vertices={self.n_vertices}, "
-            f"n_minimal_loops={self.n_minimal_loops}, "
-            f"is_planar={self.is_planar}, "
-            f"m={self.m}, "
-            f"n={self.n}, "
-            f"periodic={self.periodic}"
-            f")"
-        )
+    def __repr__(self) -> str:
+        """Returns a compact representation including grid dimensions."""
+        return graph_repr(self, m=self.m, n=self.n, periodic=self.periodic)
+
+
+def _grid_edges(m: int, n: int, *, periodic: bool) -> list[FamilyEdge]:
+    """Builds deterministic nearest-neighbor edges for a rectangular grid.
+
+    Args:
+        m: Number of grid rows.
+        n: Number of grid columns.
+        periodic: Whether to add wraparound edges in both directions.
+
+    Returns:
+        A list of coordinate edges in horizontal-then-vertical order.
+    """
+    points = {(row, col): vertex(row, col) for row in range(m) for col in range(n)}
+    edges: list[FamilyEdge] = []
+
+    for row in range(m):
+        for col in range(n - 1):
+            edges.append((points[(row, col)], points[(row, col + 1)]))
+        if periodic and n > 2:
+            edges.append((points[(row, n - 1)], points[(row, 0)]))
+
+    for row in range(m - 1):
+        for col in range(n):
+            edges.append((points[(row, col)], points[(row + 1, col)]))
+    if periodic and m > 2:
+        for col in range(n):
+            edges.append((points[(m - 1, col)], points[(0, col)]))
+
+    return edges
+
+
+__all__ = [
+    "Grid2D",
+]

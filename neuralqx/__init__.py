@@ -12,51 +12,34 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import sys
-
-#
-#
-#   Version and environment/cfg variables init
-
-from ._version import __version__ as _raw_version
-
-from .configs import cfg
-from .configs import _should_init_jax_distributed
-
-if _should_init_jax_distributed():
-    import jax
-
-    if not jax.distributed.is_initialized():
-        jax.distributed.initialize()
-    del jax
-
-#
-#
-#   Package wide logging
-
-from .debug import initialise as _init_debug
-
-_init_debug()
-
 
 #
 #
 #   Imports
 
-from . import utils
 from . import graph
 from . import hilbert
-from . import lqx
-from . import operators
-from . import gauge_groups
-from . import solver
-from . import nn
-from . import samplers
+from . import operator
+from . import jax
+from . import utils
+from . import optimizer
+from . import vqs
+from . import sampler
 from . import callbacks
 from . import driver
-from . import vqs
+from . import lqx
+from . import nn
 from . import profile
+
+#
+#
+#   Version and environment/cfg variables init
+
 from ._cite import cite
+from ._version import __version__ as _raw_version
+
+from .config import config
+from .config import get_static
 
 # Keep top-level version str-compatible for ecosystem tooling while exposing
 # strict semantic comparison behaviour through the new version subsystem.
@@ -66,45 +49,30 @@ from .utils.module.version import Version
 __version__: NeuralqxVersion = NeuralqxVersion(_raw_version)
 version: NeuralqxVersion = __version__
 version_info: Version = __version__.version
-
-
-def __getattr__(name):
-    if name == "experimental":
-        if not cfg.get("EXPERIMENTAL"):
-            raise utils.errors.DeniedExperimentalModuleImportError
-        else:
-            import importlib
-
-            return importlib.import_module(".experimental", __name__)
-    raise AttributeError(f"Module neuralqx has no attribute `{name}`.")
-
-
-__author__ = "Waleed Sherif (waleed.sherif@gravity.fau.de)"
+del _raw_version
 
 #
-#   Package modules information
 #
+#   Public API
+
 __all__ = [
+    "__version__",
+    "cite",
+    "config",
+    "get_static",
     "utils",
+    "version",
+    "version_info",
     "graph",
     "hilbert",
-    "lqx",
-    "gauge_groups",
-    "solver",
-    "nn",
-    "operators",
-    "samplers",
-    "cfg",
-    "callbacks",
+    "operator",
+    "jax",
+    "optimizer",
     "vqs",
+    "sampler",
+    "callbacks",
     "driver",
-    "__version__",
-    "__author__",
-    "cite",
+    "lqx",
+    "nn",
     "profile",
 ]
-
-if cfg.get("EXPERIMENTAL"):
-    __all__ += [
-        "experimental",
-    ]

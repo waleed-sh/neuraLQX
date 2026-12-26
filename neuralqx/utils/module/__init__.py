@@ -12,8 +12,14 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# expose version utilities and check critical dependencies are met
+
 from . import version
 from . import dependency_check
 
-__all__ = ["version", "dependency_check"]
+from .autoexport import auto_export
+
+__all__ = [
+    "version",
+    "dependency_check",
+    "auto_export",
+]

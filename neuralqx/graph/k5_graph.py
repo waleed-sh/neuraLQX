@@ -13,75 +13,80 @@
 # limitations under the License.
 
 
+"""Complete graph on five vertices.
+
+This module exposes :class:`K5Graph`, the complete graph with five vertices.
+The graph is a canonical small non-planar example, so the constructor defaults
+to non-planar sign conventions.
+"""
+
+from __future__ import annotations
+
+from ._families import circular_vertices
+from ._families import graph_repr
+from ._families import maybe_relabel_nonplanar
 from .graph import Graph
 
 
 class K5Graph(Graph):
-    r"""
-    Complete graph on five vertices :math:`K_5`.
+    """The complete graph ``K_5``.
 
-    This graph has vertex set :math:`\{0,1,2,3,4\}` and an edge between every distinct pair, hence
+    ``K_5`` is non-planar, so this class defaults to ``non_planar=True``.
+    Set ``non_planar=False`` only when you explicitly want planar sign
+    conventions for a projected drawing.
 
-    .. math::
-
-        |V| = 5,\qquad |E| = \binom{5}{2} = 10.
-
-    In neuraLQX this class provides a small, fixed test graph. When ``non_planar=True``, a
-    pre-defined 3-tuple vertex labelling is used so that the non-planar pipeline (including the
-    non-planar sign computation) can be exercised without relying on a planar embedding.
-
-    :param plot: If True, produce a visualisation via the base graph machinery.
-    :param non_planar: If True, use the pre-defined 3-tuple vertex labels for the non-planar path.
-    :param random_embedding: If True, assign a random 3D embedding to vertices (non-planar only).
-    :param random_embedding_mean: Mean of the Gaussian used for the random embedding.
-    :param random_embedding_std: Standard deviation of the Gaussian used for the random embedding.
-    :param random_embedding_seed: Seed controlling the random embedding.
+    Args:
+        plot: Whether to display the graph immediately after construction.
+        non_planar: Whether to use non-planar sign conventions.
+        random_embedding: Whether to randomize non-planar coordinates.
+        random_embedding_mean: Mean of the Gaussian random embedding.
+        random_embedding_std: Standard deviation of the Gaussian random
+            embedding.
+        random_embedding_seed: Seed for deterministic random embedding.
     """
 
     def __init__(
         self,
         *,
         plot: bool = False,
-        non_planar: bool = False,
+        non_planar: bool = True,
         random_embedding: bool = False,
         random_embedding_mean: float = 0.0,
         random_embedding_std: float = 5.0,
-        random_embedding_seed: int = 123,
-    ):
+        random_embedding_seed: int | str | bytes | None = 123,
+    ) -> None:
+        """Initializes the complete graph on five vertices.
 
-        # predefined edges
-        if non_planar:
-            k5_edges = [
-                ((0, 0, 0), (0, 0, 1), 0),
-                ((0, 0, 0), (0, 1, 0), 0),
-                ((0, 0, 1), (1, 0, 0), 0),
-                ((0, 1, 0), (0, 1, 1), 0),
-                ((0, 1, 1), (1, 0, 0), 0),
-                ((0, 0, 1), (0, 1, 0), 0),
-                ((0, 0, 1), (0, 1, 1), 0),
-                ((0, 1, 0), (1, 0, 0), 0),
-                ((0, 0, 0), (0, 1, 1), 0),
-                ((0, 0, 0), (1, 0, 0), 0),
-            ]
-        else:
-            k5_edges = [
-                (0, 1, 0),
-                (0, 2, 0),
-                (1, 3, 0),
-                (2, 4, 0),
-                (4, 3, 0),
-                (1, 2, 0),
-                (1, 4, 0),
-                (2, 3, 0),
-                (0, 4, 0),
-                (0, 3, 0),
-            ]
-
+        Args:
+            plot: Whether to display the graph immediately after construction.
+            non_planar: Whether to use non-planar sign conventions.
+            random_embedding: Whether to randomize non-planar coordinates.
+            random_embedding_mean: Mean of the Gaussian random embedding.
+            random_embedding_std: Standard deviation of the Gaussian random
+                embedding.
+            random_embedding_seed: Seed for deterministic random embedding.
+        """
+        vertices = circular_vertices(5)
+        edges = [
+            (vertices[first], vertices[second])
+            for first in range(5)
+            for second in range(first + 1, 5)
+        ]
         super().__init__(
-            k5_edges,
-            plot=plot,
+            maybe_relabel_nonplanar(edges, non_planar=non_planar),
+            is_planar=not non_planar,
             random_embedding=random_embedding,
-            random_embedding_std=random_embedding_std,
             random_embedding_mean=random_embedding_mean,
+            random_embedding_std=random_embedding_std,
             random_embedding_seed=random_embedding_seed,
+            plot=plot,
         )
+
+    def __repr__(self) -> str:
+        """Returns a compact representation of the complete graph."""
+        return graph_repr(self)
+
+
+__all__ = [
+    "K5Graph",
+]

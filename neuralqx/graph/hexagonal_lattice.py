@@ -12,38 +12,64 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import networkx as nx
 
-from .core.utils.build import relabel_edges_to_nonplanar
-from .core.utils.build import relabel_nx_edges
-from .core.utils.checks import validate_and_insert_keys
+"""Hexagonal honeycomb lattice graph family.
+
+This module defines a finite honeycomb patch by placing regular hexagons in a
+deterministic row/column layout and merging coincident vertices. Periodic
+boundary support is intentionally rejected until exact boundary identification
+is implemented.
+"""
+
+from __future__ import annotations
+
+import math
+
+from neuralqx.utils.errors import NeuralqxNotImplementedError
+
+from ._families import FamilyEdge
+from ._families import graph_repr
+from ._families import maybe_relabel_nonplanar
+from ._families import require_int
+from ._families import vertex
 from .graph import Graph
 
 
 class HexagonalLatticeGraph(Graph):
-    r"""
-    Hexagonal (honeycomb) lattice graph with :math:`m` rows and :math:`n` columns of hexagons.
+    """A finite honeycomb lattice made from ``m`` by ``n`` hexagonal cells.
 
-    This graph is the 1-skeleton of the hexagonal tiling of the plane, arranged such that odd
-    numbered columns are shifted relative to even numbered columns (as in
-    :func:`networkx.generators.hexagonal_lattice_graph`). The ``periodic`` flag enables periodic
-    boundary conditions in the NetworkX construction.
+    The constructor generates regular hexagon cycles, canonicalizes coincident
+    vertices by rounded planar coordinates, and emits undirected geometric
+    segments in a deterministic canonical orientation. The resulting graph is
+    planar by default and can be relabelled for non-planar sign conventions.
 
-    NetworkX uses coordinate-labelled vertices for this generator; neuraLQX relabels them to
-    consecutive integers before constructing :class:`~neuralqx.graph.graph.Graph`. If
-    ``non_planar=True``, vertices are relabelled to 3-tuples and may be given a random spatial
-    embedding.
+    Args:
+        m: Number of hexagon rows. Must be positive.
+        n: Number of hexagon columns. Must be positive.
+        periodic: Periodic boundary request. Currently unsupported.
+        plot: Whether to display the graph immediately after construction.
+        non_planar: Whether to relabel coordinates for non-planar sign
+            conventions.
+        random_embedding: Whether to randomize non-planar coordinates.
+        random_embedding_mean: Mean of the Gaussian random embedding.
+        random_embedding_std: Standard deviation of the Gaussian random
+            embedding.
+        random_embedding_seed: Seed for deterministic random embedding.
 
-    :param m: Number of hexagon rows.
-    :param n: Number of hexagon columns.
-    :param periodic: If True, impose periodic boundary conditions as supported by NetworkX.
-    :param plot: If True, produce a visualisation via the base graph machinery.
-    :param non_planar: If True, relabel vertices to 3-tuples to trigger the non-planar pipeline.
-    :param random_embedding: If True, assign a random 3D embedding to vertices (non-planar only).
-    :param random_embedding_mean: Mean of the Gaussian used for the random embedding.
-    :param random_embedding_std: Standard deviation of the Gaussian used for the random embedding.
-    :param random_embedding_seed: Seed controlling the random embedding.
+    Attributes:
+        _m: Number of hexagon rows in the generated honeycomb patch.
+        _n: Number of hexagon columns in the generated honeycomb patch.
+        _periodic: Whether periodic boundary conditions were requested.
     """
+
+    _m: int
+    """Number of hexagon rows in the generated honeycomb patch."""
+
+    _n: int
+    """Number of hexagon columns in the generated honeycomb patch."""
+
+    _periodic: bool
+    """Whether periodic boundary conditions were requested."""
 
     def __init__(
         self,
@@ -56,54 +82,112 @@ class HexagonalLatticeGraph(Graph):
         random_embedding: bool = False,
         random_embedding_mean: float = 0.0,
         random_embedding_std: float = 5.0,
-        random_embedding_seed: int = 123,
-    ):
+        random_embedding_seed: int | str | bytes | None = 123,
+    ) -> None:
+        """Initializes the finite honeycomb lattice graph.
 
-        # create a temporary networkx hexagonal lattice graph
-        _tmp_nx = nx.generators.hexagonal_lattice_graph(m, n, periodic=periodic)
+        Args:
+            m: Number of hexagon rows. Must be positive.
+            n: Number of hexagon columns. Must be positive.
+            periodic: Periodic boundary request. ``True`` is not implemented.
+            plot: Whether to display the graph immediately after construction.
+            non_planar: Whether to use deterministic non-planar relabelling.
+            random_embedding: Whether to randomize non-planar coordinates.
+            random_embedding_mean: Mean of the Gaussian random embedding.
+            random_embedding_std: Standard deviation of the Gaussian random
+                embedding.
+            random_embedding_seed: Seed for deterministic random embedding.
 
-        # relabel all edges
-        edges = relabel_nx_edges(_tmp_nx)
-
-        # if non-planar, relabel to out (x, y, z) labeling
-        if non_planar:
-            edges = validate_and_insert_keys(edges)
-            edges, _ = relabel_edges_to_nonplanar(edges)
+        Raises:
+            NotImplementedError: If ``periodic`` is ``True``.
+        """
+        require_int("m", m, minimum=1)
+        require_int("n", n, minimum=1)
+        if periodic:
+            raise NeuralqxNotImplementedError(
+                "Periodic hexagonal lattices need exact boundary "
+                "identification and are not implemented yet."
+            )
 
         self._m = m
         self._n = n
-        self._periodic = periodic
+        self._periodic = bool(periodic)
 
         super().__init__(
-            edges,
-            plot,
+            maybe_relabel_nonplanar(_hexagonal_edges(m, n), non_planar=non_planar),
+            is_planar=not non_planar,
             random_embedding=random_embedding,
             random_embedding_mean=random_embedding_mean,
             random_embedding_std=random_embedding_std,
             random_embedding_seed=random_embedding_seed,
+            plot=plot,
         )
 
     @property
-    def m(self):
+    def m(self) -> int:
+        """Number of hexagon rows in the generated honeycomb patch."""
         return self._m
 
     @property
-    def n(self):
+    def n(self) -> int:
+        """Number of hexagon columns in the generated honeycomb patch."""
         return self._n
 
     @property
-    def periodic(self):
+    def periodic(self) -> bool:
+        """Whether periodic boundary conditions were requested."""
         return self._periodic
 
-    def __repr__(self):
-        return (
-            f"{type(self).__name__}("
-            f"n_edges={self.n_edges}, "
-            f"n_vertices={self.n_vertices}, "
-            f"n_minimal_loops={self.n_minimal_loops}, "
-            f"is_planar={self.is_planar}, "
-            f"m={self.m}, "
-            f"n={self.n}, "
-            f"periodic={self.periodic}"
-            f")"
-        )
+    def __repr__(self) -> str:
+        """Returns a compact representation including lattice dimensions."""
+        return graph_repr(self, m=self.m, n=self.n, periodic=self.periodic)
+
+
+def _hexagonal_edges(m: int, n: int) -> list[FamilyEdge]:
+    """Builds canonical coordinate edges for a finite honeycomb patch.
+
+    Args:
+        m: Number of hexagon rows.
+        n: Number of hexagon columns.
+
+    Returns:
+        Sorted coordinate edges forming the union of all generated hexagons.
+    """
+    vertices: dict[tuple[float, float], tuple[float, float, float]] = {}
+    edges: set[FamilyEdge] = set()
+
+    def canonical(x: float, y: float) -> tuple[float, float, float]:
+        """Returns the shared rounded coordinate vertex for a point.
+
+        Args:
+            x: Raw x coordinate generated from the hexagon layout.
+            y: Raw y coordinate generated from the hexagon layout.
+
+        Returns:
+            Stable coordinate vertex shared by coincident hexagon corners.
+        """
+        key = (round(x, 12), round(y, 12))
+        if key not in vertices:
+            vertices[key] = vertex(key[0], key[1])
+        return vertices[key]
+
+    angles = [math.pi / 3.0 * index for index in range(6)]
+    for row in range(m):
+        for col in range(n):
+            center_x = 1.5 * col
+            center_y = math.sqrt(3.0) * (row + 0.5 * (col % 2))
+            cycle = [
+                canonical(center_x + math.cos(angle), center_y + math.sin(angle))
+                for angle in angles
+            ]
+            for index in range(6):
+                first = cycle[index]
+                second = cycle[(index + 1) % 6]
+                edges.add((first, second) if first <= second else (second, first))
+
+    return sorted(edges)
+
+
+__all__ = [
+    "HexagonalLatticeGraph",
+]

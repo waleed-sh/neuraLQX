@@ -12,10 +12,13 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from .euclidean_interface import LqxWCL
-from .abstract_lqx_wcl_model import LqxWclModel
 
-__all__ = [
-    "LqxWCL",
-    "LqxWclModel",
-]
+"""WCL model facades."""
+
+from .wcl_1d import LqxWCL1D
+from .wcl_3d import LqxWCL3D
+from .wcl_4d import LqxWCL4D
+
+LqxWCL = LqxWCL1D
+
+__all__ = ["LqxWCL", "LqxWCL1D", "LqxWCL3D", "LqxWCL4D"]

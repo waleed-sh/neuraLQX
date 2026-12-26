@@ -1,0 +1,72 @@
+<!--
+Copyright (c) 2026 The neuraLQX Authors - All rights reserved.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+   http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="660" viewBox="0 0 800 660" role="img" aria-labelledby="title desc">
+<title id="title">The SU(2) link basis stores an encoded label</title>
+<desc id="desc">At doubled spin cutoff one, one integer on each edge encodes a triple of doubled spin and magnetic labels. Codes zero through four represent (0,0,0), (1,-1,-1), (1,-1,1), (1,1,-1), (1,1,1). The configuration zero, one, two, four has no independent vertex entries.</desc>
+<g font-family="Arial, Helvetica, sans-serif" fill="#18363b">
+<rect x="0" y="0" width="800" height="660" rx="18" fill="#edf6f9" stroke="none" stroke-width="1.5"/>
+<text x="28" y="45" font-size="27" fill="#18363b" font-weight="bold" text-anchor="start">The SU(2) link basis stores an encoded label</text>
+<text x="28" y="82" font-size="20" fill="#18363b" font-weight="normal" text-anchor="start">Peter–Weyl basis with two_j_max = 1</text>
+<rect x="28" y="105" width="744" height="330" rx="8" fill="#ffffff" stroke="none" stroke-width="1.5"/>
+<text x="202" y="144" font-size="20" fill="#18363b" font-weight="bold" text-anchor="middle">One link basis state</text>
+<path d="M91 209 L311 209" fill="none" stroke="#83c5be" stroke-width="9" stroke-linecap="round"/>
+<circle cx="91" cy="209" r="9" fill="#ffffff" stroke="#18363b" stroke-width="2"/>
+<circle cx="311" cy="209" r="9" fill="#ffffff" stroke="#18363b" stroke-width="2"/>
+<rect x="152" y="193" width="98" height="32" rx="7" fill="#83c5be" stroke="none" stroke-width="1.5"/>
+<text x="201" y="216" font-size="20" fill="#18363b" font-weight="normal" text-anchor="middle">j = 1/2</text>
+<text x="91" y="254" font-size="20" fill="#18363b" font-weight="normal" text-anchor="middle">m = −1/2</text>
+<text x="311" y="254" font-size="20" fill="#18363b" font-weight="normal" text-anchor="middle">n = +1/2</text>
+<text x="202" y="307" font-size="20" fill="#18363b" font-weight="normal" text-anchor="middle">(2j, 2m, 2n) = (1, −1, 1)</text>
+<text x="202" y="337" font-size="20" fill="#18363b" font-weight="normal" text-anchor="middle">encode → 2</text>
+<text x="202" y="367" font-size="20" fill="#18363b" font-weight="normal" text-anchor="middle">Both magnetic indices</text>
+<text x="202" y="397" font-size="20" fill="#18363b" font-weight="normal" text-anchor="middle">belong to this link label.</text>
+<text x="469" y="144" font-size="20" fill="#18363b" font-weight="bold" text-anchor="middle">Code</text>
+<text x="635" y="144" font-size="20" fill="#18363b" font-weight="bold" text-anchor="middle">(2j, 2m, 2n)</text>
+<rect x="427" y="159" width="317" height="43" rx="5" fill="#edf6f9" stroke="none" stroke-width="1.5"/>
+<text x="469" y="188" font-size="23" fill="#18363b" font-weight="normal" text-anchor="middle">0</text>
+<text x="635" y="188" font-size="21" fill="#18363b" font-weight="normal" text-anchor="middle">(0, 0, 0)</text>
+<rect x="427" y="209" width="317" height="43" rx="5" fill="#edf6f9" stroke="none" stroke-width="1.5"/>
+<text x="469" y="238" font-size="23" fill="#18363b" font-weight="normal" text-anchor="middle">1</text>
+<text x="635" y="238" font-size="21" fill="#18363b" font-weight="normal" text-anchor="middle">(1, −1, −1)</text>
+<rect x="427" y="259" width="317" height="43" rx="5" fill="#83c5be" stroke="none" stroke-width="1.5"/>
+<text x="469" y="288" font-size="23" fill="#18363b" font-weight="normal" text-anchor="middle">2</text>
+<text x="635" y="288" font-size="21" fill="#18363b" font-weight="normal" text-anchor="middle">(1, −1, 1)</text>
+<rect x="427" y="309" width="317" height="43" rx="5" fill="#edf6f9" stroke="none" stroke-width="1.5"/>
+<text x="469" y="338" font-size="23" fill="#18363b" font-weight="normal" text-anchor="middle">3</text>
+<text x="635" y="338" font-size="21" fill="#18363b" font-weight="normal" text-anchor="middle">(1, 1, −1)</text>
+<rect x="427" y="359" width="317" height="43" rx="5" fill="#edf6f9" stroke="none" stroke-width="1.5"/>
+<text x="469" y="388" font-size="23" fill="#18363b" font-weight="normal" text-anchor="middle">4</text>
+<text x="635" y="388" font-size="21" fill="#18363b" font-weight="normal" text-anchor="middle">(1, 1, 1)</text>
+<text x="28" y="473" font-size="20" fill="#18363b" font-weight="bold" text-anchor="start">One configuration on the square</text>
+<path d="M265 511 h-7 v48 h7 M535 511 h7 v48 h-7" fill="none" stroke="#18363b" stroke-width="2"/>
+<rect x="274" y="513" width="60" height="44" rx="4" fill="#83c5be" stroke="none" stroke-width="1.5"/>
+<text x="304" y="542" font-size="24" fill="#18363b" font-weight="normal" text-anchor="middle">0</text>
+<text x="304" y="499" font-size="18" fill="#18363b" font-weight="normal" text-anchor="middle">e₀</text>
+<text x="304" y="582" font-size="16" fill="#49676b" font-weight="normal" text-anchor="middle">0</text>
+<rect x="338" y="513" width="60" height="44" rx="4" fill="#83c5be" stroke="none" stroke-width="1.5"/>
+<text x="368" y="542" font-size="24" fill="#18363b" font-weight="normal" text-anchor="middle">1</text>
+<text x="368" y="499" font-size="18" fill="#18363b" font-weight="normal" text-anchor="middle">e₁</text>
+<text x="368" y="582" font-size="16" fill="#49676b" font-weight="normal" text-anchor="middle">1</text>
+<rect x="402" y="513" width="60" height="44" rx="4" fill="#83c5be" stroke="none" stroke-width="1.5"/>
+<text x="432" y="542" font-size="24" fill="#18363b" font-weight="normal" text-anchor="middle">2</text>
+<text x="432" y="499" font-size="18" fill="#18363b" font-weight="normal" text-anchor="middle">e₂</text>
+<text x="432" y="582" font-size="16" fill="#49676b" font-weight="normal" text-anchor="middle">2</text>
+<rect x="466" y="513" width="60" height="44" rx="4" fill="#83c5be" stroke="none" stroke-width="1.5"/>
+<text x="496" y="542" font-size="24" fill="#18363b" font-weight="normal" text-anchor="middle">4</text>
+<text x="496" y="499" font-size="18" fill="#18363b" font-weight="normal" text-anchor="middle">e₃</text>
+<text x="496" y="582" font-size="16" fill="#49676b" font-weight="normal" text-anchor="middle">3</text>
+<text x="400" y="619" font-size="21" fill="#18363b" font-weight="normal" text-anchor="middle">Four encoded edge labels, with no vertex channel block</text>
+</g></svg>

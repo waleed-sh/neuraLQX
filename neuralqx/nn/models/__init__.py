@@ -12,25 +12,25 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""
-This module contains the implementation of different neural networks used in the simulations
-"""
 
-from ._revnet import RevNet, RevNetAuto
-from ._resnet import ResNet
-from ._revenetc import RevNetComplex
-from ._cfvtnet import CFVTNet, make_cfvtnet_kwargs
-from ._graph_nqs import LocalGraphNQS, make_local_graph_nqs_kwargs
-from ._complex_arnn import ComplexARNNDense
+"""Scalar log-wavefunction models, with NNX as the default backend."""
+
+from . import linen
+from .autoregressive import AutoregressiveRNN
+from .base import LogWavefunction
+from .cnn import CNN
+from .gnn import GNN
+from .jastrow import Jastrow
+from .mlp import MLP
+from .rbm import RBM
 
 __all__ = [
-    "RevNet",
-    "RevNetAuto",
-    "ResNet",
-    "RevNetComplex",
-    "make_cfvtnet_kwargs",
-    "CFVTNet",
-    "LocalGraphNQS",
-    "make_local_graph_nqs_kwargs",
-    "ComplexARNNDense",
+    "CNN",
+    "GNN",
+    "MLP",
+    "RBM",
+    "AutoregressiveRNN",
+    "Jastrow",
+    "LogWavefunction",
+    "linen",
 ]

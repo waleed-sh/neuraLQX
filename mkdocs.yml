@@ -1,0 +1,331 @@
+site_name: neuraLQX
+site_description: High performance simulations toolkit for variational canonical loop quantum gravity.
+site_url: !ENV [READTHEDOCS_CANONICAL_URL, "https://neuralqx.readthedocs.io/en/latest/"]
+repo_url: https://github.com/waleed-sh/neuraLQX
+repo_name: waleed-sh/neuraLQX
+edit_uri: edit/main/docs/
+copyright: Copyright &copy; 2026 The neuraLQX Authors
+strict: true
+
+theme:
+  name: shadcn
+  custom_dir: docs/overrides
+  icon: assets/images/tetra.svg
+  icon_dark: assets/images/tetra-dark.svg
+  favicon: assets/images/tetra.svg
+  accent: "#006d77"
+  show_title: false
+  show_stargazers: false
+  show_datetime: false
+  hide_source_files: true
+  topbar_sections: false
+  pygments_style:
+    light: friendly
+    dark: native
+  katex_options:
+    throwOnError: false
+
+# Explicit order for authored pages. The hook fills the two API submenus.
+nav:
+  - Overview: index.md
+  - Installation: start/installation.md
+  - Quick start: start/quickstart.md
+  - Configuration options: start/configuration.md
+  - White paper: start/white-paper/index.md
+  - Citing neuraLQX: start/citing.md
+  - Core concepts:
+      - Overview: concepts/index.md
+      - Graphs:
+          - Overview: concepts/graphs/index.md
+          - Constructing graphs: concepts/graphs/construction.md
+          - Vertex and edge labels: concepts/graphs/labels.md
+          - Connectivity and loops: concepts/graphs/connectivity.md
+          - Embeddings and plotting: concepts/graphs/embeddings.md
+      - Hilbert spaces:
+          - Overview: concepts/hilbert/index.md
+          - Local spaces: concepts/hilbert/local-spaces.md
+          - State layouts: concepts/hilbert/state-layouts.md
+          - Constraints: concepts/hilbert/constraints.md
+          - U(1) spaces: concepts/hilbert/u1.md
+          - SU(2) spaces: concepts/hilbert/su2.md
+      - LQX models:
+          - Overview: concepts/lqx/index.md
+          - Model structure: concepts/lqx/structure.md
+          - Creating a model: concepts/lqx/custom-models.md
+          - U(1) models:
+              - Overview and shared operators: concepts/lqx/u1.md
+              - 2+1 weak coupling limit: concepts/lqx/wcl-planar.md
+              - 3+1 weak coupling limit: concepts/lqx/wcl-spatial.md
+          - SU(2) models:
+              - Overview and operators: concepts/lqx/su2.md
+              - Volume:
+                  - Overview: concepts/lqx/su2-volume/index.md
+                  - Shifted resolvent quadrature: concepts/lqx/su2-volume/srq.md
+                  - Accuracy and convergence: concepts/lqx/su2-volume/accuracy.md
+          - Reduced models:
+              - Overview: concepts/lqx/reduced-models.md
+              - Single vertex quantum reduction: concepts/lqx/qr.md
+              - Spherical symmetry: concepts/lqx/spherical.md
+      - Operators:
+          - Overview: concepts/operators/index.md
+          - Constructing operators: concepts/operators/construction.md
+          - Symbolic operators:
+              - Overview: concepts/operators/symbolic/index.md
+              - Defining an operator: concepts/operators/symbolic/first-operator.md
+              - Site selectors and expressions: concepts/operators/symbolic/expressions.md
+              - Iterators and graph structure: concepts/operators/symbolic/iterators.md
+              - Emissions and matrix elements: concepts/operators/symbolic/emissions.md
+              - Conditions and comparisons: concepts/operators/symbolic/conditions.md
+              - Configuration updates:
+                  - Overview: concepts/operators/symbolic/updates/index.md
+                  - Shifts and transport: concepts/operators/symbolic/updates/shifts.md
+                  - Modular shifts: concepts/operators/symbolic/updates/modular.md
+                  - Writing and rearranging labels: concepts/operators/symbolic/updates/writes.md
+                  - Update chains and conditions: concepts/operators/symbolic/updates/chaining.md
+              - Algebra and adjoints: concepts/operators/symbolic/algebra.md
+              - Hilbert spaces and admissibility: concepts/operators/symbolic/spaces.md
+              - Diagnostics and errors: concepts/operators/symbolic/diagnostics.md
+              - Diagnostic messages: concepts/operators/symbolic/messages.md
+              - Reading the intermediate representation: concepts/operators/symbolic/ir.md
+          - Applying operators: concepts/operators/application.md
+          - Operator algebra: concepts/operators/algebra.md
+          - Squared estimators: concepts/operators/squared-estimators.md
+          - Penalties and objectives: concepts/operators/penalties.md
+          - Restricted spaces and residuals: concepts/operators/restricted-spaces.md
+          - Prebuilt operators: concepts/operators/prebuilt.md
+      - Samplers:
+          - Overview: concepts/samplers/index.md
+          - Metropolis sampling: concepts/samplers/metropolis.md
+          - Transition rules: concepts/samplers/transition-rules.md
+          - U(1) sampling: concepts/samplers/u1.md
+          - SU(2) sampling:
+              - Overview: concepts/samplers/su2/index.md
+              - Proposal families: concepts/samplers/su2/moves.md
+              - Initialising chains: concepts/samplers/su2/initialisation.md
+          - Importance sampling: concepts/samplers/importance.md
+          - Samples and diagnostics: concepts/samplers/diagnostics.md
+      - Optimisers:
+          - Overview: concepts/optimisers/index.md
+          - Optimisation with Optax: concepts/optimisers/optax.md
+          - Stochastic reconfiguration: concepts/optimisers/sr.md
+          - Choosing an optimiser for SR: concepts/optimisers/sr-optimisers.md
+          - Quantum geometric tensor: concepts/optimisers/qgt.md
+          - Linear solvers: concepts/optimisers/solvers.md
+          - Learning rates and schedules: concepts/optimisers/schedules.md
+      - Neural networks:
+          - Overview: concepts/networks/index.md
+          - Built-in networks:
+              - Overview: concepts/networks/models.md
+              - Multilayer perceptrons: concepts/networks/built-in/mlp.md
+              - Restricted Boltzmann machines: concepts/networks/built-in/rbm.md
+              - Jastrow wavefunctions: concepts/networks/built-in/jastrow.md
+              - Convolutional networks: concepts/networks/built-in/cnn.md
+              - Graph networks: concepts/networks/built-in/gnn.md
+              - Autoregressive networks: concepts/networks/built-in/autoregressive.md
+              - Layers and activations: concepts/networks/layers.md
+          - Custom models: concepts/networks/custom-models.md
+          - Projectors: concepts/networks/symmetries.md
+          - Complex and holomorphic models: concepts/networks/complex.md
+      - Variational states (VQS):
+          - Overview: concepts/vqs/index.md
+          - Creating a state: concepts/vqs/state.md
+          - Amplitudes and state vectors: concepts/vqs/arrays.md
+          - Expectations and gradients: concepts/vqs/expectations.md
+          - Batching and chunking: concepts/vqs/batching.md
+          - Saving and loading: concepts/vqs/saving.md
+          - Transferring weights: concepts/vqs/transfer.md
+      - VMC drivers:
+          - Overview: concepts/drivers/index.md
+          - Running simulations: concepts/drivers/running.md
+          - Monitoring and callbacks: concepts/drivers/monitoring.md
+          - Checkpointing: concepts/drivers/checkpointing.md
+          - Multiple states: concepts/drivers/multiple-states.md
+      - Callbacks:
+          - Overview: concepts/callbacks/index.md
+          - Built-in callbacks: concepts/callbacks/built-in.md
+          - Controlling a run: concepts/callbacks/control.md
+          - Logging and monitoring: concepts/callbacks/logging.md
+  - Tutorials:
+      - First simulation: tutorials/notebooks/first-simulation.ipynb
+      - SU(2) Hamilton constraint: tutorials/notebooks/su2-hamiltonian.ipynb
+      - Symbolic operators: tutorials/notebooks/symbolic-operators.ipynb
+      - Several orthogonal SU(2) states: tutorials/notebooks/orthogonal-su2-states.ipynb
+      - Symmetry projections: tutorials/notebooks/symmetry-projections.ipynb
+      - Importance sampling: tutorials/notebooks/importance-sampling.ipynb
+  - Developer guide:
+      - Overview: developers/index.md
+      - Profiling:
+          - Overview: developers/profiling/index.md
+          - Profiling for scientists:
+              - Overview: developers/profiling/for-scientists.md
+              - Profiling a simulation: developers/profiling/scientists/simulations.md
+              - Choosing what to record: developers/profiling/scientists/capture-options.md
+              - Profiling your own code: developers/profiling/scientists/custom-code.md
+              - Reading a profile: developers/profiling/scientists/reading-results.md
+          - Instrumentation: developers/profiling/instrumentation.md
+          - Profiler internals: developers/profiling/internals.md
+          - Traces and analysis: developers/profiling/traces.md
+          - Backends and telemetry: developers/profiling/backends.md
+          - Distributed profiling: developers/profiling/distributed.md
+          - Configuration reference: developers/profiling/configuration.md
+      - Structs and pytrees:
+          - Overview: developers/structs/index.md
+          - Fields and static data: developers/structs/fields.md
+          - PyTree behaviour: developers/structs/pytrees.md
+          - Serialisation: developers/structs/serialisation.md
+      - Custom estimators:
+          - Overview: developers/estimators/index.md
+          - Dispatch and contracts: developers/estimators/dispatch.md
+          - Estimator kernels: developers/estimators/kernels.md
+          - Gradients: developers/estimators/gradients.md
+      - Custom operators:
+          - Overview: developers/operators/index.md
+          - Operator contracts: developers/operators/contracts.md
+          - Connectivity: developers/operators/connectivity.md
+          - Composition: developers/operators/composition.md
+      - Symbolic compiler:
+          - Overview: developers/symbolic/index.md
+          - Language and intermediate representation: developers/symbolic/ir.md
+          - Compilation pipeline: developers/symbolic/pipeline.md
+          - Connectivity analysis: developers/symbolic/connectivity.md
+          - Kernel planning: developers/symbolic/kernels.md
+          - JAX lowering and execution: developers/symbolic/lowering.md
+          - Caching and configuration: developers/symbolic/configuration.md
+          - Compiler diagnostics: developers/symbolic/diagnostics.md
+          - Extending the language and compiler: developers/symbolic/extensions.md
+      - Custom Hilbert spaces:
+          - Overview: developers/hilbert/index.md
+          - Defining spaces: developers/hilbert/construction.md
+          - State representation: developers/hilbert/states.md
+          - Constraints: developers/hilbert/constraints.md
+          - Random state generation: developers/hilbert/random.md
+          - Proposal moves: developers/hilbert/proposals.md
+          - Indexing and enumeration: developers/hilbert/indexing.md
+      - Custom samplers:
+          - Overview: developers/samplers/index.md
+          - Sampler contracts: developers/samplers/contracts.md
+          - Transition rules: developers/samplers/transition-rules.md
+          - Detailed balance and proposal corrections: developers/samplers/detailed-balance.md
+          - Sampler state: developers/samplers/state.md
+      - Custom networks:
+          - Overview: developers/networks/index.md
+          - Model contracts: developers/networks/contracts.md
+          - Parameters and frameworks: developers/networks/parameters.md
+          - Connected-state evaluation: developers/networks/connections.md
+          - Tensor partition rules: developers/networks/tensor-rules.md
+      - Custom graphs:
+          - Overview: developers/graphs/index.md
+          - Graph contracts: developers/graphs/contracts.md
+          - Derived structures: developers/graphs/derived-structures.md
+      - Contributing:
+          - Overview: developers/contributing/index.md
+          - Development environment: developers/contributing/environment.md
+          - Testing: developers/contributing/testing.md
+  - Distributed simulations:
+      - JAX parallelism: distributed/jax-parallelism.md
+      - Sharding in neuraLQX: distributed/sharding.md
+      - Tensor parallelism:
+          - Overview: distributed/tensor-parallelism/index.md
+          - Built-in networks and initialization: distributed/tensor-parallelism/models.md
+          - Custom networks and layers: distributed/tensor-parallelism/custom-models.md
+      - CPU: distributed/cpu.md
+      - Single GPU: distributed/single-gpu.md
+      - Multiple GPUs: distributed/multi-gpu.md
+      - Multiple nodes and GPUs: distributed/multi-node.md
+      - Parallelism configuration: distributed/configuration.md
+      - Troubleshooting: distributed/troubleshooting.md
+  - API reference:
+      - Changelog: api/changelog.md
+      - Contributing to neuraLQX: api/contributing.md
+      - Public API:
+          - Overview: api/public/index.md
+      - Experimental API:
+          - Overview: api/experimental/index.md
+
+hooks:
+  - docs/hooks/api.py
+  - docs/hooks/notebooks.py
+
+plugins:
+  - search
+  - mkdocs-jupyter:
+      include: ["*.ipynb"]
+      # Commit the notebook's saved outputs. Builds never start a kernel.
+      execute: false
+      allow_errors: false
+      include_source: true
+      # Static outputs use the site's KaTeX renderer. RequireJS intercepts it.
+      include_requirejs: false
+      cache: true
+      cache_dir: .cache/mkdocs-jupyter
+  - mkdocstrings:
+      handlers:
+        python:
+          paths: [.]
+          options:
+            # Source analysis only: RTD does not install/import JAX or neuraLQX.
+            allow_inspection: false
+            docstring_style: google
+            # Existing docstring formatting will be addressed when writing docs.
+            # Strict MkDocs checks still catch broken navigation and page links.
+            docstring_options:
+              warnings: false
+            show_root_heading: true
+            show_root_full_path: true
+            show_source: false
+            show_signature_annotations: true
+            separate_signature: true
+            members_order: source
+            inherited_members: false
+            show_submodules: false
+            filters: ["!^_"]
+            heading_level: 2
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - footnotes
+  - tables
+  - toc:
+      permalink: true
+      toc_depth: 3
+  - codehilite:
+      guess_lang: false
+  - pymdownx.superfences:
+      # Match the theme's code block and syntax highlighting styles.
+      css_class: codehilite
+  - pymdownx.inlinehilite
+  - pymdownx.details
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.arithmatex:
+      generic: true
+
+extra_css:
+  - assets/stylesheets/theme.css
+
+extra_javascript:
+  - assets/javascripts/navigation.js
+  - assets/javascripts/notebooks.js
+
+exclude_docs: |
+  **/AGENTS.md
+  /requirements.txt
+  /hooks/
+  /overrides/
+  /README.md
+  **/.ipynb_checkpoints/
+
+validation:
+  nav:
+    omitted_files: warn
+    not_found: warn
+    absolute_links: warn
+  links:
+    not_found: warn
+    unrecognized_links: warn
+    anchors: warn
+
+watch:
+  - neuralqx

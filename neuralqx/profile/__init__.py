@@ -13,73 +13,43 @@
 # limitations under the License.
 
 
-"""
-Instrumentation and profiling tools for neuraLQX workflows.
+"""Explicit application and native profiling with distributed trace collection.
 
-Typical usage (public API):
-    from neuralqx.profiling import profile, section, step
-
-    @profile(cat="vmc")
-    def vmc_iteration(...):
-        with section("sampling", cat="vmc"):
-            ...
-        with section("expectation", cat="vmc"):
-            ...
-
-    for i in range(n_steps):
-        with step(i, name="VMC"):
-            vmc_iteration(...)
-
-Configuration:
-- Environment variables:
-    NQX_PROFILE=1
-    NQX_PROFILE_DIR=/path
-    NQX_PROFILE_TRACE=1
-    NQX_PROFILE_NVTX=1
-    NQX_PROFILE_JAX_TRACE=1
-    NQX_PROFILE_METRICS=1
-    NQX_PROFILE_SYNC=1
+Importing this module does not start collection. Enter Profiler to open a
+session, and use span, annotate, event, and counter to contribute application
+events. Set config.profile=True to capture variational driver runs automatically.
+Package profile_* options control new sessions, and profile_detail selects the
+depth of built-in numerical annotations without changing compilation caches.
 """
 
-from .profiler import get_profiler, Profiler
-
-from .decorators import profile
-from .decorators import section
-from .decorators import step
-from .decorators import wrap_callable
-from .decorators import profile_call
-from .decorators import patch_method
-from .decorators import patch_attr
-from .decorators import python_call_trace
-
-from ._cfg import profiling_enabled as enabled
-
-
-def flush() -> None:
-    """
-    Force writing profiling artifacts now.
-
-    In scripts the profiler flushes automatically at process exit.
-    In Jupyter notebooks the kernel might stay alive, so call this
-    to create output files immediately.
-    """
-    try:
-        get_profiler().flush()
-    except Exception:
-        pass
-
+from .annotations import annotate
+from .annotations import compiled_scope
+from .annotations import counter
+from .annotations import event
+from .annotations import span
+from .errors import ProfileError
+from .errors import ProfileStateError
+from .errors import ProfileTimeoutError
+from .options import ProfileOptions
+from .schedule import Action
+from .schedule import Schedule
+from .session import Profiler
+from .session import ProfileResult
+from .trace.merge import merge_traces
 
 __all__ = [
+    "Action",
+    "ProfileError",
+    "ProfileOptions",
+    "ProfileResult",
+    "ProfileStateError",
+    "ProfileTimeoutError",
     "Profiler",
-    "get_profiler",
-    "enabled",
-    "flush",
-    "profile",
-    "section",
-    "step",
-    "wrap_callable",
-    "profile_call",
-    "patch_method",
-    "patch_attr",
-    "python_call_trace",
+    "Schedule",
+    "annotate",
+    "compiled_scope",
+    "counter",
+    "event",
+    "merge_traces",
+    "span",
 ]

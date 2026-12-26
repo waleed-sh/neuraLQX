@@ -12,14 +12,48 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""
-The VMC driver module
-"""
 
+"""Variational optimization drivers."""
+
+from neuralqx.callbacks import AbstractCallback
+from neuralqx.callbacks import Callback
+from neuralqx.callbacks import CallbackContext
+from neuralqx.callbacks import CallbackControl
+from neuralqx.callbacks import CallbackList
+from neuralqx.callbacks import CallbackPipeline
+from neuralqx.callbacks import FunctionCallback
+from neuralqx.callbacks import LegacyCallback
+from neuralqx.callbacks import LegacyCallbackWrapper
+from neuralqx.callbacks import LiveMonitor
+from neuralqx.callbacks import LiveMonitoringCallback
+from neuralqx.callbacks import ProgressBar
+from neuralqx.callbacks import ProgressBarCallback
+from neuralqx.callbacks import StopRun
+
+from .base import AbstractVariationalDriver
+from .multi_vmc import MultiStateVMC
+from .multi_vmc import MultiVMCDriver
+from .multi_vmc import fidelity_expect_and_grad_joint
 from .vmc import VMC
-from .multi_state_vmc import MultiStateVMC
 
 __all__ = [
     "VMC",
+    "AbstractCallback",
+    "AbstractVariationalDriver",
+    "Callback",
+    "CallbackContext",
+    "CallbackControl",
+    "CallbackList",
+    "CallbackPipeline",
+    "FunctionCallback",
+    "LegacyCallback",
+    "LegacyCallbackWrapper",
+    "LiveMonitor",
+    "LiveMonitoringCallback",
     "MultiStateVMC",
+    "MultiVMCDriver",
+    "ProgressBar",
+    "ProgressBarCallback",
+    "StopRun",
+    "fidelity_expect_and_grad_joint",
 ]

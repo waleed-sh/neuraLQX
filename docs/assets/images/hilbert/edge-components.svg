@@ -1,0 +1,146 @@
+<!--
+Copyright (c) 2026 The neuraLQX Authors - All rights reserved.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+   http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="760" viewBox="0 0 800 760" role="img" aria-labelledby="title desc">
+<title id="title">Three components per edge</title>
+<desc id="desc">Each of the square&#x27;s four edges carries three independent charge components, colored teal, seafoam, and terracotta. The view has four rows and three columns. Flattening stores the first column for all edges, then the second and third. Edge one therefore occupies flat sites one, five, and nine.</desc>
+<g font-family="Arial, Helvetica, sans-serif" fill="#18363b">
+<rect x="0" y="0" width="800" height="760" rx="18" fill="#edf6f9" stroke="none" stroke-width="1.5"/>
+<text x="28" y="45" font-size="27" fill="#18363b" font-weight="bold" text-anchor="start">Three components per edge</text>
+<text x="28" y="81" font-size="20" fill="#18363b" font-weight="normal" text-anchor="start">Color identifies the component. Every scalar domain is {−1, 0, 1}.</text>
+<rect x="28" y="105" width="744" height="327" rx="8" fill="#ffffff" stroke="none" stroke-width="1.5"/>
+<path d="M83 168 L83 353" fill="none" stroke="#006d77" stroke-width="6" stroke-linecap="round"/>
+<path d="M92 168 L92 353" fill="none" stroke="#83c5be" stroke-width="6" stroke-linecap="round"/>
+<path d="M101 168 L101 353" fill="none" stroke="#e29578" stroke-width="6" stroke-linecap="round"/>
+<rect x="43" y="244.5" width="46" height="32" rx="7" fill="#ffffff" stroke="none" stroke-width="1.5"/>
+<text x="66" y="267.5" font-size="20" fill="#18363b" font-weight="normal" text-anchor="middle">e₀</text>
+<path d="M268 168 L268 353" fill="none" stroke="#006d77" stroke-width="6" stroke-linecap="round"/>
+<path d="M277 168 L277 353" fill="none" stroke="#83c5be" stroke-width="6" stroke-linecap="round"/>
+<path d="M286 168 L286 353" fill="none" stroke="#e29578" stroke-width="6" stroke-linecap="round"/>
+<rect x="280" y="244.5" width="46" height="32" rx="7" fill="#ffffff" stroke="none" stroke-width="1.5"/>
+<text x="303" y="267.5" font-size="20" fill="#18363b" font-weight="normal" text-anchor="middle">e₁</text>
+<path d="M92 159 L277 159" fill="none" stroke="#006d77" stroke-width="6" stroke-linecap="round"/>
+<path d="M92 168 L277 168" fill="none" stroke="#83c5be" stroke-width="6" stroke-linecap="round"/>
+<path d="M92 177 L277 177" fill="none" stroke="#e29578" stroke-width="6" stroke-linecap="round"/>
+<rect x="161.5" y="127" width="46" height="32" rx="7" fill="#ffffff" stroke="none" stroke-width="1.5"/>
+<text x="184.5" y="150" font-size="20" fill="#18363b" font-weight="normal" text-anchor="middle">e₂</text>
+<path d="M92 344 L277 344" fill="none" stroke="#006d77" stroke-width="6" stroke-linecap="round"/>
+<path d="M92 353 L277 353" fill="none" stroke="#83c5be" stroke-width="6" stroke-linecap="round"/>
+<path d="M92 362 L277 362" fill="none" stroke="#e29578" stroke-width="6" stroke-linecap="round"/>
+<rect x="161.5" y="362" width="46" height="32" rx="7" fill="#ffffff" stroke="none" stroke-width="1.5"/>
+<text x="184.5" y="385" font-size="20" fill="#18363b" font-weight="normal" text-anchor="middle">e₃</text>
+<circle cx="92" cy="168" r="8" fill="#ffffff" stroke="#18363b" stroke-width="2"/>
+<text x="72" y="154" font-size="18" fill="#18363b" font-weight="normal" text-anchor="end">v₀</text>
+<circle cx="92" cy="353" r="8" fill="#ffffff" stroke="#18363b" stroke-width="2"/>
+<text x="72" y="381" font-size="18" fill="#18363b" font-weight="normal" text-anchor="end">v₁</text>
+<circle cx="277" cy="168" r="8" fill="#ffffff" stroke="#18363b" stroke-width="2"/>
+<text x="297" y="154" font-size="18" fill="#18363b" font-weight="normal" text-anchor="start">v₂</text>
+<circle cx="277" cy="353" r="8" fill="#ffffff" stroke="#18363b" stroke-width="2"/>
+<text x="297" y="381" font-size="18" fill="#18363b" font-weight="normal" text-anchor="start">v₃</text>
+<text x="561" y="139" font-size="20" fill="#18363b" font-weight="bold" text-anchor="middle">view(state).edges</text>
+<rect x="441" y="163" width="76" height="32" rx="7" fill="#006d77" stroke="none" stroke-width="1.5"/>
+<text x="479" y="186" font-size="20" fill="#ffffff" font-weight="normal" text-anchor="middle">c = 0</text>
+<rect x="524" y="163" width="76" height="32" rx="7" fill="#83c5be" stroke="none" stroke-width="1.5"/>
+<text x="562" y="186" font-size="20" fill="#18363b" font-weight="normal" text-anchor="middle">c = 1</text>
+<rect x="607" y="163" width="76" height="32" rx="7" fill="#e29578" stroke="none" stroke-width="1.5"/>
+<text x="645" y="186" font-size="20" fill="#18363b" font-weight="normal" text-anchor="middle">c = 2</text>
+<text x="414" y="236" font-size="21" fill="#18363b" font-weight="normal" text-anchor="start">e₀</text>
+<rect x="441" y="207" width="76" height="41" rx="5" fill="#006d77" stroke="none" stroke-width="1.5"/>
+<text x="479" y="236" font-size="23" fill="#ffffff" font-weight="normal" text-anchor="middle">−1</text>
+<rect x="524" y="207" width="76" height="41" rx="5" fill="#83c5be" stroke="none" stroke-width="1.5"/>
+<text x="562" y="236" font-size="23" fill="#18363b" font-weight="normal" text-anchor="middle">0</text>
+<rect x="607" y="207" width="76" height="41" rx="5" fill="#e29578" stroke="none" stroke-width="1.5"/>
+<text x="645" y="236" font-size="23" fill="#18363b" font-weight="normal" text-anchor="middle">1</text>
+<text x="414" y="284" font-size="21" fill="#18363b" font-weight="normal" text-anchor="start">e₁</text>
+<rect x="441" y="255" width="76" height="41" rx="5" fill="#006d77" stroke="none" stroke-width="1.5"/>
+<text x="479" y="284" font-size="23" fill="#ffffff" font-weight="normal" text-anchor="middle">0</text>
+<rect x="524" y="255" width="76" height="41" rx="5" fill="#83c5be" stroke="none" stroke-width="1.5"/>
+<text x="562" y="284" font-size="23" fill="#18363b" font-weight="normal" text-anchor="middle">1</text>
+<rect x="607" y="255" width="76" height="41" rx="5" fill="#e29578" stroke="none" stroke-width="1.5"/>
+<text x="645" y="284" font-size="23" fill="#18363b" font-weight="normal" text-anchor="middle">−1</text>
+<text x="414" y="332" font-size="21" fill="#18363b" font-weight="normal" text-anchor="start">e₂</text>
+<rect x="441" y="303" width="76" height="41" rx="5" fill="#006d77" stroke="none" stroke-width="1.5"/>
+<text x="479" y="332" font-size="23" fill="#ffffff" font-weight="normal" text-anchor="middle">1</text>
+<rect x="524" y="303" width="76" height="41" rx="5" fill="#83c5be" stroke="none" stroke-width="1.5"/>
+<text x="562" y="332" font-size="23" fill="#18363b" font-weight="normal" text-anchor="middle">−1</text>
+<rect x="607" y="303" width="76" height="41" rx="5" fill="#e29578" stroke="none" stroke-width="1.5"/>
+<text x="645" y="332" font-size="23" fill="#18363b" font-weight="normal" text-anchor="middle">0</text>
+<text x="414" y="380" font-size="21" fill="#18363b" font-weight="normal" text-anchor="start">e₃</text>
+<rect x="441" y="351" width="76" height="41" rx="5" fill="#006d77" stroke="none" stroke-width="1.5"/>
+<text x="479" y="380" font-size="23" fill="#ffffff" font-weight="normal" text-anchor="middle">−1</text>
+<rect x="524" y="351" width="76" height="41" rx="5" fill="#83c5be" stroke="none" stroke-width="1.5"/>
+<text x="562" y="380" font-size="23" fill="#18363b" font-weight="normal" text-anchor="middle">1</text>
+<rect x="607" y="351" width="76" height="41" rx="5" fill="#e29578" stroke="none" stroke-width="1.5"/>
+<text x="645" y="380" font-size="23" fill="#18363b" font-weight="normal" text-anchor="middle">0</text>
+<text x="561" y="414" font-size="18" fill="#18363b" font-weight="normal" text-anchor="middle">Shape (4, 3)</text>
+<text x="28" y="473" font-size="20" fill="#18363b" font-weight="bold" text-anchor="start">flatten: read the columns in component order</text>
+<path d="M63 518 h-7 v48 h7 M737 518 h7 v48 h-7" fill="none" stroke="#18363b" stroke-width="2"/>
+<rect x="72" y="520" width="51" height="44" rx="4" fill="#006d77" stroke="none" stroke-width="1.5"/>
+<text x="97.5" y="549" font-size="24" fill="#ffffff" font-weight="normal" text-anchor="middle">−1</text>
+<text x="97.5" y="506" font-size="18" fill="#18363b" font-weight="normal" text-anchor="middle">e₀</text>
+<text x="97.5" y="589" font-size="16" fill="#49676b" font-weight="normal" text-anchor="middle">0</text>
+<rect x="127" y="520" width="51" height="44" rx="4" fill="#006d77" stroke="none" stroke-width="1.5"/>
+<text x="152.5" y="549" font-size="24" fill="#ffffff" font-weight="normal" text-anchor="middle">0</text>
+<text x="152.5" y="506" font-size="18" fill="#18363b" font-weight="normal" text-anchor="middle">e₁</text>
+<text x="152.5" y="589" font-size="16" fill="#49676b" font-weight="normal" text-anchor="middle">1</text>
+<rect x="182" y="520" width="51" height="44" rx="4" fill="#006d77" stroke="none" stroke-width="1.5"/>
+<text x="207.5" y="549" font-size="24" fill="#ffffff" font-weight="normal" text-anchor="middle">1</text>
+<text x="207.5" y="506" font-size="18" fill="#18363b" font-weight="normal" text-anchor="middle">e₂</text>
+<text x="207.5" y="589" font-size="16" fill="#49676b" font-weight="normal" text-anchor="middle">2</text>
+<rect x="237" y="520" width="51" height="44" rx="4" fill="#006d77" stroke="none" stroke-width="1.5"/>
+<text x="262.5" y="549" font-size="24" fill="#ffffff" font-weight="normal" text-anchor="middle">−1</text>
+<text x="262.5" y="506" font-size="18" fill="#18363b" font-weight="normal" text-anchor="middle">e₃</text>
+<text x="262.5" y="589" font-size="16" fill="#49676b" font-weight="normal" text-anchor="middle">3</text>
+<rect x="292" y="520" width="51" height="44" rx="4" fill="#83c5be" stroke="none" stroke-width="1.5"/>
+<text x="317.5" y="549" font-size="24" fill="#18363b" font-weight="normal" text-anchor="middle">0</text>
+<text x="317.5" y="506" font-size="18" fill="#18363b" font-weight="normal" text-anchor="middle">e₀</text>
+<text x="317.5" y="589" font-size="16" fill="#49676b" font-weight="normal" text-anchor="middle">4</text>
+<rect x="347" y="520" width="51" height="44" rx="4" fill="#83c5be" stroke="none" stroke-width="1.5"/>
+<text x="372.5" y="549" font-size="24" fill="#18363b" font-weight="normal" text-anchor="middle">1</text>
+<text x="372.5" y="506" font-size="18" fill="#18363b" font-weight="normal" text-anchor="middle">e₁</text>
+<text x="372.5" y="589" font-size="16" fill="#49676b" font-weight="normal" text-anchor="middle">5</text>
+<rect x="402" y="520" width="51" height="44" rx="4" fill="#83c5be" stroke="none" stroke-width="1.5"/>
+<text x="427.5" y="549" font-size="24" fill="#18363b" font-weight="normal" text-anchor="middle">−1</text>
+<text x="427.5" y="506" font-size="18" fill="#18363b" font-weight="normal" text-anchor="middle">e₂</text>
+<text x="427.5" y="589" font-size="16" fill="#49676b" font-weight="normal" text-anchor="middle">6</text>
+<rect x="457" y="520" width="51" height="44" rx="4" fill="#83c5be" stroke="none" stroke-width="1.5"/>
+<text x="482.5" y="549" font-size="24" fill="#18363b" font-weight="normal" text-anchor="middle">1</text>
+<text x="482.5" y="506" font-size="18" fill="#18363b" font-weight="normal" text-anchor="middle">e₃</text>
+<text x="482.5" y="589" font-size="16" fill="#49676b" font-weight="normal" text-anchor="middle">7</text>
+<rect x="512" y="520" width="51" height="44" rx="4" fill="#e29578" stroke="none" stroke-width="1.5"/>
+<text x="537.5" y="549" font-size="24" fill="#18363b" font-weight="normal" text-anchor="middle">1</text>
+<text x="537.5" y="506" font-size="18" fill="#18363b" font-weight="normal" text-anchor="middle">e₀</text>
+<text x="537.5" y="589" font-size="16" fill="#49676b" font-weight="normal" text-anchor="middle">8</text>
+<rect x="567" y="520" width="51" height="44" rx="4" fill="#e29578" stroke="none" stroke-width="1.5"/>
+<text x="592.5" y="549" font-size="24" fill="#18363b" font-weight="normal" text-anchor="middle">−1</text>
+<text x="592.5" y="506" font-size="18" fill="#18363b" font-weight="normal" text-anchor="middle">e₁</text>
+<text x="592.5" y="589" font-size="16" fill="#49676b" font-weight="normal" text-anchor="middle">9</text>
+<rect x="622" y="520" width="51" height="44" rx="4" fill="#e29578" stroke="none" stroke-width="1.5"/>
+<text x="647.5" y="549" font-size="24" fill="#18363b" font-weight="normal" text-anchor="middle">0</text>
+<text x="647.5" y="506" font-size="18" fill="#18363b" font-weight="normal" text-anchor="middle">e₂</text>
+<text x="647.5" y="589" font-size="16" fill="#49676b" font-weight="normal" text-anchor="middle">10</text>
+<rect x="677" y="520" width="51" height="44" rx="4" fill="#e29578" stroke="none" stroke-width="1.5"/>
+<text x="702.5" y="549" font-size="24" fill="#18363b" font-weight="normal" text-anchor="middle">0</text>
+<text x="702.5" y="506" font-size="18" fill="#18363b" font-weight="normal" text-anchor="middle">e₃</text>
+<text x="702.5" y="589" font-size="16" fill="#49676b" font-weight="normal" text-anchor="middle">11</text>
+<path d="M72 600 v5 H288 v-5" fill="none" stroke="#006d77" stroke-width="1.5"/>
+<text x="180" y="630" font-size="19" fill="#18363b" font-weight="normal" text-anchor="middle">Component 0</text>
+<path d="M292 600 v5 H508 v-5" fill="none" stroke="#006d77" stroke-width="1.5"/>
+<text x="400" y="630" font-size="19" fill="#18363b" font-weight="normal" text-anchor="middle">Component 1</text>
+<path d="M512 600 v5 H728 v-5" fill="none" stroke="#006d77" stroke-width="1.5"/>
+<text x="620" y="630" font-size="19" fill="#18363b" font-weight="normal" text-anchor="middle">Component 2</text>
+<text x="400" y="675" font-size="23" fill="#18363b" font-weight="bold" text-anchor="middle">site(e, c) = 4c + e</text>
+<text x="400" y="716" font-size="22" fill="#18363b" font-weight="normal" text-anchor="middle">e₁ carries (0, 1, −1) at flat sites (1, 5, 9)</text>
+</g></svg>

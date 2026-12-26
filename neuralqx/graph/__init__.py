@@ -12,37 +12,45 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""
-This module contains the implementation of the GraphHandler class for neuralqx
+
+"""Graph construction and graph-family APIs for neuraLQX.
+
+The graph package provides the directed keyed multigraph representation used by
+Hilbert spaces, loop operators, graph-derived sign tables, and model facades.
+The main entry point is :class:`Graph`, which accepts oriented coordinate
+edges, canonicalizes vertices and parallel-edge keys, and precomputes derived
+objects such as shortest loops and the line-graph dual.
+
+The package also exports named graph families used throughout examples and
+prebuilt models, including square grids, ladders, circular ladders, hypercubes,
+hexagonal and triangular lattices, the complete graph K5, and the half-ladder
+graph used by the spherical Bojowald-Swiderski model.
 """
 
+from .abstract_graph import AbstractGraph
+from .circular_ladder import CircularLadderGraph
+from .dodecahedral import DodecahedralGraph
 from .graph import Graph
+from .grid_2d import Grid2D
 from .half_ladder_graph import HalfLadderGraph
+from .hexagonal_lattice import HexagonalLatticeGraph
+from .hypercube import HypercubeGraph
+from .k5_graph import K5Graph
+from .ladder_graph import LadderGraph
 from .single_vertex import SingleVertexGraph
 from .triangular_lattice import TriangularLatticeGraph
-from .hypercube import HypercubeGraph
-from .hexagonal_lattice import HexagonalLatticeGraph
-from .dodecahedral import DodecahedralGraph
-from .circular_ladder import CircularLadderGraph
-from .ladder_graph import LadderGraph
-from .grid_2d import Grid2D
-from .k5_graph import K5Graph
-
-from . import core
 
 __all__ = [
+    "AbstractGraph",
+    "CircularLadderGraph",
+    "DodecahedralGraph",
     "Graph",
+    "Grid2D",
     "HalfLadderGraph",
+    "HexagonalLatticeGraph",
+    "HypercubeGraph",
+    "K5Graph",
+    "LadderGraph",
     "SingleVertexGraph",
     "TriangularLatticeGraph",
-    "HypercubeGraph",
-    "HexagonalLatticeGraph",
-    "DodecahedralGraph",
-    "CircularLadderGraph",
-    "LadderGraph",
-    "Grid2D",
-    "K5Graph",
-    "core",
 ]
-
-# pylint: disable=C0103

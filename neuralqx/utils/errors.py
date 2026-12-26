@@ -12,37 +12,56 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""
-Custom neuraLQX errors implementation
+
+"""Package exception hierarchy and compatibility with Python exception categories.
+
+All exceptions raised deliberately by neuraLQX inherit from neuralqxError.
+The built-in-compatible classes also retain their Python category, arguments,
+and operating-system fields. Third-party failures keep their original type
+unless a package boundary explicitly translates them. StopRun is successful
+callback control flow and is deliberately outside the error hierarchy.
 """
 
+from __future__ import annotations
+
+import sys
 import warnings
 from textwrap import dedent
-from typing import Union
 
-from neuralqx import cfg
-
-
-def _error_anchor_url(error_name: str) -> str:
-    base = cfg.get_static("Errors Directory")
-    return f"{base.rstrip('/')}" + f"#{error_name.lower()}"
+_ERROR_SEPARATOR = "=" * 113
 
 
-def new_error_content(message: str, *, error_name: str | None = None):
-    base = cfg.get_static("Errors Directory")
-    specific = _error_anchor_url(error_name) if error_name else None
+def _documentation_base() -> str:
+    module = sys.modules.get("neuralqx.config")
+    manager = getattr(module, "config", None)
+    if manager is not None:
+        return manager.get_static("Errors Directory")
+    return "https://neuralqx.readthedocs.io/en/latest/guides/errors.html"
 
-    specific_block = "\n\nThis specific error:\n\t" + specific if specific else ""
 
+def new_error_content(message: str, *, error_name: str | None = None) -> str:
+    """Attach documentation links to a struct diagnostic or legacy warning.
+
+    Args:
+        message: Human-readable failure or warning description.
+        error_name: Exception class used to select a documentation anchor.
+
+    Returns:
+        Dedented text with the configured documentation location. A default
+        location is used while configuration itself is being initialized.
+    """
+    base = _documentation_base()
+    specific = f"{base.rstrip('/')}#{error_name.lower()}" if error_name else None
+    specific_block = f"\n\nThis specific error:\n\t{specific}" if specific else ""
     return (
         f"{dedent(message)}"
         f"\n"
-        f"\n================================================================================================================="
+        f"\n{_ERROR_SEPARATOR}"
         f"\n"
         f"You can find a list of all neuraLQX errors and warnings including their "
         f"\ndetailed explanations at:"
         f"\n\t {base}{specific_block}"
-        f"\n================================================================================================================="
+        f"\n{_ERROR_SEPARATOR}"
         f"\n"
     )
 
@@ -55,694 +74,435 @@ warnings.formatwarning = _nqx_formatwarning
 
 
 class neuralqxError(Exception):
-    def __init__(self, msg: str):
-        super().__init__(new_error_content(msg, error_name=self.__class__.__name__))
+    """Base for package failures, preserving ordinary exception argument semantics.
+
+    Catch this class to handle neuraLQX-generated failures. Validation subclasses
+    also inherit from their corresponding built-in exception, so existing
+    ``except ValueError`` and similar handlers continue to work. Formatting is
+    left to the caller except for the legacy struct diagnostics.
+    """
 
 
 class neuralqxWarning(Warning):
-    def __init__(self, msg: str, stack_level: int = 2):
+    """Legacy package warning that emits itself when explicitly constructed.
 
+    Args:
+        msg: Warning text before the documentation footer is added.
+        stack_level: Stack depth passed to warnings.warn.
+    """
+
+    msg: str
+    """Rendered warning text, including its documentation links."""
+
+    def __init__(self, msg: str, stack_level: int = 2):
+        """Format and emit one warning at the requested caller depth."""
         self.msg = new_error_content(msg, error_name=self.__class__.__name__)
         super().__init__(self.msg)
         warnings.warn(self, stacklevel=stack_level)
 
-    def __str__(self):
+    def __str__(self) -> str:
+        """Return the formatted warning text."""
         return self.msg
 
 
-class GraphUnavailableWarning(neuralqxWarning):
-    def __init__(self, stack_level: int = 2):
-        super().__init__(
-            "\n"
-            "Unable to export graph."
-            "\n"
-            "You have set the parameter `plot = False` when creating the graph.",
-            stack_level=stack_level,
-        )
+class NeuralqxValueError(neuralqxError, ValueError):
+    """A package argument has an invalid value."""
 
 
-class DeniedExperimentalModuleImportError(neuralqxError):
+class NeuralqxTypeError(neuralqxError, TypeError):
+    """A package argument has an unsupported type."""
 
-    def __init__(self):
-        super().__init__(
-            "\n"
-            "Attempted to import an experimental module."
-            "\n"
-            "To enable the use of the experimental module, set the environment"
-            " variable `NQX_EXPERIMENTAL` to `1` before importing neuralqx as follows:"
-            "\n"
-            "\n\t>>> import os"
-            "\n\t>>> os.environ['NQX_EXPERIMENTAL'] = '1'"
-            "\n\t>>> import neuralqx as nqx"
-        )
 
+class NeuralqxRuntimeError(neuralqxError, RuntimeError):
+    """An operation cannot complete in the current runtime state."""
 
-class DeniedExperimentalFeatureError(neuralqxError):
 
-    def __init__(self, name: str):
-        super().__init__(
-            "\n"
-            f"The use of the class '{name}' is currently experimental which means "
-            f"that it may produce wrong or unexpected behaviour sometimes and it may"
-            f" change or be removed in future releases.\n\n"
-            "\n"
-            f"To enable the use of `{name}`, set the environment"
-            " variable `NQX_EXPERIMENTAL` to `1` before importing neuralqx as follows:"
-            "\n"
-            "\n\t>>> import os"
-            "\n\t>>> os.environ['NQX_EXPERIMENTAL'] = '1'"
-            "\n\t>>> import neuralqx as nqx"
-        )
+class NeuralqxNotImplementedError(NeuralqxRuntimeError, NotImplementedError):
+    """A requested package operation is not implemented."""
 
 
-class IncorrectMonitoringValueError(neuralqxError):
+class NeuralqxIndexError(neuralqxError, IndexError):
+    """An index lies outside a package-defined range."""
 
-    def __init__(
-        self,
-        name: str,
-        avail: list,
-    ):
-        super().__init__(
-            "\n"
-            f"Attempted to choose the loss metric `{name}` for live monitoring but it "
-            f"does not exist in the list of allowed values to be monitored. Please select one "
-            f"of the following loss metrics to monitor:"
-            f"\n\t{avail}"
-        )
 
+class NeuralqxKeyError(neuralqxError, KeyError):
+    """A requested key is absent from a package mapping or registry."""
 
-class AcceptanceUnavailableError(neuralqxError):
 
-    def __init__(self, name: str):
-        super().__init__(
-            "\n"
-            f"The `{name}` callback cannot be used with a sampler of type `ExactSampler` "
-            f"since this sampler uses exact inference methods to which acceptance "
-            f"does not apply."
-        )
+class NeuralqxAttributeError(neuralqxError, AttributeError):
+    """A package attribute is absent or cannot be assigned."""
 
 
-class IncorrectEdgeFormatError(neuralqxError):
+class NeuralqxArithmeticError(neuralqxError, ArithmeticError):
+    """A numerical invariant failed during a package calculation."""
 
-    def __init__(self):
-        super().__init__(
-            "\n"
-            "You entered the edges in an unrecognised format."
-            "\nFor planar graphs, edges should be in a format of: "
-            "\n\t[[a, b], [c, d], ...]"
-            "\nwhere a, b, c, d, ... are positive integers labeling the vertices."
-            "\n\nFor non-planar graphs, edges should be in a format of:"
-            "\n\t[[(a, b, c), (d, e, f)], [(g, h, i), (j, k, l)], ...]"
-            "\nwhere now, vertices are labeled by triplets of the form (x, y, z), "
-            "where x, y, z, ... are positive integers."
-        )
 
+class NeuralqxOverflowError(NeuralqxArithmeticError, OverflowError):
+    """A numerical result exceeds its package representation."""
 
-class UnspecifiedGaugeFixingError(neuralqxError):
 
-    def __init__(self):
-        super().__init__(
-            "\n"
-            "Attempted creating a gauge invariant Hilbert space without specifying "
-            "a gauge fixing array."
-        )
+class NeuralqxMemoryError(neuralqxError, MemoryError):
+    """A requested allocation exceeds an explicit package guard."""
 
 
-class CyclicGaugeFixingError(neuralqxError):
+class NeuralqxOSError(neuralqxError, OSError):
+    """A package operation failed at a filesystem or transport boundary."""
 
-    def __init__(self):
-        super().__init__(
-            "\n"
-            "You have specified a gauge fixing which contains a cycle and therefore "
-            "does not form a directed acyclic graph (e.g. edge A depends on B, B "
-            "depends on C, and C depends on A)."
-            "\n\nTopological sort cannot be applied. Please try to rewrite your gauge fixing "
-            "such that it contains no cycles (forms a directed acyclic graph)."
-            "\n\nNote: if you set `auto_constraint` to `True` when creating the Hilbert space "
-            "and do not provide a gauge fixing array, we will attempt to generate one for you."
-        )
 
+class NeuralqxFileExistsError(NeuralqxOSError, FileExistsError):
+    """An output already exists and replacement was not requested."""
 
-class IncorrectGaugeFixingArrayError(neuralqxError):
 
-    def __init__(
-        self,
-        reason: str,
-    ):
-        super().__init__(
-            "\n"
-            "You have entered a gauge fixing array which is not correct.\n"
-            f"\nReason: {reason}"
-            f"\n\nThe correct format should be:"
-            "\n[[['(A, B)'], ['(C, D)', '(E, F)', ...]], [['(G, H)'], ['(I, J)', '(K, L)', "
-            "...]], ...]"
-            "\nto produce a constraint that imposes:"
-            "\nstate[a] = state[c] + state[d] + ... and"
-            "\nstate[e] = state[g] + state[h] + ... and"
-            "\n..."
-            "\nwhere 'a' is the dual representation of '(A, B)', ... "
-        )
+class NeuralqxFileNotFoundError(NeuralqxOSError, FileNotFoundError):
+    """An expected package input or artifact is missing."""
 
 
-class InvalidFreeEdgeSelectionError(neuralqxError):
+class NeuralqxIsADirectoryError(NeuralqxOSError, IsADirectoryError):
+    """An operation requiring a file received a directory."""
 
-    def __init__(
-        self,
-        num_edges: int,
-        num_free: int,
-    ):
-        super().__init__(
-            "\n"
-            f"You have chosen {num_edges} edges to be modified but your "
-            f"graph has only {num_free} independent edges not fixed by other edges."
-        )
 
+class NeuralqxPermissionError(NeuralqxOSError, PermissionError):
+    """A package filesystem operation was denied."""
 
-class InvalidEdgeSelectionError(neuralqxError):
 
-    def __init__(
-        self,
-        num_edges: int,
-        size: int,
-    ):
-        super().__init__(
-            "\n"
-            f"You have chosen {num_edges} edges to be modified but your "
-            f"space has only {size} edges."
-        )
-
-
-class CrossProductInHigherDimensionsError(neuralqxError):
-
-    def __init__(self):
-        super().__init__(
-            "\n" "The cross product can only be taken if gauge_dimensions = 3."
-        )
-
-
-class HilbertSpaceGaugeGroupDimensionsMismatchError(neuralqxError):
-
-    def __init__(self):
-        super().__init__(
-            "\n"
-            "The gauge dimensions of your Hilbert space and your gauge group do not match."
-        )
-
-
-class MissingPenaltyFactorError(neuralqxError):
-
-    def __init__(self):
-        super().__init__(
-            "\n"
-            "The Penalty operator you constructed does not have a `factor` attribute in it. "
-            "Please make sure that you add this attribute to your operator as it is needed in "
-            "weighing how much the penalty term contributes to the total cost."
-        )
-
-
-class InvalidChargeError(neuralqxError):
-
-    def __init__(
-        self,
-        charge: int,
-        cutoff: int,
-    ):
-        super().__init__(
-            "\n"
-            f"You have chosen a charge {charge} but the maximal allowed charge in your "
-            f"Hilbert spaec is {cutoff}."
-        )
-
-
-class ExpectationValueError(neuralqxError):
-
-    def __init__(self, func: str):
-        super().__init__("\n" f"Cannot call `{func}()` for an empty list of operators.")
-
-
-class InvalidOperatorsSequenceError(neuralqxError):
-
-    def __init__(self, func: str):
-        super().__init__(
-            "\n"
-            f"To use `{func}()` on more than one operator, the operators must be grouped "
-            f"together in a python list."
-        )
-
-
-class InvalidOperatorsInSequenceError(neuralqxError):
-
-    def __init__(self, func: str):
-        super().__init__(
-            "\n"
-            f"You have specified at least on operator in your list of operators to be of `Squared` "
-            f"type. In that case, all elements in the list specified to `{func}()` must be either "
-            f"`Squared` or `PenaltyCost` operators."
-        )
-
-
-class InvalidCutoffError(neuralqxError):
-
-    def __init__(self, dtype_cutoff: type, dtype_step: type):
-        super().__init__(
-            "\n"
-            "Currently, neuraLQX only supports integer integer valued cutoffs and steps (e.g. your"
-            " set of allowed basis labels should all be integers). You have chosen either a step or"
-            f" a cutoff of type {dtype_cutoff} and a step of type {dtype_step}. "
-            f"Half integer (float) steps or cutoffs are still under "
-            f"development and will be available in a later release."
-        )
-
-
-class InvalidMelsFunctionError(neuralqxError):
-
-    def __init__(self):
-        super().__init__(
-            "\n"
-            "If you wish to use the `FunctionalLocalOperator` class and utilise a function to "
-            "alter the produced matrix elements, this function needs to be in the form of a lambda "
-            "expression. For example, instead of defining "
-            "\n\tmels_func = numpy.sqrt"
-            "\nuse"
-            "\n\tmels_func = lambda x: numpy.sqrt(x)"
-        )
-
-
-class IncompatibleJaxOperatorError(neuralqxError):
-
-    def __init__(self, op_type: str):
-        super().__init__(
-            "\n"
-            f"The operator type `{op_type}` cannot be converted to a Jax friendly local operator."
-        )
-
-
-class DuplicateEdgesError(neuralqxError):
-
-    def __init__(self):
-        super().__init__(
-            "\n"
-            "Currently, neuraLQX does not support multiple edges between two nodes. If you need "
-            "to use this, create 'ghost' vertices for each of the multiple edges between the nodes."
-            "\n"
-            "This is a feature under development and will be available in a future release."
-        )
-
-
-class ExceededDtypeValuesError(neuralqxError):
-
-    def __init__(self, dtype: str):
-        super().__init__(
-            "\n"
-            "You have selected to create a Hilbert space with only positive quantum numbers but "
-            "have chosen a cutoff limit high enough that it exceeded the limits of the dtype of "
-            f"the space (dtype: {dtype}). Please select a lower cutoff."
-        )
-
-
-class OutOfRangeIndexError(neuralqxError):
-
-    def __init__(
-        self,
-        index: int,
-        max_index: int,
-    ):
-        super().__init__(
-            "\n"
-            f"The index `{index}` is out of range for the available mapping. The maximum index "
-            f"available is {max_index}."
-        )
-
-
-class InvalidIndexError(neuralqxError):
-
-    def __init__(self, edge: Union[list, tuple]):
-        super().__init__(
-            "\n"
-            f"The requested edge `{edge}` does not correspond to any index in the mapping."
-        )
-
-
-class NonExistentNonPlanarEdgesError(neuralqxError):
-
-    def __init__(self):
-        super().__init__(
-            "\n"
-            "The current graph is a planar graph and has no representation for its edges in the "
-            "non-planar representation."
-        )
-
-
-class OrientationValenceMismatchError(neuralqxError):
-
-    def __init__(self, valence: int, orientation_len: int):
-        super().__init__(
-            "\n"
-            f"You have requested a vertex of valence {valence} but have specified the orientation "
-            f"for only {orientation_len} edges. Please make sure that the number of orientations "
-            f"match the requested valence."
-        )
-
-
-class NonExistentNonPlanarVerticesError(neuralqxError):
-
-    def __init__(self):
-        super().__init__(
-            "\n"
-            "The current graph is a planar graph and has no representation for its vertices in the "
-            "non-planar representation."
-        )
-
-
-class DistributedRuntimeUnavailableWarning(neuralqxWarning):
-    def __init__(self, stack_level: int = 2):
-        super().__init__(
-            "\n"
-            "Distributed execution was requested but the distributed runtime is not available. "
-            "Falling back to serial mode."
-            "\n"
-            "Please make sure your JAX distributed launch is correctly configured and retry."
-            "\n\n"
-            "\t>>> python your_script.py"
-            "\n\n"
-            "to run in serial mode, or launch with your cluster/distributed runner to enable "
-            "multi-process execution.",
-            stack_level=stack_level,
-        )
-
-
-class DistributedStateImportInSerialModeError(neuralqxError):
-
-    def __init__(self, n_nodes, ranks_per_node):
-        super().__init__(
-            "\n"
-            f"Attempted to load a state saved in distributed mode (Total processes = {n_nodes}, "
-            f"processes per host = {ranks_per_node}) in a serial environment. "
-            f"\n\n"
-            f"This is currently not allowed. Please configure your distributed runtime to match the "
-            f"one the state was exported from and try again."
-        )
-
-
-class DistributedStateImportMismatchError(neuralqxError):
-
-    def __init__(self, mismatch_type: str, saved_data, current_data):
-
-        qualifier = (
-            "Total processes" if mismatch_type == "nodes" else "Processes per host"
-        )
-
-        super().__init__(
-            "\n"
-            f"Attempted to load a state saved with a different distributed configuration."
-            f"\n\n"
-            f"The state was saved with {qualifier} = {saved_data} but the current "
-            f"{qualifier} = {current_data}. "
-            f"This is currently not allowed. Please configure your runtime to match the one the "
-            f"state was exported from and try again."
-        )
-
-
-class NonHermitianInverseCostError(neuralqxError):
-    def __init__(self):
-        super().__init__(
-            "\n"
-            f"The operator provided is not Hermitian. Currently, this wrapper can only"
-            f"\nbe used with Hermitian operators as we use the standard covariance"
-            f"\nmethod to compute its expectation value."
-        )
-
-
-class InvalidSurfaceError(neuralqxError):
-    def __init__(self, s_type):
-        super().__init__(
-            "\n"
-            f"The surface should be a list or tuple of edges. You provided `{s_type}`."
-        )
-
-
-class AreaDifferenceEdgesError(neuralqxError):
-    def __init__(self, num_edges):
-        super().__init__(
-            "\n"
-            f"The area difference operator requires two edges. You provided `{num_edges}`."
-        )
-
-
-class AreaDifferenceSurfacesError(neuralqxError):
-    def __init__(self, num_edges):
-        super().__init__(
-            "\n"
-            f"The area difference operator between two surfaces requires two surfaces. "
-            f"You provided `{num_edges}`."
-        )
-
-
-class IncompatibleNonGIOperatorError(neuralqxError):
-    def __init__(self):
-        super().__init__(
-            "\n"
-            f"The operator you requested requires that you work in non gauge invariant Hilbert "
-            f"\nspaces, but you currently implemented a gauge invariant space."
-        )
-
-
-class AutoConstraintGaugeFixingConflictError(neuralqxError):
-    def __init__(self):
-        super().__init__(
-            "\n"
-            "You have set the parameter `auto_constraint` to `True` but have also provided a "
-            "set of gauge fixings. "
-            "\n"
-            "Please choose only one (e.g. either set `auto_constraint` to `True` to automatically "
-            "generate the gauge fixing or"
-            "\n"
-            "provide the gauge fixing yourself and set `auto_constraint` to `False`)."
-            ""
-        )
-
-
-class IncompatibleNonPlanarGraphModel(neuralqxError):
-    def __init__(self):
-        super().__init__(
-            "\n"
-            "You have provided a non-planar graph for a model which is compatible only with planar "
-            "graphs."
-            "\n"
-            "Please use a planar graph for this model."
-        )
-
-
-class IncompatiblePlanarGraphModel(neuralqxError):
-    def __init__(self):
-        super().__init__(
-            "\n"
-            "You have provided a planar graph for a model which is compatible only with non-planar "
-            "graphs."
-            "\n"
-            "Please use a non-planar graph for this model."
-        )
-
-
-class IncompatibleHilbertSpaceError(neuralqxError):
-    def __init__(self, available, required):
-        super().__init__(
-            "\n"
-            f"The Hilbert space you have provided is of type `{available.__name__}`, "
-            f"\n"
-            f"but this class requires a Hilbert space of type `{required.__name__}`."
-        )
-
-
-class IncompatibleModdedOperatorWarning(neuralqxWarning):
-    def __init__(self, stack_level: int = 2):
-        super().__init__(
-            "\n"
-            "The modded operator is only available with the computational backend.\n"
-            "The constructed LocalOperator does NOT respect modular arithmetic.",
-            stack_level=stack_level,
-        )
-
-
-class RandomEmbeddingForPlanarGraphWarning(neuralqxWarning):
-    def __init__(self, stack_level: int = 2):
-        super().__init__(
-            "\n"
-            "Random embedding is not available for planar graphs."
-            "\n"
-            "The random embedding option has been ignored.",
-            stack_level=stack_level,
-        )
-
-
-class LiveMonitoringUnavailableWarning(neuralqxWarning):
-    def __init__(self, stack_level: int = 2):
-        super().__init__(
-            "\n" "Live monitoring is disabled when conducting distributed simulations.",
-            stack_level=stack_level,
-        )
-
-
-class ComputationalModelConcretizationWarning(neuralqxWarning):
-    def __init__(self, stack_level: int = 2):
-        super().__init__(
-            "\n"
-            "This model only supports computational operators as a backend (or at least the main constraint is only"
-            " implemented as a computational operator)."
-            "\n"
-            "The `computational=False` option has been ignored.",
-            stack_level=stack_level,
-        )
-
-
-class SuboptimalOperatorForGPUWarning(neuralqxWarning):
-    def __init__(self, stack_level: int = 2):
-        super().__init__(
-            "\n"
-            "The operator you created is a subclass of ComputationalOperator. When using GPUs, this type is "
-            "suboptimal. We recommend using the ComputationalJaxOperator type instead."
-            "\n"
-            "If this is an operator available in neuraLQX, you can find the JAX variant in the "
-            "`neuralqx.operators.computational` module. If this is a custom operator, consider "
-            "implementing the JAX variant for GPU use.",
-            stack_level=stack_level,
-        )
-
-
-class SymbolicOperatorDefinitionError(neuralqxError):
-    """
-    Raised when a symbolic operator is constructed with invalid DSL declarations.
-
-    Typical causes include empty term lists, unsupported iterator kinds,
-    unresolvable symbol references, or invalid amplitude/predicate expressions.
-    """
-
-
-class SymbolicOperatorExecutionError(neuralqxError):
-    """
-    Raised when a symbolic operator is called before it has been compiled.
-
-    Symbolic operators cannot execute until lowered through
-    ``SymbolicCompiler.compile()``; calling ``get_conn_padded`` on an
-    uncompiled symbolic operator raises this error.
-    """
-
-
-class SymbolicOperatorIRValidationError(neuralqxError):
-    """
-    Raised when symbolic operator IR fails structural or semantic validation.
-
-    Typical causes include unbound site-label references, invalid update-op
-    parameters, or globally-iterated terms that reference site DOFs.
-    """
-
-
-class SymbolicCompilerError(neuralqxError):
-    """
-    Raised when the symbolic compiler pipeline encounters an unrecoverable error.
-
-    This is the top-level error for compilation failures including pass errors,
-    lowering failures, and cache-layer errors.  Inspect the message for the
-    specific failure stage and cause.
-    """
+class NeuralqxTimeoutError(NeuralqxOSError, TimeoutError):
+    """A package operation exceeded its configured deadline."""
 
 
 class StructError(neuralqxError):
-    """
-    Base exception for the struct and pytree subsystem.
+    """Base for struct and pytree failures, retaining their documentation footer."""
 
-    This is the root error type for public APIs in ``neuralqx.utils.struct``,
-    including class processing, runtime validation, and serialization workflows.
-    """
+    def __init__(self, msg: str):
+        """Format a struct diagnostic with its error documentation anchor.
+
+        Args:
+            msg: Plain diagnostic text.
+        """
+        super().__init__(new_error_content(msg, error_name=self.__class__.__name__))
 
 
-class FrozenStructError(StructError, AttributeError):
-    """
-    Raised when mutation is attempted on a frozen Struct instance.
-
-    Struct instances are immutable after initialisation. Direct attribute writes
-    and deletions are rejected to preserve deterministic pytree and cache
-    semantics. Use ``obj.replace(...)`` to derive updated instances.
-    """
+class FrozenStructError(StructError, NeuralqxAttributeError):
+    """Mutation was attempted on a frozen Struct instance."""
 
 
 class SerializationError(StructError):
-    """
-    Raised when struct or registered-pytree I/O operations fail.
-
-    Typical causes include:
-        - unsupported value types without registered adapters,
-        - malformed or version-incompatible payloads,
-        - array manifest mismatches (missing arrays, dtype/shape drift),
-        - class/adaptor resolution failures during reconstruction.
-    """
+    """Struct or registered-pytree input or output failed."""
 
 
-class ValidationError(StructError, TypeError):
-    """
-    Raised when declarations or runtime values violate struct constraints.
+class ValidationError(StructError, NeuralqxTypeError):
+    """A struct declaration or runtime value is invalid."""
 
-    Typical causes include:
-        - invalid field declaration combinations,
-        - non-hashable/static-array violations for static fields,
-        - validator failures on field assignment/finalisation.
+
+class ConfigError(NeuralqxRuntimeError):
+    """Base class for all neuraLQX configuration errors."""
+
+
+class UnknownOptionError(ConfigError):
+    """Raised when accessing or mutating an unknown configuration option."""
+
+
+class ConfigValidationError(ConfigError):
+    """Raised when a configuration value fails parsing or validation."""
+
+
+class ProfileError(NeuralqxRuntimeError):
+    """A requested capture, collection, or export could not be completed."""
+
+
+class ProfileStateError(ProfileError):
+    """An operation conflicts with the lifetime of a profiling session."""
+
+
+class ProfileTimeoutError(ProfileError, NeuralqxTimeoutError):
+    """A profiling peer did not respond before the configured deadline."""
+
+
+class DependencyViolation(NeuralqxRuntimeError):
     """
+    Raised when a dependency violates an enforced compatibility policy.
+    """
+
+    pass
+
+
+class SU2HilbertError(NeuralqxValueError):
+    """Base class for SU(2) Hilbert space construction and state errors.
+
+    All SU(2)-specific public exceptions inherit from this type so callers can
+    catch configuration, layout, recoupling, and exact-enumeration failures
+    without also catching unrelated :class:`ValueError` instances from lower
+    level numerical code. The class is intentionally broad and carries no
+    additional fields.
+    """
+
+
+class InvalidSU2CutoffError(SU2HilbertError):
+    """Invalid maximum doubled-spin cutoff for an SU(2) Hilbert space.
+
+    SU(2) labels are represented as non-negative doubled spins. The cutoff must
+    therefore be an integer ``two_j_max >= 0``. This error is raised for missing
+    cutoffs, booleans, non-integer values, negative values, or conflicting
+    ``two_j_max`` and compatibility ``cutoff`` arguments.
+    """
+
+    def __init__(self, value: object) -> None:
+        """Initializes the cutoff error message.
+
+        Args:
+            value: Invalid cutoff value supplied by the caller.
+
+        The resulting message explains the non-negative integer requirement for
+        doubled-spin cutoffs and echoes the offending value.
+        """
+        super().__init__(
+            f"SU(2) Hilbert spaces require an integer two_j_max >= 0. Received {value!r}."
+        )
+
+
+class SU2UnconstrainedNotImplementedError(SU2HilbertError):
+    """The spin network constructor cannot select the magnetic-index basis.
+
+    The SU2Hilbert alias intentionally represents the gauge invariant
+    spin network basis. The unconstrained magnetic-index link basis has
+    different state variables, validation rules, sampling behavior, and
+    proposal kernels, so construction fails explicitly instead of silently
+    producing the wrong representation. This avoids exposing misleading state
+    layout or proposal semantics.
+    """
+
+    def __init__(self) -> None:
+        """Initializes the unsupported-basis error message.
+
+        The constructor takes no arguments because the error always describes
+        the separate unconstrained SU(2) representation and points callers
+        to its explicit constructor.
+        """
+        super().__init__(
+            "The new SU(2) implementation represents the gauge invariant "
+            "spin network basis. The unconstrained magnetic-index link basis "
+            "is a different Hilbert space. Use SU2PeterWeylHilbert explicitly."
+        )
+
+
+class UnsupportedRecouplingSchemeError(SU2HilbertError):
+    """Requested SU(2) vertex recoupling scheme is unavailable.
+
+    spin network vertices currently use the ``"left_comb"`` recoupling scheme.
+    This error is raised when a caller asks for another scheme so the boundary
+    of the implemented API is clear at construction time and downstream layout
+    assumptions stay explicit for every SU(2) Hilbert space method.
+    """
+
+    def __init__(self, recoupling: object) -> None:
+        """Initializes the recoupling-scheme error message.
+
+        Args:
+            recoupling: Unsupported recoupling scheme requested by the caller.
+
+        The resulting message names the currently supported scheme and echoes
+        the requested value for configuration diagnostics.
+        """
+        super().__init__(
+            f"SU(2) currently supports recoupling='left_comb' only. Received {recoupling!r}."
+        )
+
+
+class InvalidSU2StateLayoutError(SU2HilbertError):
+    """Flat SU(2) spin network state has the wrong trailing shape.
+
+    SU(2) helpers expect the final axis of each state array to match the
+    spin network layout size: edge doubled-spin labels followed by vertex
+    channel labels. This error reports arrays whose trailing shape cannot be
+    interpreted as such a flat state.
+    """
+
+    def __init__(self, expected_size: int, got: object) -> None:
+        """Initializes the state-layout error message.
+
+        Args:
+            expected_size: Required trailing state-axis length.
+            got: Observed trailing shape or shape-like object.
+
+        The resulting message is intended for user-facing validation failures
+        where a flat state cannot be interpreted by the SU(2) layout.
+        """
+        super().__init__(
+            "Invalid SU(2) spin network state shape: expected final axis "
+            f"of length {expected_size}, got {got!r}."
+        )
+
+
+class SU2ChannelConstructionFailureError(SU2HilbertError):
+    """Admissible recoupling channels cannot be built for fixed edge labels.
+
+    Some proposed edge-spin sectors cannot satisfy the local SU(2)
+    admissibility rules at a vertex. This error is raised by helpers that are
+    asked to produce a completed physical state and cannot find compatible
+    recoupling channels for the supplied edge labels.
+    """
+
+    def __init__(self, vertex: object, edge_spins: object) -> None:
+        """Initializes the channel-construction error message.
+
+        Args:
+            vertex: Vertex identifier associated with the failure.
+            edge_spins: Edge doubled-spin labels that could not be completed.
+
+        The resulting message preserves the local edge sector so callers can
+        report or debug the inadmissible spin configuration.
+        """
+        super().__init__(
+            "Could not construct SU(2)-admissible recoupling channels at "
+            f"vertex {vertex!r} for incident doubled-spins {edge_spins!r}."
+        )
+
+
+class SU2ExactEnumerationTooLargeError(SU2HilbertError):
+    """Exact SU(2) basis enumeration exceeded an explicit guard.
+
+    Exact enumeration is intended for small validation systems, deterministic
+    tests, and cases where ranking or unranking is required. The guard prevents
+    accidental materialization of very large spin network bases that would be
+    expensive in memory and time. Increase the explicit limit only when the
+    basis size is known to be acceptable.
+    """
+
+    def __init__(self, max_states: int) -> None:
+        """Initializes the exact-enumeration guard error message.
+
+        Args:
+            max_states: Explicit enumeration limit that was exceeded.
+
+        The resulting message explains that exact enumeration is intentionally
+        guarded and reports the active limit.
+        """
+        super().__init__(
+            "Exact SU(2) enumeration is restricted to small validation "
+            f"systems. The valid basis exceeded max_states={max_states}."
+        )
+
+
+class U1GaugeFixingError(NeuralqxValueError):
+    """Base error for malformed U(1) gauge-fixing input.
+
+    This exception covers invalid edge references, duplicate or inconsistent
+    relation data, and topology metadata that cannot define a constructive
+    gauge-fixing slice. It subclasses :class:`ValueError` because these
+    failures indicate invalid user configuration rather than numerical
+    execution failure. Catch this base class when all U(1) gauge-fixing
+    configuration problems should be handled in the same way.
+    """
+
+
+class U1CyclicGaugeFixingError(U1GaugeFixingError):
+    """Gauge-fixing relations cannot be ordered constructively.
+
+    A constructive U(1) gauge fixing requires every slave edge to be
+    reconstructible from free edges or from earlier slave edges. This exception
+    is raised when the dependency graph contains a cycle, meaning no
+    topological reconstruction order exists. The caller must change at least
+    one relation to break the cycle.
+    """
+
+
+class CheckpointError(SerializationError):
+    """An incomplete, incompatible, or malformed .nqx checkpoint was encountered."""
+
+    message: str
+    """Plain diagnostic text suitable for checkpoint metadata or collective errors."""
+
+    def __init__(self, message: str):
+        """Keep the plain reason alongside the standard package error formatting.
+
+        Args:
+            message: Diagnostic text suitable for collective error propagation.
+        """
+        self.message = message
+        super().__init__(message)
+
+
+class ReconstructionError(CheckpointError):
+    """A saved component needs an explicitly supplied template or registered codec."""
+
+
+class UnavailableOperatorError(NeuralqxNotImplementedError):
+    """An intentionally absent model operation, distinct from a failed construction.
+
+    The total constraint may omit an absent Euclidean or Lorentzian component.
+    It must still propagate errors raised inside an implemented component,
+    including ordinary NotImplementedError exceptions from an unavailable
+    backend. This exception identifies only the model's declared absence.
+    """
+
+    name: str
+    """Property whose default implementation is unavailable."""
+
+    def __init__(self, model: str, name: str, detail: str = "") -> None:
+        """Record the absent operation and name the concrete requesting model."""
+        self.name = name
+        message = f"{model} does not implement a default for {name}."
+        super().__init__(f"{message} {detail}" if detail else message)
+
+
+class StopRun(Exception):
+    """Successful callback termination, deliberately outside neuralqxError."""
+
+
+class HolomorphicUndeclaredWarning(neuralqxWarning, UserWarning):
+    """Warning emitted when complex holomorphicity must be declared explicitly."""
+
+    def __init__(self, message: str):
+        """Store text for a single explicit warnings.warn call."""
+        Warning.__init__(self, message)
+
+    def __str__(self) -> str:
+        """Return the text supplied by the differentiation-mode resolver."""
+        return Warning.__str__(self)
 
 
 __all__ = [
+    "CheckpointError",
+    "ConfigError",
+    "ConfigValidationError",
+    "DependencyViolation",
+    "FrozenStructError",
+    "HolomorphicUndeclaredWarning",
+    "InvalidSU2CutoffError",
+    "InvalidSU2StateLayoutError",
+    "NeuralqxArithmeticError",
+    "NeuralqxAttributeError",
+    "NeuralqxFileExistsError",
+    "NeuralqxFileNotFoundError",
+    "NeuralqxIndexError",
+    "NeuralqxIsADirectoryError",
+    "NeuralqxKeyError",
+    "NeuralqxMemoryError",
+    "NeuralqxNotImplementedError",
+    "NeuralqxOSError",
+    "NeuralqxOverflowError",
+    "NeuralqxPermissionError",
+    "NeuralqxRuntimeError",
+    "NeuralqxTimeoutError",
+    "NeuralqxTypeError",
+    "NeuralqxValueError",
+    "ProfileError",
+    "ProfileStateError",
+    "ProfileTimeoutError",
+    "ReconstructionError",
+    "SU2ChannelConstructionFailureError",
+    "SU2ExactEnumerationTooLargeError",
+    "SU2HilbertError",
+    "SU2UnconstrainedNotImplementedError",
+    "SerializationError",
+    "StopRun",
+    "StructError",
+    "U1CyclicGaugeFixingError",
+    "U1GaugeFixingError",
+    "UnavailableOperatorError",
+    "UnknownOptionError",
+    "UnsupportedRecouplingSchemeError",
+    "ValidationError",
     "neuralqxError",
     "neuralqxWarning",
-    "GraphUnavailableWarning",
-    "DeniedExperimentalFeatureError",
-    "DeniedExperimentalModuleImportError",
-    "IncompatibleNonGIOperatorError",
-    "InvalidSurfaceError",
-    "InvalidIndexError",
-    "InvalidChargeError",
-    "InvalidCutoffError",
-    "InvalidMelsFunctionError",
-    "IncompatibleJaxOperatorError",
-    "InvalidOperatorsSequenceError",
-    "InvalidOperatorsInSequenceError",
-    "InvalidEdgeSelectionError",
-    "InvalidFreeEdgeSelectionError",
-    "IncorrectEdgeFormatError",
-    "IncorrectMonitoringValueError",
-    "IncorrectGaugeFixingArrayError",
-    "NonHermitianInverseCostError",
-    "AutoConstraintGaugeFixingConflictError",
-    "DistributedStateImportMismatchError",
-    "OutOfRangeIndexError",
-    "CrossProductInHigherDimensionsError",
-    "DistributedStateImportInSerialModeError",
-    "DistributedRuntimeUnavailableWarning",
-    "AreaDifferenceEdgesError",
-    "DuplicateEdgesError",
-    "OrientationValenceMismatchError",
-    "AreaDifferenceSurfacesError",
-    "ExpectationValueError",
-    "MissingPenaltyFactorError",
-    "NonExistentNonPlanarEdgesError",
-    "NonExistentNonPlanarVerticesError",
-    "ExceededDtypeValuesError",
-    "CyclicGaugeFixingError",
-    "AcceptanceUnavailableError",
-    "UnspecifiedGaugeFixingError",
-    "HilbertSpaceGaugeGroupDimensionsMismatchError",
-    "IncompatibleNonPlanarGraphModel",
-    "IncompatiblePlanarGraphModel",
-    "IncompatibleHilbertSpaceError",
-    "IncompatibleModdedOperatorWarning",
-    "RandomEmbeddingForPlanarGraphWarning",
-    "LiveMonitoringUnavailableWarning",
-    "ComputationalModelConcretizationWarning",
-    "SuboptimalOperatorForGPUWarning",
-    "StructError",
-    "FrozenStructError",
-    "SerializationError",
-    "ValidationError",
-    "SymbolicOperatorDefinitionError",
-    "SymbolicOperatorExecutionError",
-    "SymbolicOperatorIRValidationError",
-    "SymbolicCompilerError",
+    "new_error_content",
 ]

@@ -12,100 +12,143 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from typing import Optional
 
+"""Single central vertex graph family.
+
+This module exposes :class:`SingleVertexGraph`, a star graph centered at the
+origin with a configurable valence and per-edge orientation. It is a compact
+graph family for local vertex experiments and operator sanity checks.
+"""
+
+from __future__ import annotations
+
+from neuralqx.utils.errors import NeuralqxValueError
+
+from ._families import circular_vertices
+from ._families import graph_repr
+from ._families import maybe_relabel_nonplanar
+from ._families import require_int
+from ._families import vertex
 from .graph import Graph
-from .core.utils.build import relabel_edges_to_nonplanar
-from .core.utils.checks import validate_and_insert_keys
-from ..utils.errors import OrientationValenceMismatchError
 
 
 class SingleVertexGraph(Graph):
-    r"""
-    Star graph with one central vertex and prescribed edge orientations.
+    """A star graph with one central vertex and prescribed orientations.
 
-    This graph has a distinguished central vertex labelled ``0`` and ``valence`` external vertices
-    labelled ``1,2,\dots,valence``. For each external vertex :math:`i`, there is exactly one edge
-    connecting :math:`0` and :math:`i`. The orientation of each edge is controlled by an integer
-    direction :math:`d_i\in\{+1,-1\}`:
+    The central vertex is placed at the origin. Leaf vertices are distributed
+    around a unit circle, and each incident edge is oriented according to the
+    supplied orientation sequence. A value of ``1`` directs the edge away from
+    the center, while ``-1`` directs it toward the center.
 
-    - :math:`d_i=+1` gives an edge :math:`0\to i`,
-    - :math:`d_i=-1` gives an edge :math:`i\to 0`.
+    Args:
+        valence: Number of incident edges at the central vertex.
+        orientation: Optional orientation sequence with one entry per edge.
+            Each entry must be ``1`` or ``-1``.
+        plot: Whether to display the graph immediately after construction.
+        non_planar: Whether to relabel coordinates for non-planar sign
+            conventions.
+        random_embedding: Whether to randomize non-planar coordinates.
+        random_embedding_mean: Mean of the Gaussian random embedding.
+        random_embedding_std: Standard deviation of the Gaussian random
+            embedding.
+        random_embedding_seed: Seed for deterministic random embedding.
 
-    If ``orientation`` is not provided, all edges are oriented outwards (all :math:`d_i=+1`).
-
-    If ``non_planar=True``, vertices are relabelled to fixed-length 3-tuples and may be given a
-    random spatial embedding.
-
-    :param valence: Number of edges incident at the central vertex.
-    :param orientation: Optional list of length ``valence`` with entries in ``{+1, -1}``.
-    :param plot: If True, produce a visualisation via the base graph machinery.
-    :param non_planar: If True, relabel vertices to 3-tuples to trigger the non-planar pipeline.
-    :param random_embedding: If True, assign a random 3D embedding to vertices (non-planar only).
-    :param random_embedding_mean: Mean of the Gaussian used for the random embedding.
-    :param random_embedding_std: Standard deviation of the Gaussian used for the random embedding.
-    :param random_embedding_seed: Seed controlling the random embedding.
-    :raises OrientationValenceMismatchError: If ``orientation`` is provided with the wrong length.
+    Attributes:
+        _vertex_valence: Valence of the central vertex.
+        _orientation: Direction convention for each incident edge.
     """
+
+    _vertex_valence: int
+    """Valence of the central vertex."""
+
+    _orientation: tuple[int, ...]
+    """Direction convention for each incident edge."""
 
     def __init__(
         self,
         valence: int,
-        orientation: Optional[list] = None,
+        orientation: list[int] | tuple[int, ...] | None = None,
         *,
         plot: bool = False,
         non_planar: bool = False,
         random_embedding: bool = False,
         random_embedding_mean: float = 0.0,
         random_embedding_std: float = 5.0,
-        random_embedding_seed: int = 123,
-    ):
+        random_embedding_seed: int | str | bytes | None = 123,
+    ) -> None:
+        """Initializes the single-vertex star graph.
 
+        Args:
+            valence: Number of incident edges at the central vertex.
+            orientation: Optional orientation sequence with one entry per edge.
+                Each entry must be ``1`` or ``-1``.
+            plot: Whether to display the graph immediately after construction.
+            non_planar: Whether to use deterministic non-planar relabelling.
+            random_embedding: Whether to randomize non-planar coordinates.
+            random_embedding_mean: Mean of the Gaussian random embedding.
+            random_embedding_std: Standard deviation of the Gaussian random
+                embedding.
+            random_embedding_seed: Seed for deterministic random embedding.
+
+        Raises:
+            ValueError: If ``orientation`` has the wrong length or contains
+                values other than ``1`` and ``-1``.
+        """
+        require_int("valence", valence, minimum=1)
         if orientation is None:
-            orientation = [1 for _ in range(valence + 1)]
+            orientation_tuple = tuple(1 for _ in range(valence))
         else:
-            if len(orientation) != valence:
-                raise OrientationValenceMismatchError(valence, len(orientation))
+            orientation_tuple = tuple(orientation)
+        if len(orientation_tuple) != valence:
+            raise NeuralqxValueError(
+                f"orientation must have length {valence}, got {len(orientation_tuple)}."
+            )
+        if any(item not in (-1, 1) for item in orientation_tuple):
+            raise NeuralqxValueError("orientation entries must be either +1 or -1.")
 
-            orientation = [1] + orientation
-
-        edges = [[0, i][::direction] for i, direction in enumerate(orientation)]
-
-        edges.pop(edges.index([0, 0]))
+        center = vertex(0.0, 0.0)
+        leaves = circular_vertices(valence, radius=1.0)
+        edges = [
+            (center, leaf) if direction == 1 else (leaf, center)
+            for leaf, direction in zip(leaves, orientation_tuple)
+        ]
 
         self._vertex_valence = valence
-        self._orientation = orientation
-
-        if non_planar:
-            edges = validate_and_insert_keys(edges)
-            edges, _ = relabel_edges_to_nonplanar(edges)
+        self._orientation = orientation_tuple
 
         super().__init__(
-            edges,
-            plot,
+            maybe_relabel_nonplanar(edges, non_planar=non_planar),
+            is_planar=not non_planar,
             random_embedding=random_embedding,
             random_embedding_mean=random_embedding_mean,
             random_embedding_std=random_embedding_std,
             random_embedding_seed=random_embedding_seed,
+            plot=plot,
         )
 
     @property
-    def orientation(self):
+    def orientation(self) -> tuple[int, ...]:
+        """Orientation convention for each incident edge.
+
+        A value of ``1`` means the matching edge starts at the central vertex.
+        A value of ``-1`` means the matching edge ends at the central vertex.
+        """
         return self._orientation
 
     @property
-    def vertex_valence(
-        self,
-    ) -> int:
+    def vertex_valence(self) -> int:
+        """Valence of the central vertex."""
         return self._vertex_valence
 
-    def __repr__(self):
-        return (
-            f"{type(self).__name__}("
-            f"n_edges={self.n_edges}, "
-            f"n_vertices={self.n_vertices}, "
-            f"is_planar={self.is_planar}, "
-            f"vertex_valence={self.vertex_valence}, "
-            f"orientation={self.orientation}"
-            f")"
+    def __repr__(self) -> str:
+        """Returns a compact representation including valence and orientation."""
+        return graph_repr(
+            self,
+            vertex_valence=self.vertex_valence,
+            orientation=self.orientation,
         )
+
+
+__all__ = [
+    "SingleVertexGraph",
+]

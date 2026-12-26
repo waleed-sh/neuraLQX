@@ -12,11 +12,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-
-"""
-String-like version wrapper.
-"""
-
 from __future__ import annotations
 
 from .coercion import VersionInput

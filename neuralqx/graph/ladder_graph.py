@@ -12,45 +12,50 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import networkx as nx
 
-from .core.utils.build import relabel_edges_to_nonplanar
-from .core.utils.build import relabel_nx_edges
-from .core.utils.checks import validate_and_insert_keys
+"""Open ladder graph family.
+
+The module defines :class:`LadderGraph`, a two-rail graph with a finite number
+of rungs. It is useful as a small planar lattice with both longitudinal and
+transverse connectivity while remaining simpler than a full two-dimensional
+grid.
+"""
+
+from __future__ import annotations
+
+from ._families import FamilyEdge
+from ._families import graph_repr
+from ._families import maybe_relabel_nonplanar
+from ._families import require_int
+from ._families import vertex
 from .graph import Graph
 
 
 class LadderGraph(Graph):
-    r"""
-    Ladder graph :math:`P_N \,\square\, K_2`.
+    """An open two-rail ladder graph with ``N`` rungs.
 
-    This graph consists of two path graphs of length :math:`N-1` ("rails") with :math:`N` rungs
-    connecting corresponding vertices. A convenient description is
+    The graph has two parallel chains of length ``N``. Consecutive vertices on
+    each rail are connected, and each pair of corresponding rail vertices is
+    connected by a rung. The default embedding is planar with the two rails at
+    ``y = 0`` and ``y = 1``.
 
-    .. math::
+    Args:
+        N: Number of rungs and vertices per rail. Must be at least two.
+        plot: Whether to display the graph immediately after construction.
+        non_planar: Whether to relabel coordinates for non-planar sign
+            conventions.
+        random_embedding: Whether to randomize non-planar coordinates.
+        random_embedding_mean: Mean of the Gaussian random embedding.
+        random_embedding_std: Standard deviation of the Gaussian random
+            embedding.
+        random_embedding_seed: Seed for deterministic random embedding.
 
-        V = \{0,1,\dots,N-1\}\times\{0,1\},
-
-    with edges :math:`(i,a)\sim(i+1,a)` for :math:`i=0,\dots,N-2` and rungs :math:`(i,0)\sim(i,1)`.
-
-    Basic counts (for :math:`N\ge 2`):
-
-    .. math::
-
-        |V| = 2N,\qquad |E| = (2N-2) + N = 3N - 2.
-
-    The underlying NetworkX graph is relabelled to consecutive integer vertex labels before being
-    passed to :class:`~neuralqx.graph.graph.Graph`. If ``non_planar=True``, vertices are relabelled
-    to fixed-length 3-tuples and may be given a random spatial embedding.
-
-    :param N: Ladder length (number of rungs).
-    :param plot: If True, produce a visualisation via the base graph machinery.
-    :param non_planar: If True, relabel vertices to 3-tuples to trigger the non-planar pipeline.
-    :param random_embedding: If True, assign a random 3D embedding to vertices (non-planar only).
-    :param random_embedding_mean: Mean of the Gaussian used for the random embedding.
-    :param random_embedding_std: Standard deviation of the Gaussian used for the random embedding.
-    :param random_embedding_seed: Seed controlling the random embedding.
+    Attributes:
+        _ladder_length: Number of rungs and vertices on each rail.
     """
+
+    _ladder_length: int
+    """Number of rungs and vertices on each rail."""
 
     def __init__(
         self,
@@ -61,42 +66,64 @@ class LadderGraph(Graph):
         random_embedding: bool = False,
         random_embedding_mean: float = 0.0,
         random_embedding_std: float = 5.0,
-        random_embedding_seed: int = 123,
-    ):
+        random_embedding_seed: int | str | bytes | None = 123,
+    ) -> None:
+        """Initializes the open ladder graph.
 
-        # create a temporary networkx ladder graph
-        _tmp_nx = nx.generators.ladder_graph(N)
-
-        # relabel all edges
-        edges = relabel_nx_edges(_tmp_nx)
-
-        # if non-planar, relabel to out (x, y, z) labeling
-        if non_planar:
-            edges = validate_and_insert_keys(edges)
-            edges, _ = relabel_edges_to_nonplanar(edges)
+        Args:
+            N: Number of rungs and vertices per rail. Must be at least two.
+            plot: Whether to display the graph immediately after construction.
+            non_planar: Whether to use deterministic non-planar relabelling.
+            random_embedding: Whether to randomize non-planar coordinates.
+            random_embedding_mean: Mean of the Gaussian random embedding.
+            random_embedding_std: Standard deviation of the Gaussian random
+                embedding.
+            random_embedding_seed: Seed for deterministic random embedding.
+        """
+        require_int("N", N, minimum=2)
 
         self._ladder_length = N
 
         super().__init__(
-            edges,
-            plot,
+            maybe_relabel_nonplanar(_ladder_edges(N), non_planar=non_planar),
+            is_planar=not non_planar,
             random_embedding=random_embedding,
             random_embedding_mean=random_embedding_mean,
             random_embedding_std=random_embedding_std,
             random_embedding_seed=random_embedding_seed,
+            plot=plot,
         )
 
     @property
-    def ladder_length(self):
+    def ladder_length(self) -> int:
+        """Number of rungs and vertices on each rail."""
         return self._ladder_length
 
-    def __repr__(self):
-        return (
-            f"{type(self).__name__}("
-            f"n_edges={self.n_edges}, "
-            f"n_vertices={self.n_vertices}, "
-            f"n_minimal_loops={self.n_minimal_loops}, "
-            f"is_planar={self.is_planar}, "
-            f"ladder_length={self.ladder_length}"
-            f")"
-        )
+    def __repr__(self) -> str:
+        """Returns a compact representation including the ladder length."""
+        return graph_repr(self, ladder_length=self.ladder_length)
+
+
+def _ladder_edges(length: int) -> list[FamilyEdge]:
+    """Builds rail and rung edges for an open ladder.
+
+    Args:
+        length: Number of vertices per rail.
+
+    Returns:
+        Coordinate edges for both rails followed by rung edges.
+    """
+    bottom = [vertex(index, 0.0) for index in range(length)]
+    top = [vertex(index, 1.0) for index in range(length)]
+    edges: list[FamilyEdge] = []
+    for index in range(length - 1):
+        edges.append((bottom[index], bottom[index + 1]))
+        edges.append((top[index], top[index + 1]))
+    for index in range(length):
+        edges.append((bottom[index], top[index]))
+    return edges
+
+
+__all__ = [
+    "LadderGraph",
+]

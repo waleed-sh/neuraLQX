@@ -12,8 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from .spherical_bojowald_swiderski_interface import LqxBojowaldSwiderski
 
-__all__ = [
-    "LqxBojowaldSwiderski",
-]
+"""Spherical model facades."""
+
+from .bojowald_swiderski import LqxSphericalBojowaldSwiderski
+from .bojowald_swiderski import LqxSphericalBoSw
+
+__all__ = ["LqxSphericalBoSw", "LqxSphericalBojowaldSwiderski"]

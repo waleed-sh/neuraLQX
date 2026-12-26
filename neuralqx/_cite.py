@@ -14,8 +14,9 @@
 
 from __future__ import annotations
 
-from typing import FrozenSet
-from typing import Dict
+from typing import ClassVar
+
+from neuralqx.utils.errors import NeuralqxAttributeError
 
 
 class _Citation:
@@ -25,26 +26,20 @@ class _Citation:
     Attribute chaining accumulates citations:
         neuralqx.cite
         neuralqx.cite.netket
-        neuralqx.cite.netket.mpi
-        neuralqx.cite.netket.mpi.jax.flax
+        neuralqx.cite.netket.jax
+        neuralqx.cite.netket.jax.flax
         (or any combination of the above)
     """
 
-    __slots__ = (
-        "netket",
-        "mpi",
-        "jax",
-        "flax",
-        "_keys",
-    )
+    __slots__ = ("_keys",)
 
-    _ENTRIES: Dict[str, str] = {
+    _ENTRIES: ClassVar[dict[str, str]] = {
         "neuralqx": r"""
 @software{neuralqx2026github,
   author = {Sherif, Waleed},
-  title = {{neuraLQX}: a high-performance simulations toolkit for loop quantum gravity},
+  title = {{neuraLQX}: a high-performance simulations toolkit for variational loop quantum gravity},
   url = {http://github.com/waleed-sh/neuraLQX},
-  version = {1.1.2},
+  version = {2.0.0},
   year = {2026},
 }
 """.strip(),
@@ -70,18 +65,6 @@ class _Citation:
     doi={10.21468/SciPostPhysCodeb.7}
 }
 """.strip(),
-        "mpi": r"""
-@article{mpi4jax:2021,
-    title={mpi4jax: Zero-copy MPI communication of JAX arrays},
-    author={Häfner, Dion and Vicentini, Filippo},
-    journal={Journal of Open Source Software},
-    volume={6},
-    number={65},
-    pages={3419},
-    year={2021},
-    doi={10.21105/joss.03419}
-}
-""".strip(),
         "jax": r"""
 @misc{jax2018github,
   title = {{{JAX}}: Composable Transformations of {{Python}}+{{NumPy}} Programs},
@@ -98,25 +81,28 @@ class _Citation:
 """.strip(),
     }
 
-    _GROUPS: Dict[str, FrozenSet[str]] = {
+    _GROUPS: ClassVar[dict[str, frozenset[str]]] = {
         "netket": frozenset({"netket2", "netket3"}),
-        "mpi": frozenset({"mpi"}),
         "jax": frozenset({"jax"}),
         "flax": frozenset({"flax"}),
-        "all": frozenset({"neuralqx", "netket2", "netket3", "mpi", "jax", "flax"}),
+        "all": frozenset(_ENTRIES),
     }
 
-    def __init__(self, keys: FrozenSet[str] | None = None):
+    def __init__(self, keys: frozenset[str] | None = None):
         # always include neuraLQX by default
-        self._keys: FrozenSet[str] = keys or frozenset({"neuralqx"})
+        self._keys: frozenset[str] = keys or frozenset({"neuralqx"})
 
-    def __getattr__(self, name: str) -> "_Citation":
+    def __getattr__(self, name: str) -> _Citation:
         """Attribute chaining adds citation groups."""
         if name not in self._GROUPS:
-            raise AttributeError(f"No such citation group: '{name}'")
+            raise NeuralqxAttributeError(f"No such citation group: '{name}'")
 
         new_keys = self._keys | self._GROUPS[name]
         return _Citation(new_keys)
+
+    def __dir__(self) -> list[str]:
+        """Include selectable groups in interactive completion."""
+        return sorted(set(super().__dir__()) | self._GROUPS.keys())
 
     def __repr__(self) -> str:
         """Render BibTeX entries in a stable, deterministic order."""
