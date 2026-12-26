@@ -79,6 +79,7 @@ def check_job_coverage(artifacts, output, *, jobs, project):
         raise ValueError(f"Expected {jobs} CPU artifacts, found {len(cpu_jobs)}")
     output.mkdir(parents=True, exist_ok=True)
     passed = True
+    inputs = set()
     with TemporaryDirectory() as temporary:
         for job in cpu_jobs:
             candidates = list(job.glob("x64-*.coverage"))
@@ -98,6 +99,7 @@ def check_job_coverage(artifacts, output, *, jobs, project):
                     data.arcs(name) for name in data.measured_files()
                 ):
                     raise ValueError(f"Expected measured branch data in {path}")
+                inputs.add(str(path))
             coverage = Coverage(
                 data_file=str(Path(temporary) / job.name),
                 config_file=str(project / "pyproject.toml"),
@@ -113,4 +115,12 @@ def check_job_coverage(artifacts, output, *, jobs, project):
                 coverage.get_option("report:fail_under"),
                 project=project,
             )
+        # Codecov receives the union once. Keep the independent checks above so
+        # one configuration cannot cover missing branches in another.
+        combined = Coverage(
+            data_file=str(Path(temporary) / "combined"),
+            config_file=str(project / "pyproject.toml"),
+        )
+        combined.combine(data_paths=sorted(inputs), strict=True, keep=True)
+        combined.xml_report(outfile=str(output / "coverage.xml"))
     return passed

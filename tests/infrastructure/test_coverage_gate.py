@@ -154,6 +154,7 @@ def test_pytest_fails_when_total_coverage_passes_but_branch_coverage_fails(tmp_p
 def test_cpu_jobs_only_receive_their_own_precision_rank_measurements(tmp_path):
     import json
     import shutil
+    from xml.etree import ElementTree
 
     from coverage import CoverageData
 
@@ -224,6 +225,11 @@ def test_cpu_jobs_only_receive_their_own_precision_rank_measurements(tmp_path):
         json.loads((report / "cpu-b.json").read_text())["totals"]["covered_branches"]
         == 1
     )
+    # The union covers both paths even while cpu-b still fails its own gate.
+    xml = ElementTree.parse(report / "coverage.xml").getroot()
+    assert xml.attrib["branches-covered"] == xml.attrib["branches-valid"] == "2"
+    assert xml.attrib["lines-covered"] == xml.attrib["lines-valid"] == "4"
+    assert [item.attrib["filename"] for item in xml.iter("class")] == ["magnitude.py"]
     shutil.copyfile(rank_true, rank_false)
     complete = gate()
     assert complete.returncode == 0, complete
