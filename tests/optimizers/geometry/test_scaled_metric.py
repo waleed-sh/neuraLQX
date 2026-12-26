@@ -90,7 +90,10 @@ def test_null_direction_only_gets_uniform_shift(build):
 
 @pytest.mark.parametrize("build", [qgt_jacobian_dense, qgt_onthefly])
 @pytest.mark.parametrize("weighted", [False, True])
-def test_large_common_log_derivatives_cancel_before_the_gram_product(build, weighted):
+@pytest.mark.parametrize("n_samples", [7, 11])
+def test_large_common_log_derivatives_cancel_before_the_gram_product(
+    build, weighted, n_samples
+):
     # The common component is four orders of magnitude larger than the
     # fluctuations. A raw second-moment subtraction loses the signal.
     def apply(p, x):
@@ -101,12 +104,17 @@ def test_large_common_log_derivatives_cancel_before_the_gram_product(build, weig
         MetropolisLocal(levels(4), n_chains=1),
         apply_fn=apply,
         parameters={"w": jnp.ones(2, jnp.float32)},
-        n_samples=7,
+        n_samples=n_samples,
         seed=7,
     )
-    values = np.array([0, 0, 1, 2, 3, 3, 1])
+    # Different reduction lengths expose different float32 rounding on CPU.
+    values = np.array([0, 0, 1, 2, 3, 3, 1, 2, 3, 3, 3])[:n_samples]
     state.samples = jnp.asarray(values[None, :, None])
-    w = np.arange(1, 8, dtype=np.float32) if weighted else np.ones(7, np.float32)
+    w = (
+        np.arange(1, n_samples + 1, dtype=np.float32)
+        if weighted
+        else np.ones(n_samples, np.float32)
+    )
     metric = build(
         state,
         mode="real",

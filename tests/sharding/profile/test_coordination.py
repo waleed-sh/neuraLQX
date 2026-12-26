@@ -30,6 +30,8 @@ from neuralqx.profile.distributed.common import load_peers
 from neuralqx.profile.distributed.common import rank_directory
 from neuralqx.profile.distributed.shared import SharedCoordinator
 from neuralqx.profile.distributed.tcp import TcpCoordinator
+from neuralqx.profile.distributed.tcp import _Handler
+from neuralqx.profile.distributed.tcp import _Server
 from neuralqx.profile.trace.io import iter_events
 from neuralqx.profile.trace.io import read_json
 from neuralqx.profile.trace.io import write_json
@@ -61,6 +63,15 @@ def peers(tmp_path, transport, same_host=True, timeout=5):
         rank_directory(root, index).mkdir(parents=True)
         coordinators.append(cls(root, rank, options, hello))
     return coordinators
+
+
+def test_tcp_listener_starts_without_reverse_dns(monkeypatch):
+    def unexpected_lookup(host):
+        pytest.fail(f"Profiler startup attempted a reverse lookup for {host}")
+
+    monkeypatch.setattr(socket, "getfqdn", unexpected_lookup)
+    with _Server(("127.0.0.1", 0), _Handler) as server:
+        assert (server.server_name, server.server_port) == server.socket.getsockname()
 
 
 @pytest.mark.parametrize("transport", ["shared", "tcp"])
