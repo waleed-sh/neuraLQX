@@ -25,6 +25,7 @@ import time
 from http.server import BaseHTTPRequestHandler
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from socketserver import TCPServer
 from urllib.parse import urlsplit
 
 from neuralqx.utils.errors import NeuralqxValueError
@@ -74,6 +75,12 @@ class _Server(ThreadingHTTPServer):
 
     daemon_threads = False
     """False keeps active artifact handlers alive until server_close joins them."""
+
+    def server_bind(self) -> None:
+        # HTTPServer normally resolves the bound IP before it starts listening.
+        # A slow reverse lookup can exhaust the workers' registration deadline.
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
 
 class _Handler(BaseHTTPRequestHandler):

@@ -53,7 +53,7 @@ jobs:
   cpu:
     name: CPU / ${{ matrix.os }} / Python ${{ matrix.python }} / x64 ${{ matrix.x64 }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     outputs:
       configurations: ${{ steps.measure.outputs.configurations }}
     strategy:

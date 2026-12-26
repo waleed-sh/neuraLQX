@@ -305,13 +305,13 @@ def _centered_cotangent(values, weights, n_samples):
     # residual sum on the transpose pass. Only output-sized reductions
     # are needed, never a matrix of sample-by-parameter derivatives.
     if weights is None:
-
-        def project(x):
-            return x - jnp.mean(x, axis=0, keepdims=True)
-
-        cotangent = project(values) / n_samples
-        return project(cotangent)
-    w = weights.reshape((weights.shape[0],) + (1,) * (values.ndim - 1))
+        # Scale before the reduction. Otherwise a fused multiply-subtract
+        # can round the large mean differently in the two projections.
+        w = jnp.asarray(
+            1.0 / n_samples, dtype=jnp.result_type(values.real, jnp.float32)
+        )
+    else:
+        w = weights.reshape((weights.shape[0],) + (1,) * (values.ndim - 1))
     mean = jnp.sum(w * values, axis=0, keepdims=True)
     cotangent = (w * (values - mean)).astype(values.dtype)
     return (cotangent - w * jnp.sum(cotangent, axis=0, keepdims=True)).astype(
