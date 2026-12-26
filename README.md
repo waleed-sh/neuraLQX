@@ -10,7 +10,7 @@
 
 <p align="left">
   <a href="https://pypi.org/project/neuraLQX/"><img src="https://img.shields.io/pypi/v/neuraLQX.svg" alt="PyPI version"></a>
-  <a href="#installation"><img src="https://img.shields.io/badge/python-3.11%2B-blue" alt="Python 3.11 or newer"></a>
+  <a href="#installation"><img src="https://img.shields.io/badge/python-3.11--3.14-blue" alt="Python 3.11 through 3.14"></a>
   <a href="https://github.com/waleed-sh/neuraLQX/actions?query=branch%3Amain"><img src="https://img.shields.io/github/check-suites/waleed-sh/neuraLQX/main?label=CI&amp;logo=github" alt="CI status on main"></a>
   <a href="https://neuralqx.readthedocs.io/en/latest/"><img src="https://readthedocs.org/projects/neuralqx/badge/?version=latest" alt="Documentation status"></a>
   <a href="https://github.com/waleed-sh/neuraLQX/blob/main/LICENSE"><img src="https://img.shields.io/github/license/waleed-sh/neuraLQX.svg" alt="Apache License 2.0"></a>
@@ -60,7 +60,7 @@ introduces VMC through a U(1) model on a single plaquette.
 
 ## Installation
 
-Use **Python 3.11 or newer** and choose the command for your hardware.
+Use **Python 3.11 through 3.14** and choose the command for your hardware.
 The [installation guide](https://neuralqx.readthedocs.io/en/latest/start/installation/)
 explains how to create a virtual environment and check which devices JAX can see.
 

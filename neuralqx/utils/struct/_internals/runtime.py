@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import dataclasses
 import inspect
+import sys
 import threading
 import typing
 from collections import OrderedDict
@@ -253,6 +254,16 @@ def run_validators(spec: FieldSpec, obj: Any, value: Any) -> None:
             raise ValidationError(f"Validation failed for field {spec.name!r}.")
 
 
+def class_annotations(cls: type[Any]) -> dict[str, Any]:
+    """Read only this class's annotations, even while the class is being defined."""
+    if sys.version_info >= (3, 14):
+        import annotationlib
+
+        # Annotations are lazy and the class's own name may still be unbound.
+        return annotationlib.get_annotations(cls, format=annotationlib.Format.FORWARDREF)
+    return inspect.get_annotations(cls)
+
+
 def collect_fields(cls: type[Any]) -> OrderedDict[str, FieldSpec]:
     """Collect and merge field specs across the MRO."""
     result: OrderedDict[str, FieldSpec] = OrderedDict()
@@ -260,8 +271,7 @@ def collect_fields(cls: type[Any]) -> OrderedDict[str, FieldSpec]:
         base_fields = getattr(base, "__struct_fields__", None)
         if base_fields:
             result.update(base_fields)
-    annotations = cls.__dict__.get("__annotations__", {})
-    for name, annotation in annotations.items():
+    for name, annotation in class_annotations(cls).items():
         if _is_classvar(annotation):
             continue
         raw_default = cls.__dict__.get(name, MISSING)

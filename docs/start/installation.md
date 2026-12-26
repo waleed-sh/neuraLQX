@@ -5,7 +5,7 @@ summary: Install neuraLQX with pip and choose the dependencies for your workflow
 
 # Installation
 
-neuraLQX is available on [PyPI](https://pypi.org/project/neuralqx/) and requires **Python 3.11 or newer**. The standard installation includes the libraries needed to run simulations on a CPU. Optional extras add accelerator dependencies, profiling tools, or the tools used to develop the library and build its documentation.
+neuraLQX is available on [PyPI](https://pypi.org/project/neuralqx/) and requires **Python 3.11 through 3.14**. The standard installation includes the libraries needed to run simulations on a CPU. Optional extras add accelerator dependencies, profiling tools, or the tools used to develop the library and build its documentation.
 
 If this is your first installation, start with a fresh Python environment. If you already have an environment for your simulations, activate it and continue with [installing the package](#install-with-pip).
 

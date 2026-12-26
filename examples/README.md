@@ -23,7 +23,7 @@ Choose a calculation from the 120 standalone Python scripts below. Each one buil
 
 ## Run a first calculation
 
-From the repository root, use a Python 3.11 or newer environment. To run the examples against this checkout, install the checkout into that environment. The [installation guide](../docs/start/installation.md) covers the released package and links to the hardware guides.
+Use Python 3.11 through 3.14. From the repository root, install the checkout into your environment to run the examples against it. The [installation guide](../docs/start/installation.md) covers the released package and links to the hardware guides.
 
 ```sh
 # Install the library from this checkout.
