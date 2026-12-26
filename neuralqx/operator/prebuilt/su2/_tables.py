@@ -221,10 +221,12 @@ def locate(state, edge_sites, channel_sites, cutoff, channels, valid):
             dtype=jnp.int32,
         ),
     )
-    local = state[jnp.asarray(channel_sites, dtype=jnp.int32)]
-    # A true channel tuple can be all zeros, just like unused table slots.
-    # Only the validity mask distinguishes them when looking up a row.
-    matches = jnp.all(channels[sector] == local[None, :], axis=-1) & valid[sector]
+    # With no stored channels, the validity mask alone identifies the row.
+    # Avoid passing zero-width channel tables into a sharded comparison.
+    matches = valid[sector]
+    if channels.shape[-1]:
+        local = state[jnp.asarray(channel_sites, dtype=jnp.int32)]
+        matches = matches & jnp.all(channels[sector] == local[None, :], axis=-1)
     return sector, jnp.argmax(matches), jnp.any(matches)
 
 

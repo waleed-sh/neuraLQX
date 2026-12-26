@@ -69,7 +69,8 @@ def run_cpu_cluster(module, tmp_path, *, processes=2, local_devices=1, timeout=1
 
     # Each rank is a fresh interpreter. Record the instructions run by the
     # owners of the global arrays when the parent is collecting coverage.
-    launcher = [sys.executable, "-B"]
+    # Keep a Python stack in the rank log if a native backend crashes.
+    launcher = [sys.executable, "-B", "-X", "faulthandler"]
     if Coverage.current() is not None:
         launcher.extend(["-m", "coverage", "run", "--parallel-mode"])
     with socket.socket() as sock:
