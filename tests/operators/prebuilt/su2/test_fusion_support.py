@@ -34,6 +34,8 @@ from neuralqx.operator.prebuilt.su2._recoupling import cg
 from neuralqx.operator.prebuilt.su2._recoupling import paths
 from neuralqx.operator.prebuilt.su2._recoupling import six_j
 from neuralqx.operator.prebuilt.su2._runtime_recoupling.basis import path_basis
+from neuralqx.operator.prebuilt.su2._tables import locate
+from neuralqx.operator.prebuilt.su2._tables import sector_layout
 
 from .reference import triangle_graph
 
@@ -154,9 +156,31 @@ def test_tree_vertex_regulator_excludes_bridges():
     assert minimal_vertex_loops(SU2Hilbert(graph, two_j_max=1), vertex) == ()
 
 
-def test_sector_indices_and_recompiled_tables_are_checked_before_allocation():
-    from neuralqx.operator.prebuilt.su2._tables import sector_layout
+@pytest.mark.parametrize("degree", [2, 3])
+def test_vertices_without_channel_labels_still_enforce_fusion_rules(degree):
+    sectors, _, channels, valid = sector_layout(1, degree, CompilationBudget())
+    assert channels.shape[-1] == 0
 
+    @jax.jit
+    @jax.vmap
+    def lookup(spins):
+        return locate(
+            spins,
+            tuple(range(degree)),
+            (),
+            1,
+            jnp.asarray(channels),
+            jnp.asarray(valid),
+        )
+
+    rows, _, allowed = lookup(jnp.asarray(sectors, dtype=jnp.int32))
+    np.testing.assert_array_equal(rows, np.arange(len(sectors)))
+    # Two or three incident spins of 0 or 1/2 fuse to a singlet exactly
+    # when the number of spin-1/2 edges is even.
+    np.testing.assert_array_equal(allowed, np.sum(sectors, axis=1) % 2 == 0)
+
+
+def test_sector_indices_and_recompiled_tables_are_checked_before_allocation():
     with pytest.raises(OverflowError, match="int32"):
         sector_layout(1, 31, CompilationBudget(max_sectors=2**31))
     h = SU2Hilbert(triangle_graph(), two_j_max=1, exact=True)
