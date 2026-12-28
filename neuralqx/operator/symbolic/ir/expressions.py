@@ -169,11 +169,10 @@ class AmplitudeExpr:
         op: Expression operation name.
         args: Ordered operation arguments (frozen tuple).
 
-    Equality and inequality against numeric constants or symbol strings build
-    symbolic predicates. Comparisons between two amplitude expressions retain
-    structural equality so expression trees remain usable as dictionary keys
-    and in compiler caches. Use ``PredicateExpr.eq`` or ``PredicateExpr.ne``
-    for runtime equality comparisons between two amplitude expressions.
+    Comparisons with other expressions, numeric constants or symbol strings
+    build predicates for the operator. Use ``left.same_as(right)`` for a Python
+    boolean comparing the two trees. Dictionary and set lookups also compare
+    expression trees structurally.
     """
 
     op: str
@@ -346,16 +345,37 @@ class AmplitudeExpr:
     def __neg__(self) -> AmplitudeExpr:
         return self.neg()
 
-    #
-    #
-    # Scalar comparisons yield PredicateExpr (imported lazily).
-    # Expression-to-expression equality retains the dataclass semantics.
+    def same_as(self, other: object) -> bool:
+        """Return whether two expressions have the same type, operation and arguments."""
+        # Walk operands directly. Comparing nested argument tuples with == would
+        # construct a new symbolic predicate at every level of the tree.
+        if not isinstance(other, AmplitudeExpr):
+            return False
+        pending = [(self, other)]
+        while pending:
+            left, right = pending.pop()
+            if left is right:
+                continue
+            if (
+                type(left) is not type(right)
+                or left.op != right.op
+                or len(left.args) != len(right.args)
+            ):
+                return False
+            for a, b in zip(left.args, right.args, strict=True):
+                if a is b:
+                    continue
+                if isinstance(a, AmplitudeExpr):
+                    if not isinstance(b, AmplitudeExpr):
+                        return False
+                    pending.append((a, b))
+                elif isinstance(b, AmplitudeExpr) or a != b:
+                    return False
+        return True
 
     def __eq__(self, other: Any) -> Any:
-        """Compares expression trees structurally or builds a scalar equality predicate."""
-        if other.__class__ is self.__class__:
-            return (self.op, self.args) == (other.op, other.args)
-        if isinstance(other, (numbers.Number, str)) and not isinstance(
+        """Build a symbolic equality predicate."""
+        if isinstance(other, (AmplitudeExpr, numbers.Number, str)) and not isinstance(
             other, (bool, np.bool_)
         ):
             from .predicates import PredicateExpr
@@ -364,10 +384,8 @@ class AmplitudeExpr:
         return NotImplemented
 
     def __ne__(self, other: Any) -> Any:
-        """Compares expression trees structurally or builds a scalar inequality predicate."""
-        if other.__class__ is self.__class__:
-            return (self.op, self.args) != (other.op, other.args)
-        if isinstance(other, (numbers.Number, str)) and not isinstance(
+        """Build a symbolic inequality predicate."""
+        if isinstance(other, (AmplitudeExpr, numbers.Number, str)) and not isinstance(
             other, (bool, np.bool_)
         ):
             from .predicates import PredicateExpr

@@ -83,7 +83,9 @@ An emitted selector in a matrix element reads the completed target. The kernel p
 
 Nodes carry operation names and arguments. Constants preserve their values and types. Source and target reads preserve their index bindings. An extension must not assume that algebraically equivalent expressions are interchangeable under finite-precision arithmetic. Reassociating a sum, moving a cast, or evaluating a partial function outside its guard can change results or derivatives.
 
-Expression equality also has a construction-time meaning. Comparing two `AmplitudeExpr` objects with `==` tests their structure. To create an equality predicate between two symbolic expressions, use `ExpressionContext.eq`. The [conditions guide](../../concepts/operators/symbolic/conditions.md) demonstrates this distinction.
+Comparing two `AmplitudeExpr` objects with `==` or `!=` builds the same predicate nodes as [`ExpressionContext.eq`](../../api/public/neuralqx/operator/symbolic/index.md#neuralqx.operator.symbolic.ExpressionContext.eq) or [`ExpressionContext.ne`](../../api/public/neuralqx/operator/symbolic/index.md#neuralqx.operator.symbolic.ExpressionContext.ne). Both operands remain available to the compiler. See [comparing site values and indices](../../concepts/operators/symbolic/conditions.md#compare-values-rather-than-expression-trees).
+
+Use [`left.same_as(right)`](../../api/public/neuralqx/operator/symbolic/index.md#neuralqx.operator.symbolic.AmplitudeExpr.same_as) when a pass needs a Python boolean for structural equality. Python containers also use structural equality when they test the truth of an equality result, so equivalent expression trees remain interchangeable as dictionary keys. Code that previously used `(left == right) is True` should use `left.same_as(right)`.
 
 ## Fingerprints and inspection formats
 
