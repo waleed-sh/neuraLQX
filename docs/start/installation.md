@@ -47,7 +47,9 @@ Extras install additional dependencies alongside the same neuraLQX package. The 
 
 ### GPU and TPU support
 
-For NVIDIA GPUs on Linux, the `cuda` extra requests JAX's CUDA dependencies:
+If JAX already recognises your NVIDIA GPU, install plain `neuralqx` with the command above. Requesting the `cuda` extra can install a second CUDA plugin for a different CUDA version. See [using an existing GPU runtime](../distributed/single-gpu.md#using-an-existing-gpu-runtime) for the Google Colab steps.
+
+For a fresh Linux environment, the `cuda` extra requests JAX's CUDA dependencies.
 
 ```bash
 python -m pip install --upgrade "neuralqx[cuda]"

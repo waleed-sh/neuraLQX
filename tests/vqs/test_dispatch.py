@@ -23,6 +23,9 @@ import pytest
 
 import jax
 from neuralqx.operator import PenaltyCost
+from neuralqx.operator import symbolic as s
+from neuralqx.sampler import MetropolisLocal
+from neuralqx.utils.errors import NeuralqxNotImplementedError
 from neuralqx.vqs import LocalEstimatorOptions
 from neuralqx.vqs import LocalEstimators
 from neuralqx.vqs import VariationalState
@@ -63,6 +66,36 @@ class ConstantOffset(PenaltyCost):
 
     def expectation_gradient(self, parent_expectation):
         return 1.0
+
+
+@pytest.mark.installed_wheel
+def test_compiled_occupation_uses_discrete_estimators_and_covariance():
+    space = levels(2)
+    occupation = (
+        s.SymbolicOperatorBuilder(space, "occupation", hermitian=True)
+        .for_each("i", over=(0,))
+        .emit(matrix_element=s.site("i").value)
+        .compile()
+    )
+    state = VariationalState(
+        MetropolisLocal(space, n_chains=2),
+        apply_fn=lambda p, x: x[..., 0] * p["weight"],
+        parameters={"weight": jnp.array(0.0)},
+        n_samples=4,
+        seed=7,
+    )
+    # For log psi(n) = w*n at w=0 the two occupations are equiprobable.
+    # The force is Var(n) and the real derivative is twice that variance.
+    state.samples = jnp.array([[[0], [1]], [[0], [1]]], dtype=jnp.int32)
+    stats, gradient = state.expect_and_grad(occupation)
+    np.testing.assert_allclose(stats.mean, 0.5)
+    np.testing.assert_allclose(gradient["weight"], 0.5)
+    _, force = state.expect_and_forces(occupation)
+    np.testing.assert_allclose(force["weight"], 0.25)
+    for op in (occupation, occupation.squared()):
+        np.testing.assert_array_equal(
+            state.local_estimators(op).data, state.samples[..., 0]
+        )
 
 
 @pytest.mark.parametrize("as_decorator", [True, False])
@@ -173,7 +206,8 @@ def test_covariance_rejects_estimators_that_require_direct_parameter_derivatives
         v.expect(MatrixRows(levels(2), jnp.eye(2), hermitian=True))
     with pytest.raises(ValueError, match="sequence"):
         v.expect(())
-    with pytest.raises((TypeError, NotImplementedError)):
+    error = TypeError if importance else NeuralqxNotImplementedError
+    with pytest.raises(error):
         v.local_estimators(object())
 
 

@@ -34,7 +34,7 @@ def expect(vstate: Any, operator: Any, **kwargs: Any) -> Stats:
 
 
 @dispatch
-def _expect(vstate: Any, operator: Any, kwargs: dict[str, Any]) -> Stats:
+def _expect(vstate: Any, operator: object, kwargs: dict[str, Any]) -> Stats:
     return local_estimators(vstate, operator, **kwargs).to_stats()
 
 

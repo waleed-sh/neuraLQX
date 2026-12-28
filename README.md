@@ -76,7 +76,9 @@ python -m pip install --upgrade "neuralqx>=2"
 
 ### NVIDIA GPUs
 
-On Linux, the `cuda` extra installs JAX with CUDA support. The [GPU setup guide](https://neuralqx.readthedocs.io/en/latest/distributed/single-gpu/)
+If JAX already sees your GPU, as it may in Google Colab, install plain
+`neuralqx` to keep the existing CUDA plugin. In a fresh Linux environment,
+the `cuda` extra installs JAX with CUDA support. The [GPU setup guide](https://neuralqx.readthedocs.io/en/latest/distributed/single-gpu/)
 covers driver requirements and how to select a specific CUDA version.
 
 ```bash

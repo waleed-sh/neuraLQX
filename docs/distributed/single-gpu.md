@@ -6,7 +6,7 @@ title: Single GPU
 
 ## Installation and environment
 
-This page uses an NVIDIA GPU on Linux. Start with a Python environment as in the [CPU guide](cpu.md#installation-and-environment), then install neuraLQX and a CUDA-enabled JAX build. The package's convenience extra is:
+This page uses an NVIDIA GPU on Linux. If JAX already detects your GPU, follow the [existing runtime instructions](#using-an-existing-gpu-runtime). For a fresh environment, start with the [CPU guide](cpu.md#installation-and-environment), then install neuraLQX and a CUDA-enabled JAX build.
 
 ```bash
 python -m pip install --upgrade "neuralqx[cuda]"
@@ -24,6 +24,18 @@ For a system requiring CUDA 12, use `jax[cuda12]` instead. The pip variants inst
 If your cluster supplies CUDA and cuDNN through environment modules, follow JAX's [local CUDA installation route](https://docs.jax.dev/en/latest/installation.html#pip-installation-nvidia-gpu-cuda-installed-locally-harder), such as `jax[cuda13-local]`, with the versions required there. A loaded module's library paths can override pip-installed libraries, so choose a consistent installation route with your cluster's guidance.
 
 Installing plain `neuralqx` on a machine that has a GPU does not by itself install a working GPU backend. Conversely, once a compatible CUDA backend is available, there is no `.to("cuda")` step for this example. JAX places the numerical arrays on its selected backend. These instructions do not establish support for AMD, Intel, or Apple GPU plugins. Consult the [JAX platform matrix](https://docs.jax.dev/en/latest/installation.html#supported-platforms) for those environments and test the neuraLQX operations you need.
+
+### Using an existing GPU runtime
+
+In a Google Colab GPU runtime, check whether JAX already lists a GPU with `import jax` followed by `jax.devices()`. If it does, install neuraLQX in a notebook cell without selecting another CUDA plugin.
+
+```ipython
+%pip install neuralqx
+```
+
+Restart the session after installation and check `jax.default_backend()` before running the simulation. It should return `"gpu"`.
+
+If both CUDA 12 and CUDA 13 plugins are installed, they may try to register the same backend and produce `PJRT_Api already exists for device type cuda`. Restarting Python leaves installed packages in place. Save any files you need outside the runtime, then [reset the Colab runtime](https://research.google.com/colaboratory/faq.html) with **Runtime > Disconnect and delete runtime**. Reconnect to a GPU runtime and repeat the plain installation.
 
 ## Check the allocated device
 
