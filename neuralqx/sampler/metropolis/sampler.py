@@ -26,6 +26,7 @@ import jax.numpy as jnp
 import jax
 from jax.sharding import NamedSharding
 from jax.sharding import PartitionSpec
+from neuralqx.hilbert.random.dispatch import _check_rejection
 from neuralqx.hilbert.su2 import SU2GaugeInvariantHilbert
 from neuralqx.hilbert.u1 import U1GaugeInvariantHilbert
 from neuralqx.jax.sharding import place_sample_batch
@@ -41,6 +42,7 @@ from neuralqx.sampler.base import AbstractSampler
 from neuralqx.sampler.metropolis.kernel import ensure_finite_support
 from neuralqx.sampler.metropolis.kernel import sample_chain
 from neuralqx.sampler.metropolis.kernel import sample_next
+from neuralqx.sampler.metropolis.runtime import draw_initial_states
 from neuralqx.sampler.metropolis.runtime import initialize_sharded_rule_state
 from neuralqx.sampler.metropolis.runtime import initialize_sharded_state_arrays
 from neuralqx.sampler.metropolis.runtime import random_state_sharded
@@ -192,7 +194,9 @@ class MetropolisSampler(AbstractSampler):
             parameters = place_operands(parameters, model_layout())
         if use_sample_shard_map(self):
             return self._init_state_sharded(apply_fn, parameters, key)
-        return self._init_state_local(apply_fn, parameters, key)
+        state, success = self._init_state_local(apply_fn, parameters, key)
+        _check_rejection(success)
+        return state
 
     @partial(jax.jit, static_argnames=("apply_fn",))
     def _init_state_local(
@@ -200,7 +204,7 @@ class MetropolisSampler(AbstractSampler):
         apply_fn: Callable[[Any, jax.Array], jax.Array],
         parameters: Any,
         key: jax.Array,
-    ) -> MetropolisSamplerState:
+    ) -> tuple[MetropolisSamplerState, jax.Array | None]:
         key_state, key_rule, key_random = jax.random.split(key, 3)
         sigma = place_sample_batch(
             jnp.zeros((self.n_batches, self.hilbert.size), dtype=self.dtype)
@@ -219,10 +223,12 @@ class MetropolisSampler(AbstractSampler):
             ),
         )
         if self.reset_chains:
-            return state
-        sigma = self.rule.random_state(self, apply_fn, parameters, state, key_random)
+            return state, None
+        sigma, success = draw_initial_states(
+            self, apply_fn, parameters, state, key_random
+        )
         assert_sample_shape(sigma, self.n_batches, self.hilbert.size)
-        return state.replace(sigma=place_sample_batch(jnp.asarray(sigma)))
+        return state.replace(sigma=place_sample_batch(sigma)), success
 
     def _init_state_sharded(
         self,
@@ -275,7 +281,9 @@ class MetropolisSampler(AbstractSampler):
                 parameters,
                 ensure_metropolis_state(state),
             )
-        return self._reset_local(apply_fn, parameters, state)
+        state, success = self._reset_local(apply_fn, parameters, state)
+        _check_rejection(success)
+        return state
 
     @partial(jax.jit, static_argnames=("apply_fn",))
     def _reset_local(
@@ -283,19 +291,20 @@ class MetropolisSampler(AbstractSampler):
         apply_fn: Callable[[Any, jax.Array], jax.Array],
         parameters: Any,
         state: AbstractSamplerState,
-    ) -> MetropolisSamplerState:
+    ) -> tuple[MetropolisSamplerState, jax.Array | None]:
         state = ensure_metropolis_state(state)
         rng = state.rng
+        success = None
         if self.reset_chains:
             rng, key = jax.random.split(rng)
-            sigma = self.rule.random_state(self, apply_fn, parameters, state, key)
+            sigma, success = draw_initial_states(self, apply_fn, parameters, state, key)
             assert_sample_shape(sigma, self.n_batches, self.hilbert.size)
-            sigma = place_sample_batch(jnp.asarray(sigma))
+            sigma = place_sample_batch(sigma)
         else:
             sigma = place_sample_batch(jnp.asarray(state.sigma))
 
         log_prob = self._evaluate_log_probability(apply_fn, parameters, sigma)
-        return state.replace(
+        state = state.replace(
             sigma=sigma,
             log_prob=place_sample_batch(log_prob),
             rng=rng,
@@ -305,6 +314,7 @@ class MetropolisSampler(AbstractSampler):
                 jnp.zeros_like(state.n_accepted_per_chain)
             ),
         )
+        return state, success
 
     def sample_next(
         self,

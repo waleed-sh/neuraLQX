@@ -39,7 +39,8 @@ class CallableDiscreteConstraint(AbstractDiscreteConstraint):
         fn: Callable receiving a state array and returning truth values with
             shape ``states.shape[:-1]``.
         name: Optional descriptive name used for hashing and diagnostics.
-        hash_key: Optional stable key used instead of the callable identity.
+        hash_key: Optional immutable, hashable key replacing callable identity.
+            Reuse a key only for equivalent predicates, including captured values.
 
     Attributes:
         fn: Callable receiving a state array and returning truth values with
@@ -66,10 +67,21 @@ class CallableDiscreteConstraint(AbstractDiscreteConstraint):
         """
         return jnp.asarray(self.fn(states), dtype=jnp.bool_)
 
+    def _cache_key(self) -> tuple[Any, ...]:
+        # Keep explicit keys separate even when a user supplies an integer
+        # equal to another predicate's id. Never call user-defined fn.__eq__.
+        explicit = self.hash_key is not None
+        key = self.hash_key if explicit else id(self.fn)
+        return type(self), self.name, explicit, key
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, CallableDiscreteConstraint):
+            return NotImplemented
+        return self._cache_key() == other._cache_key()
+
     def __hash__(self) -> int:
-        """Returns a hash for static constraint dispatch and caching."""
-        key = self.hash_key if self.hash_key is not None else id(self.fn)
-        return hash((type(self), self.name, key))
+        """Use the same predicate identity as static argument equality."""
+        return hash(self._cache_key())
 
 
 __all__ = ["CallableDiscreteConstraint"]

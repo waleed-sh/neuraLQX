@@ -24,7 +24,9 @@ def check():
     from jax.experimental import multihost_utils
 
     import jax
+    from neuralqx.hilbert import CallableDiscreteConstraint
     from neuralqx.jax.sharding import place_sample_batch
+    from neuralqx.jax.sharding import sample_partition_spec
     from neuralqx.sampler import FunctionalRule
     from neuralqx.sampler import MetropolisSampler
     from neuralqx.utils.errors import NeuralqxRuntimeError
@@ -39,6 +41,30 @@ def check():
 
     tensor = jax.local_device_count()
     with execution(tensor=tensor):
+        # Tensor replicas share a sample partition. Only the second rank
+        # exhausts its rejection budget, but both must see the failure.
+        axis = sample_partition_spec(1)[0]
+
+        def only_first_rank(x):
+            return jnp.broadcast_to(jax.lax.axis_index(axis) == 0, x.shape[:-1])
+
+        space = levels(2).with_constraint(CallableDiscreteConstraint(only_first_rank))
+        constrained = MetropolisSampler(
+            space, n_chains_per_device=3, sweep_size=1, rule=FunctionalRule(stay)
+        )
+
+        def initialize(key):
+            return constrained.init_state(model, None, key)
+
+        for start in (initialize, jax.jit(initialize)):
+            failed = False
+            try:
+                jax.block_until_ready(start(jax.random.key(8)))
+            except (NeuralqxRuntimeError, jax.errors.JaxRuntimeError) as err:
+                failed = "rejection" in str(err)
+            flags = np.asarray(multihost_utils.process_allgather(np.int32(failed)))
+            np.testing.assert_array_equal(flags, np.ones(jax.process_count()))
+
         sampler = MetropolisSampler(
             levels(2),
             n_chains_per_device=3,

@@ -20,7 +20,6 @@ from __future__ import annotations
 from typing import Any
 
 import jax.numpy as jnp
-import numpy as np
 
 import jax
 from jax.sharding import NamedSharding
@@ -135,36 +134,14 @@ def make_sample_zeros(shape: tuple[int, ...], dtype: Any) -> jax.Array:
         0
     ] % partitions != 0:
         return jnp.zeros(out_shape, dtype=dtype)
-    if hasattr(jax, "make_array_from_callback"):
-        np_dtype = np.dtype(dtype)
-        return jax.make_array_from_callback(
-            out_shape,
-            sharding,
-            lambda index: np.zeros(_index_shape(index, out_shape), dtype=np_dtype),
-            dtype=dtype,
-        )
-    return jax.device_put(jnp.zeros(out_shape, dtype=dtype), sharding)
+    # Stage the fill inside an outer jit. A host-created global array would
+    # become a closed-over constant with non-addressable shards on other ranks.
+    return jnp.zeros(out_shape, dtype=dtype, device=sharding)
 
 
 def shard_sample_keys(key: jax.Array, count: int) -> jax.Array:
     """Split ``key`` into a leading sample-sharded vector of keys."""
     return place_sample_batch(jax.random.split(key, int(count)))
-
-
-def _index_shape(index: Any, shape: tuple[int, ...]) -> tuple[int, ...]:
-    if index is None:
-        return shape
-    out = []
-    for entry, dim in zip(index, shape, strict=True):
-        if isinstance(entry, slice):
-            start, stop, step = entry.indices(dim)
-            if step == 1:
-                out.append(max(stop - start, 0))
-            else:
-                out.append(len(range(start, stop, step)))
-        elif entry is Ellipsis:
-            out.append(dim)
-    return tuple(out)
 
 
 __all__ = [

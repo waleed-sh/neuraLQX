@@ -20,6 +20,8 @@ import numpy as np
 import pytest
 
 import jax
+from neuralqx.hilbert import CallableDiscreteConstraint
+from neuralqx.hilbert import LinearConstraint
 from neuralqx.sampler import AbstractSamplerState
 from neuralqx.sampler import FunctionalRule
 from neuralqx.sampler import MetropolisLocal
@@ -27,9 +29,64 @@ from neuralqx.sampler import MetropolisNeighbor
 from neuralqx.sampler import MetropolisSampler
 from neuralqx.sampler import TransitionOutput
 from neuralqx.sampler.rules.base import normalize_transition_output
+from neuralqx.utils.errors import NeuralqxRuntimeError
 
 from ..reference import levels
 from ..reference import log_model
+
+
+@pytest.mark.jaxjit
+@pytest.mark.parametrize("redraw", [False, True])
+def test_constrained_initialization_and_explicit_redraw(redraw):
+    p = jnp.zeros(3)
+    key = jax.random.key(42)
+
+    def initialize(sampler, k):
+        state = sampler.init_state(log_model, p, k)
+        if redraw:
+            return sampler.reset(log_model, p, state=state)
+        return state
+
+    def make_sampler(total):
+        constraint = CallableDiscreteConstraint(lambda x: x.sum(-1) == total)
+        space = levels(2, 3).with_constraint(constraint)
+        return MetropolisLocal(space, n_chains=8, reset_chains=redraw)
+
+    compiled = jax.jit(initialize)
+    for total in (1, 2):
+        sampler = make_sampler(total)
+        expected = initialize(sampler, key)
+        actual = compiled(sampler, key)
+        np.testing.assert_array_equal(actual.sigma, expected.sigma)
+        np.testing.assert_array_equal(actual.sigma.sum(-1), total)
+
+    impossible = make_sampler(9)
+    with pytest.raises(NeuralqxRuntimeError, match="rejection"):
+        initialize(impossible, key)
+    with pytest.raises(jax.errors.JaxRuntimeError, match="rejection"):
+        jax.block_until_ready(compiled(impossible, key))
+
+
+@pytest.mark.jaxjit
+def test_rejection_checks_stay_out_of_ordinary_reset_and_compiled_chain():
+    def model(params, x):
+        return log_model(params, x)
+
+    model.has_projector = False
+    space = levels(2, 3).with_constraint(LinearConstraint.sum((0, 1, 2), 1))
+    sampler = MetropolisLocal(space, n_chains=8, sweep_size=2)
+    p = jnp.zeros(3)
+    initial = sampler.init_state(model, p, key=7)
+
+    def resume(state):
+        state = sampler.reset(model, p, state=state)
+        return sampler.sample(model, p, state=state, chain_length=3)
+
+    assert not jax.make_jaxpr(resume)(initial).effects
+    executable = jax.jit(resume).lower(initial).compile()
+    with jax.transfer_guard_device_to_host("disallow_explicit"):
+        batch, _ = jax.block_until_ready(executable(initial))
+    np.testing.assert_array_equal(batch.sum(-1), 1)
 
 
 @pytest.mark.jaxjit
