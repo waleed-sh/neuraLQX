@@ -259,7 +259,7 @@ def _statistics_and_forces(
 
 
 @dispatch
-def _expect_and_forces(vstate: Any, operator: Any, kwargs: dict[str, Any]):
+def _expect_and_forces(vstate: Any, operator: object, kwargs: dict[str, Any]):
     if isinstance(operator, Squared):
         raise NeuralqxValueError(
             "Covariance forces are not valid for Squared operators because "

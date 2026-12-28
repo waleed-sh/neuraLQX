@@ -236,10 +236,12 @@ def _penalty_local_estimator_kernel(
     return LocalEstimators(values)
 
 
+# Plum compares specificity before precedence. With beartype 0.23.1, Any
+# can also compare as a subtype of a concrete operator. Use object as the base.
 @local_estimator_kernel.dispatch(precedence=-100)
 def local_estimator_kernel_fallback(
     vstate: Any,
-    operator: Any,
+    operator: object,
     samples: Any,
     options: LocalEstimatorOptions,
 ) -> LocalEstimators:
