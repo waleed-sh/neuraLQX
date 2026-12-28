@@ -24,12 +24,15 @@ import pytest
 import jax
 from jax.sharding import NamedSharding
 from jax.sharding import PartitionSpec
+from neuralqx.hilbert import CallableDiscreteConstraint
+from neuralqx.hilbert import LinearConstraint
 from neuralqx.jax.sharding import place_sample_batch
 from neuralqx.jax.sharding import sample_mesh
 from neuralqx.jax.sharding import sample_partition_spec
 from neuralqx.sampler import FunctionalRule
 from neuralqx.sampler import MetropolisLocal
 from neuralqx.sampler import MetropolisSampler
+from neuralqx.utils.errors import NeuralqxRuntimeError
 from tests.samplers.reference import levels
 from tests.samplers.reference import log_model
 from tests.sharding.layouts import check_slices
@@ -110,6 +113,35 @@ def finite_log(p, x):
 finite_log.has_projector = False
 
 
+@pytest.mark.parametrize("tensor", [1, 2])
+@pytest.mark.parametrize("redraw", [False, True])
+def test_rejection_is_checked_across_sample_partitions(tensor, redraw):
+    if tensor == 2:
+        needs_tensor_group()
+    with execution(tensor=tensor, mesh_sample_axis_name="walkers"):
+        space = levels(2, 3)
+        p = jnp.zeros(3)
+
+        def start(constraint):
+            sampler = MetropolisLocal(
+                space.with_constraint(constraint),
+                n_chains_per_device=3,
+                reset_chains=redraw,
+            )
+            return sampler.reset(finite_log, p, key=12)
+
+        state = start(LinearConstraint.sum((0, 1, 2), 1))
+        layout = NamedSharding(sample_mesh(), sample_partition_spec(2))
+        assert state.sigma.sharding.is_equivalent_to(layout, 2)
+        np.testing.assert_array_equal(state.sigma.sum(-1), 1)
+
+        def reject_one_partition(x):
+            return jnp.broadcast_to(jax.lax.axis_index("walkers") != 1, x.shape[:-1])
+
+        with pytest.raises(NeuralqxRuntimeError, match="rejection"):
+            start(CallableDiscreteConstraint(reject_one_partition))
+
+
 @pytest.mark.parametrize("sweep", [1, 3])
 def test_functional_rule_metadata_and_counters_are_updated_once_per_transition(sweep):
     with execution():
@@ -183,11 +215,17 @@ def test_chain_history_includes_support_repair_only_on_the_partition_that_needed
         assert int(end.n_steps) == sampler.n_chains and int(end.n_accepted) == 0
 
 
-def test_independent_chain_loop_does_not_gather_other_workers_configurations():
+@pytest.mark.parametrize("constrained", [False, True])
+def test_independent_chain_loop_stays_on_device_without_gathers(constrained):
     if jax.default_backend() != "cpu":
         pytest.skip("checks the CPU executable's collective instructions")
     with execution():
-        sampler = MetropolisLocal(levels(3, 2), n_chains_per_device=5, sweep_size=2)
+        space = levels(3, 2)
+        if constrained:
+            space = space.with_constraint(
+                CallableDiscreteConstraint(lambda x: x[..., 0] > 0)
+            )
+        sampler = MetropolisLocal(space, n_chains_per_device=5, sweep_size=2)
         p = jnp.array([0.2, -0.1])
         state = sampler.reset(finite_log, p, key=24)
         executable = (
@@ -199,12 +237,17 @@ def test_independent_chain_loop_does_not_gather_other_workers_configurations():
             .lower(state)
             .compile()
         )
-        y, _ = executable(state)
+        with jax.transfer_guard_device_to_host("disallow_explicit"):
+            y, _ = jax.block_until_ready(executable(state))
         assert y.shape == (sampler.n_chains, 3, 2)
+        if constrained:
+            assert np.all(np.asarray(y)[..., 0] > 0)
+        hlo = executable.as_text()
+        assert "callback" not in hlo.lower()
         # Match HLO instructions, excluding comments and names inherited from source code.
         assert not re.search(
-            r"= [^\n]*?\s(?:all-gather|all-to-all)(?:-start)?\(",
-            executable.as_text(),
+            r"= [^\n]*?\s(?:all-gather|all-to-all|all-reduce)(?:-start)?\(",
+            hlo,
             re.I,
         )
 

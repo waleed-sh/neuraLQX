@@ -25,9 +25,11 @@ from __future__ import annotations
 
 from functools import partial
 from typing import Any
+from typing import NamedTuple
 
 import jax.numpy as jnp
 import numpy as np
+from jax.experimental import io_callback
 from plum import dispatch
 
 import jax
@@ -43,6 +45,13 @@ from neuralqx.hilbert.utils import batch_shape
 from neuralqx.utils.errors import NeuralqxRuntimeError
 from neuralqx.utils.errors import NeuralqxTypeError
 
+_DEFAULT_MAX_TRIALS = 1024
+
+
+class _RejectionDraw(NamedTuple):
+    states: jax.Array
+    success: jax.Array
+
 
 def random_state(
     space: DiscreteHilbertSpace,
@@ -50,7 +59,7 @@ def random_state(
     size: int | tuple[int, ...] | None = None,
     *,
     dtype: Any | None = None,
-    max_trials: int = 1024,
+    max_trials: int = _DEFAULT_MAX_TRIALS,
 ) -> jax.Array:
     """Generates random state arrays for a discrete Hilbert space.
 
@@ -64,9 +73,61 @@ def random_state(
     Returns:
         Random state array with trailing dimension ``space.size``.
     """
-    return _nqx_random_state(
+    states, success = _random_state_with_status(
+        space, key, size, dtype=dtype, max_trials=max_trials
+    )
+    _check_rejection(success, max_trials)
+    return states
+
+
+def _random_state_with_status(
+    space: DiscreteHilbertSpace,
+    key: jax.Array,
+    size: int | tuple[int, ...] | None,
+    *,
+    dtype: Any | None,
+    max_trials: int = _DEFAULT_MAX_TRIALS,
+) -> tuple[jax.Array, jax.Array | None]:
+    """Keep the rejection verdict on device until the caller can check it."""
+    draw = _nqx_random_state(
         space, space.constraint, key, size, dtype=dtype, max_trials=max_trials
     )
+    if isinstance(draw, _RejectionDraw):
+        return draw
+    # Direct and specialized draws need neither a device flag nor a host read.
+    return draw, None
+
+
+def _check_rejection(
+    success: jax.Array | None, max_trials: int = _DEFAULT_MAX_TRIALS
+) -> None:
+    """Raise at the eager boundary, or stage a failure-only effect under JIT."""
+    if success is None:
+        return
+
+    def fail():
+        raise NeuralqxRuntimeError(
+            "Failed to sample constrained Hilbert state by rejection within "
+            f"{max_trials} trials. Register a specialized random_state dispatch "
+            "for this constraint."
+        )
+
+    if not isinstance(success, jax.core.Tracer):
+        if not bool(success):
+            fail()
+        return
+
+    @jax.custom_batching.custom_vmap
+    def check(ok):
+        jax.lax.cond(jnp.all(ok), lambda: None, lambda: io_callback(fail, None))
+
+    @check.def_vmap
+    def check_batch(_axis_size, _in_batched, ok):
+        # Reduce all mapped flags before branching. A batched cond would
+        # evaluate both branches, including the failure effect.
+        return check(ok), None
+
+    check(success)
 
 
 @dispatch
@@ -153,23 +214,9 @@ def _nqx_random_state(
     *,
     dtype: Any | None = None,
     max_trials: int = 1024,
-) -> jax.Array:
-    """Samples a generic constrained discrete space by rejection.
-
-    Raises:
-        RuntimeError: If any requested state is not accepted within
-            ``max_trials`` attempts.
-    """
-    states, accepted = _random_rejection_jit(
-        space, constraint, key, size, dtype, max_trials
-    )
-    if not bool(jnp.all(accepted)):
-        raise NeuralqxRuntimeError(
-            "Failed to sample constrained Hilbert state by rejection within "
-            f"{max_trials} trials. Register a specialized random_state dispatch "
-            "for this constraint."
-        )
-    return states
+) -> _RejectionDraw:
+    """Sample a generic constrained space and retain its rejection verdict."""
+    return _random_rejection_jit(space, constraint, key, size, dtype, max_trials)
 
 
 @partial(jax.jit, static_argnames=("space", "size", "dtype"))
@@ -193,7 +240,7 @@ def _random_rejection_jit(
     size: int | tuple[int, ...] | None,
     dtype: Any | None,
     max_trials: int,
-) -> tuple[jax.Array, jax.Array]:
+) -> _RejectionDraw:
     """JIT rejection sampler for generic constrained spaces.
 
     Args:
@@ -205,7 +252,7 @@ def _random_rejection_jit(
         max_trials: Maximum number of rejection iterations.
 
     Returns:
-        Pair containing sampled states and a boolean acceptance mask.
+        Sampled states and one boolean indicating whether all draws succeeded.
     """
     key, subkey = jax.random.split(key)
     states = _random_unconstrained(space, subkey, size, dtype)
@@ -227,7 +274,7 @@ def _random_rejection_jit(
         return trial + 1, loop_key, current, ok | proposal_ok
 
     _, _, states, accepted = jax.lax.while_loop(cond, body, (0, key, states, accepted))
-    return states, accepted
+    return _RejectionDraw(states, jnp.all(accepted))
 
 
 def _random_unconstrained(

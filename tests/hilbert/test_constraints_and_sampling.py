@@ -31,9 +31,82 @@ from neuralqx.hilbert import OrConstraint
 from neuralqx.hilbert import UniformSiteUpdate
 from neuralqx.hilbert import propose
 from neuralqx.hilbert import random_state
+from neuralqx.utils.errors import NeuralqxRuntimeError
 
 from .reference import assert_frequencies
 from .reference import product_states
+
+
+def test_callable_constraint_identity_and_explicit_cache_keys():
+    class Predicate:
+        def __call__(self, x):
+            return x[..., 0] > 0
+
+        def __eq__(self, other):
+            raise AssertionError("Predicate equality must not be evaluated")
+
+    fn = Predicate()
+    implicit = CallableDiscreteConstraint(fn)
+    same = CallableDiscreteConstraint(fn)
+    assert implicit == same and hash(implicit) == hash(same)
+    assert implicit != CallableDiscreteConstraint(Predicate())
+    assert implicit != CallableDiscreteConstraint(fn, name="positive")
+    assert implicit != CallableDiscreteConstraint(fn, hash_key=id(fn))
+    keyed = CallableDiscreteConstraint(fn, hash_key=0)
+    equivalent = CallableDiscreteConstraint(Predicate(), hash_key=0)
+    assert keyed == equivalent and hash(keyed) == hash(equivalent)
+    assert keyed != CallableDiscreteConstraint(fn, hash_key=1)
+    assert keyed != CallableDiscreteConstraint(fn, name="positive", hash_key=0)
+
+
+@pytest.mark.jaxjit
+def test_consecutive_draws_respect_captured_sectors_without_clearing_caches(triangle):
+    def sector(total):
+        predicate = CallableDiscreteConstraint(lambda x: x.sum(axis=-1) == total)
+        return HomogeneousHilbert(triangle, (-1, 1), constraint=predicate)
+
+    key = jax.random.key(42)
+    positive, negative, impossible = map(sector, (1, -1, 9))
+    for space, total in ((positive, 1), (negative, -1), (positive, 1)):
+        draws = space.random_state(key, 5, max_trials=64)
+        np.testing.assert_array_equal(draws.sum(-1), total)
+    with pytest.raises(NeuralqxRuntimeError, match="rejection within 64 trials"):
+        impossible.random_state(key, 5, max_trials=64)
+
+
+@pytest.mark.jaxjit
+def test_nested_jit_and_vmap_preserve_rejection_results_and_errors(triangle):
+    space = HomogeneousHilbert(triangle, (0, 1))
+    sector = space.with_constraint(LinearConstraint.sum((0, 1, 2), 1))
+    keys = jax.random.split(jax.random.key(21), 3)
+
+    @jax.jit
+    def draw(key):
+        return random_state(sector, key, (2, 4), dtype=jnp.int32)
+
+    actual = jax.jit(jax.vmap(draw))(keys)
+    expected = jnp.stack(
+        [sector.random_state(k, (2, 4), dtype=jnp.int32) for k in keys]
+    )
+    np.testing.assert_array_equal(actual, expected)
+    np.testing.assert_array_equal(actual.sum(-1), 1)
+
+    # One rejected row must invalidate the entire batch, even when the caller
+    # discards that row or does not consume any of the sampled values.
+    partial = space.with_constraint(
+        CallableDiscreteConstraint(lambda x: jnp.arange(x.shape[0]) != 0)
+    )
+
+    @jax.jit
+    def invalid(key):
+        partial.random_state(key, 2, max_trials=2)
+        return key
+
+    for run, arg in ((invalid, keys[0]), (jax.jit(jax.vmap(invalid)), keys)):
+        with pytest.raises(
+            jax.errors.JaxRuntimeError, match="rejection within 2 trials"
+        ):
+            jax.block_until_ready(run(arg))
 
 
 @pytest.mark.jaxjit

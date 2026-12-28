@@ -26,6 +26,9 @@ import jax.numpy as jnp
 import jax
 from jax.sharding import NamedSharding
 from jax.sharding import PartitionSpec
+from neuralqx.hilbert.random.dispatch import _check_rejection
+from neuralqx.hilbert.random.dispatch import _random_state_with_status
+from neuralqx.hilbert.space import DiscreteHilbertSpace
 from neuralqx.jax.shard_map import shard_map
 from neuralqx.jax.sharding import can_shard_samples
 from neuralqx.jax.sharding import make_sample_zeros
@@ -37,9 +40,11 @@ from neuralqx.jax.sharding import shard_sample_keys
 from neuralqx.sampler.metropolis.kernel import check_finite_support
 from neuralqx.sampler.metropolis.kernel import repair_finite_support
 from neuralqx.sampler.metropolis.kernel import scan_chain
+from neuralqx.sampler.rules.base import AbstractTransitionRule
 from neuralqx.sampler.rules.exchange import ExchangeRule
 from neuralqx.sampler.rules.exchange.kernel import exchange_batch_spmd
 from neuralqx.sampler.rules.exchange.kernel import validate_exchange
+from neuralqx.sampler.rules.functional import FunctionalRule
 from neuralqx.sampler.state import MetropolisSamplerState
 from neuralqx.sampler.state import per_chain_rule_layouts
 from neuralqx.utils.errors import NeuralqxRuntimeError
@@ -187,6 +192,46 @@ def ensure_sharded_state(state: MetropolisSamplerState) -> MetropolisSamplerStat
     )
 
 
+def draw_initial_states(
+    sampler, apply_fn, parameters, state, key, *, sharded=False
+) -> tuple[jax.Array, jax.Array | None]:
+    """Keep the default Hilbert draw pure while respecting custom initializers."""
+    rule, space = sampler.rule, sampler.hilbert
+    local_draw = type(rule).random_state_local
+    default_local = local_draw is AbstractTransitionRule.random_state_local or (
+        local_draw is FunctionalRule.random_state_local and rule.random_state_fn is None
+    )
+    if (
+        default_local
+        and (sharded or type(rule).random_state is AbstractTransitionRule.random_state)
+        and type(space).random_state is DiscreteHilbertSpace.random_state
+    ):
+        sigma, success = _random_state_with_status(
+            space, key, sampler.n_batches, dtype=sampler.dtype
+        )
+        if sharded and success is not None:
+            # One flag per sample partition. Reduce outside the manual map so
+            # predicates can be invariant on any subset of the work axes.
+            success = success[None]
+        return sigma, success
+
+    draw = rule.random_state_local if sharded else rule.random_state
+    return jnp.asarray(draw(sampler, apply_fn, parameters, state, key)), None
+
+
+def _check_sharded_rejection(success, mesh):
+    if success is None:
+        return
+    if jax.process_count() > 1 and isinstance(success, jax.core.Tracer):
+        # Under an outer jit the replicated verdict must be checked on every
+        # rank. Ordinary calls read the local replica directly.
+        jax.shard_map(
+            _check_rejection, mesh=mesh, in_specs=PartitionSpec(), out_specs=None
+        )(success)
+    else:
+        _check_rejection(success)
+
+
 def random_state_sharded(
     sampler: Any,
     apply_fn: Callable[[Any, jax.Array], jax.Array],
@@ -197,7 +242,11 @@ def random_state_sharded(
     """Generate initial chain states with one independent key per sample shard."""
     mesh = _sample_mesh_or_error()
     keys = shard_sample_keys(key, sample_partition_count(1))
-    return _random_state_sharded(sampler, apply_fn, parameters, state, keys, mesh=mesh)
+    sigma, success = _random_state_sharded(
+        sampler, apply_fn, parameters, state, keys, mesh=mesh
+    )
+    _check_sharded_rejection(success, mesh)
+    return sigma
 
 
 @partial(jax.jit, static_argnames=("apply_fn", "mesh"))
@@ -223,14 +272,8 @@ def _random_state_sharded(sampler, apply_fn, parameters, state, keys, *, mesh):
             n_steps=n_steps,
             n_accepted_per_chain=accepted,
         )
-        return jnp.asarray(
-            local_sampler.rule.random_state_local(
-                local_sampler,
-                apply_fn,
-                params,
-                local_state,
-                local_key,
-            )
+        return draw_initial_states(
+            local_sampler, apply_fn, params, local_state, local_key, sharded=True
         )
 
     mapped = shard_map(
@@ -245,9 +288,9 @@ def _random_state_sharded(sampler, apply_fn, parameters, state, keys, *, mesh):
             sample_partition_spec(1),
             PartitionSpec(),
         ),
-        out_specs=sample_partition_spec(2),
+        out_specs=(sample_partition_spec(2), sample_partition_spec(1)),
     )
-    return mapped(
+    sigma, success = mapped(
         state.sigma,
         state.log_prob,
         keys,
@@ -256,6 +299,7 @@ def _random_state_sharded(sampler, apply_fn, parameters, state, keys, *, mesh):
         state.n_accepted_per_chain,
         parameters,
     )
+    return sigma, None if success is None else jnp.all(success)
 
 
 def reset_sharded(
@@ -267,7 +311,9 @@ def reset_sharded(
     """Reset log-probabilities and counters using explicit sample shard-map."""
     mesh = _sample_mesh_or_error()
     state = ensure_sharded_state(state)
-    return _reset_sharded(sampler, apply_fn, parameters, state, mesh=mesh)
+    state, success = _reset_sharded(sampler, apply_fn, parameters, state, mesh=mesh)
+    _check_sharded_rejection(success, mesh)
+    return state
 
 
 @partial(jax.jit, static_argnames=("apply_fn", "mesh"))
@@ -286,19 +332,14 @@ def _reset_sharded(sampler, apply_fn, parameters, state, *, mesh):
             n_steps=n_steps,
             n_accepted_per_chain=accepted,
         )
+        success = None
         if sampler.reset_chains:
             local_rng, key = jax.random.split(local_rng)
-            sigma = jnp.asarray(
-                local_sampler.rule.random_state_local(
-                    local_sampler,
-                    apply_fn,
-                    params,
-                    local_state,
-                    key,
-                )
+            sigma, success = draw_initial_states(
+                local_sampler, apply_fn, params, local_state, key, sharded=True
             )
         log_prob = local_sampler.log_probability(apply_fn, params, sigma)
-        return sigma, log_prob, local_rng[None], jnp.zeros_like(accepted)
+        return sigma, log_prob, local_rng[None], jnp.zeros_like(accepted), success
 
     mapped = shard_map(
         local_reset,
@@ -317,9 +358,10 @@ def _reset_sharded(sampler, apply_fn, parameters, state, *, mesh):
             sample_partition_spec(1),
             sample_partition_spec(1),
             sample_partition_spec(1),
+            sample_partition_spec(1),
         ),
     )
-    sigma, log_prob, rng, accepted = mapped(
+    sigma, log_prob, rng, accepted, success = mapped(
         state.sigma,
         state.log_prob,
         state.rng,
@@ -329,7 +371,7 @@ def _reset_sharded(sampler, apply_fn, parameters, state, *, mesh):
         parameters,
     )
     rule_state = sampler.rule.reset(sampler, apply_fn, parameters, state)
-    return state.replace(
+    state = state.replace(
         sigma=sigma,
         log_prob=log_prob,
         rng=rng,
@@ -337,6 +379,7 @@ def _reset_sharded(sampler, apply_fn, parameters, state, *, mesh):
         n_steps=jnp.zeros_like(state.n_steps),
         n_accepted_per_chain=accepted,
     )
+    return state, None if success is None else jnp.all(success)
 
 
 def sample_chain_sharded(
