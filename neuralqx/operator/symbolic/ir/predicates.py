@@ -151,6 +151,21 @@ class PredicateExpr:
     def __invert__(self) -> PredicateExpr:
         return self.not_(self)
 
+    def __bool__(self) -> bool:
+        """Resolve Python key comparisons without evaluating a configuration."""
+        if self.op == "const":
+            return bool(self.args[0])
+        if self.op in ("eq", "ne"):
+            # Python containers truth-test the result of rich equality. Keep
+            # this structural check lazy so the DSL receives both operands.
+            left, right = self.args
+            same = left.same_as(right)
+            return same if self.op == "eq" else not same
+        raise NeuralqxTypeError(
+            "Cannot evaluate a symbolic predicate as a Python boolean. "
+            "Combine parenthesised comparisons with &, | and ~."
+        )
+
     def __str__(self) -> str:
         return _render_predicate(self)
 

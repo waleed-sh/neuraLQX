@@ -27,6 +27,7 @@ import jax
 from neuralqx.operator import symbolic as nkdsl
 
 from ..reference import fock_space
+from ..reference import homogeneous_space
 
 
 @pytest.mark.parametrize("field", ("index", "value"))
@@ -67,6 +68,107 @@ def test_scalar_equality_applies_to_composed_and_static_expressions(expr):
     assert isinstance(expr != 1, nkdsl.PredicateExpr)
 
 
+@pytest.mark.parametrize("comparison", (operator.eq, operator.ne))
+@pytest.mark.parametrize("deduplicate", (False, True))
+@pytest.mark.installed_wheel
+def test_neighbour_value_comparisons_on_all_spin_one_states(comparison, deduplicate):
+    hi = homogeneous_space((-1, 0, 1), N=4)
+    i, j = nkdsl.site("i"), nkdsl.site("j")
+    definition = (
+        nkdsl.SymbolicOperatorBuilder(hi, "neighbours", hermitian=True)
+        .for_each(("i", "j"), over=[(0, 1), (1, 2), (2, 3)])
+        .where(comparison(i.value, j.value))
+        .emit(matrix_element=1)
+        .build()
+    )
+    assert definition.to_ir().terms[0].predicate.op == comparison.__name__
+    op = definition.compile(deduplicate_connected_components=deduplicate, cache=False)
+    states = np.asarray(hi.all_states())
+    assert states.shape == (81, 4)
+    expected = comparison(states[:, :-1], states[:, 1:]).sum(axis=1)
+    np.testing.assert_array_equal(op.to_dense(), np.diag(expected))
+    _, weights = jax.jit(op.get_conn_padded)(states.reshape(9, 9, 4))
+    np.testing.assert_array_equal(weights.sum(axis=-1), expected.reshape(9, 9))
+
+
+@pytest.mark.parametrize("comparison, count", ((operator.eq, 4), (operator.ne, 12)))
+@pytest.mark.installed_wheel
+def test_pair_index_comparisons_select_diagonal_or_distinct_pairs(comparison, count):
+    hi = homogeneous_space((-1, 0, 1), N=4)
+    i, j = nkdsl.site("i"), nkdsl.site("j")
+    op = (
+        nkdsl.SymbolicOperatorBuilder(hi, "pair-count", hermitian=True)
+        .for_each_pair("i", "j")
+        .where(comparison(i.index, j.index))
+        .emit(matrix_element=1)
+        .compile(cache=False)
+    )
+    _, weights = jax.jit(op.get_conn_padded)(hi.all_states())
+    np.testing.assert_array_equal(weights.sum(axis=-1), np.full(81, count))
+
+
+def test_composed_comparisons_share_explicit_ir_and_distinguish_cache_keys():
+    hi = fock_space(n_max=2, N=2)
+    i, j = nkdsl.site("i"), nkdsl.site("j")
+    ctx = nkdsl.ExpressionContext()
+
+    def build(predicate):
+        return (
+            nkdsl.SymbolicOperatorBuilder(hi, "compare", hermitian=True)
+            .for_each_pair("i", "j")
+            .where(predicate)
+            .emit(matrix_element=1)
+            .build()
+        )
+
+    natural = build((i.index != j.index) & (i.value + 1 == j.value))
+    explicit = build(ctx.all_of(ctx.ne(i.index, j.index), ctx.eq(i.value + 1, j.value)))
+    different = build((i.index != j.index) & (i.value + 1 != j.value))
+    compiler = nkdsl.SymbolicCompiler(cache_enabled=True)
+    ir = natural.to_ir()
+    assert ir == explicit.to_ir()
+    assert ir.static_fingerprint() == explicit.to_ir().static_fingerprint()
+    assert ir.static_fingerprint() != different.to_ir().static_fingerprint()
+    compiled = compiler.compile_operator(natural)
+    assert compiler.compile_operator(explicit) is compiled
+    assert compiler.compile_operator(different) is not compiled
+    assert compiler.cache_size == 2
+
+
+@pytest.mark.parametrize("optimize", (False, True))
+def test_expression_comparisons_in_conditional_emissions_and_updates(optimize):
+    hi = fock_space(n_max=1, N=2)
+    i, j = nkdsl.site("i"), nkdsl.site("j")
+    op = (
+        nkdsl.SymbolicOperatorBuilder(hi, "conditional")
+        .for_each(("i", "j"), over=[(0, 1)])
+        .emit_if(
+            i.index != j.index,
+            nkdsl.Update.cond(i.value != j.value, if_true=nkdsl.write("i", 1)),
+            matrix_element=2,
+        )
+        .emit_else(matrix_element=3)
+        .compile(optimize_kernels=optimize, cache=False)
+    )
+    states = np.asarray(hi.all_states())
+    targets, weights = jax.jit(op.get_conn_padded)(states)
+    expected = states.copy()
+    expected[states[:, 0] != states[:, 1], 0] = 1
+    np.testing.assert_array_equal(weights.sum(axis=-1), np.full(len(states), 2))
+    np.testing.assert_array_equal(
+        np.asarray(targets)[np.asarray(weights) != 0], expected
+    )
+
+
+def test_only_constant_and_equality_predicates_have_python_truth_values():
+    x = nkdsl.site("i").value
+    assert bool(nkdsl.PredicateExpr.constant(True))
+    assert not bool(nkdsl.PredicateExpr.constant(False))
+    for predicate in (x > 0, (x == 0) | (x == 1), ~(x == 0)):
+        with pytest.raises(TypeError, match="Python boolean"):
+            bool(predicate)
+
+
 def test_expression_structural_equality_hashing_and_containers_are_preserved():
     def expression():
         return (nkdsl.site("i").value + 1) * (nkdsl.site("j").value - 2)
@@ -75,10 +177,13 @@ def test_expression_structural_equality_hashing_and_containers_are_preserved():
     same = expression()
     different = expression() + 1
 
-    assert (first == same) is True
-    assert (first != same) is False
-    assert (first == different) is False
-    assert (first != different) is True
+    assert first.same_as(same) is True
+    assert first.same_as(different) is False
+    assert first.same_as(None) is False
+    assert bool(first == same) is True
+    assert bool(first != same) is False
+    assert bool(first == different) is False
+    assert bool(first != different) is True
     assert hash(first) == hash(same) == hash((first.op, first.args))
     assert {first: "cached"}[same] == "cached"
     assert len({first, same, different}) == 2
@@ -109,9 +214,10 @@ def test_expression_subclasses_keep_dataclass_structural_comparison_rules():
 
     expr = nkdsl.AmplitudeExpr.symbol("g")
     derived = DerivedExpr.symbol("g")
-    assert (expr == derived) is False
-    assert (expr != derived) is True
-    assert (derived == DerivedExpr.symbol("g")) is True
+    assert expr.same_as(derived) is False
+    assert bool(expr == derived) is False
+    assert bool(expr != derived) is True
+    assert bool(derived == DerivedExpr.symbol("g")) is True
     assert hash(derived) == hash(expr)
 
 

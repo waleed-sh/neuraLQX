@@ -14,7 +14,7 @@ The main numerical type is [`AmplitudeExpr`](../../../api/public/neuralqx/operat
 
 For a visit with `i=2` to a state `[1, -1, 0]`, these expressions evaluate to zero and two respectively. The name `"i"` has no geometric meaning by itself. Default execution binds the fields `value` and `index`. Attribute syntax does not create additional physical quantities such as an SU(2) spin, an edge length, or a vertex valence. Construct those quantities from the stored values and the [layout](spaces.md).
 
-Use `.value` when doing arithmetic. Comparisons such as `site("i") > 0` are a supported shorthand for comparing its value. For equality between two expressions, use the explicit comparison helpers explained in [conditions and comparisons](conditions.md#compare-values-rather-than-expression-trees).
+Use `.value` when doing arithmetic. Comparisons such as `site("i") > 0` are shorthand for comparing its value. In a condition, `site("i").value != site("j").value` compares the stored labels, while `site("i").index != site("j").index` compares the coordinates. See [comparing site values and indices](conditions.md#compare-values-rather-than-expression-trees) for an example that uses both.
 
 ## Distinguish the input and completed target
 

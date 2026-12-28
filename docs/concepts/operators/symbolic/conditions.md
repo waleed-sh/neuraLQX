@@ -58,11 +58,11 @@ np.testing.assert_allclose(np.diag(nonzero.to_dense()), [1, 1, 0, 1, 1])
 
 Do not use Python `and`, `or`, `not`, or a Python `if` to choose between symbolic conditions. Those operations ask Python to make a decision while building the operator. Likewise, write `(0 < q) & (q < 2)` instead of a chained comparison. Use an explicit comparison rather than passing a numerical expression directly to `where`.
 
-## Compare values rather than expression trees
+## Compare site values and indices {#compare-values-rather-than-expression-trees}
 
-There is an important distinction in the current expression API. Comparing an `AmplitudeExpr` with a scalar, such as `q == 1`, constructs a runtime predicate. Comparing two `AmplitudeExpr` objects with `==` or `!=` compares their expression trees structurally. It does not compare their eventual numerical values.
+Two different sites can carry the same charge. For selectors `i` and `j`, the condition `i.index != j.index` excludes visits to the same coordinate. The condition `i.value == j.value` selects equal charges in the current configuration. The shorthand `i == j` also compares charges.
 
-For two state-dependent values, use `ctx.eq(left, right)` or `ctx.ne(left, right)`. The context also provides `lt`, `le`, `gt`, and `ge` when an explicit style is useful.
+The [ordered pair iterator](iterators.md) visits both orientations of each pair and includes the diagonal. Combining the conditions counts ordered pairs of distinct sites carrying equal charges.
 
 ```python
 pair_graph = nqx.graph.Graph(
@@ -70,19 +70,24 @@ pair_graph = nqx.graph.Graph(
     is_planar=True,
 )
 pair_space = nqx.hilbert.U1Hilbert(pair_graph, cutoff=1)
+i, j = s.site("i"), s.site("j")
 equal_charge = (
     s.SymbolicOperatorBuilder(pair_space, "equal_charge", hermitian=True)
-    .for_each(("i", "j"), over=[(0, 1)])
-    .where(ctx.eq(s.site("i").value, s.site("j").value))
+    .for_each_pair("i", "j")
+    .where((i.index != j.index) & (i.value == j.value))
     .emit(matrix_element=1)
     .compile()
 )
 sources = jnp.array([[1, 1], [1, -1]], dtype=pair_space.dtype)
 _, values = equal_charge.get_conn_padded(sources)
-np.testing.assert_allclose(values.sum(axis=-1), [1, 0])
+np.testing.assert_allclose(values.sum(axis=-1), [2, 0])
 ```
 
-This example selects equal charges at runtime. Accidentally using `.value == .value` between the two different selector expressions would produce a constant false condition instead, which can be reported as [`NQXDSL-W101`](messages.md#lint-code-nqxdsl-w101).
+For `[1, 1]`, both `(0, 1)` and `(1, 0)` contribute. For `[1, -1]`, neither contributes. The same comparison syntax works with arithmetic expressions, for example `i.value + 1 == j.value`.
+
+In neuraLQX 2.0.0, `==` and `!=` between two amplitude expressions could silently produce a constant condition. For code that also runs on that release, use `ctx.ne(i.index, j.index) & ctx.eq(i.value, j.value)`. Rebuild affected operators and recheck results against a small basis.
+
+To compare the structure of two expressions in Python, use [`left.same_as(right)`](../../../api/public/neuralqx/operator/symbolic/index.md#neuralqx.operator.symbolic.AmplitudeExpr.same_as). Keep symbolic comparisons inside the operator definition. Converting an equality predicate to a Python boolean compares the expression trees without reading any charges.
 
 ## Shared guards and branch guards
 

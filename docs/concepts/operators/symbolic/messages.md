@@ -56,7 +56,7 @@ The division occurs in Python between known nonzero constants. For a larger doma
 
 **`NQXDSL-W101`, warning.** A term's shared predicate is the constant false value, so the term cannot contribute. Remove an intentionally inactive term or correct the condition.
 
-One subtle cause is using `==` between two `AmplitudeExpr` objects and obtaining a structural comparison instead of a runtime predicate. Use `ExpressionContext.eq` for that case, as explained in [conditions and comparisons](conditions.md#compare-values-rather-than-expression-trees). This check does not discover every logically impossible conjunction.
+Check whether Python evaluated the condition before it reached `where`. For example, `left.same_as(right)` returns a Python boolean even when the two expressions read charges from a configuration. Pass `left == right` directly to compare the charges. See [comparing site values and indices](conditions.md#compare-values-rather-than-expression-trees). This check does not discover every logically impossible conjunction.
 
 ## Repeated emission definitions {#lint-code-nqxdsl-w103}
 
