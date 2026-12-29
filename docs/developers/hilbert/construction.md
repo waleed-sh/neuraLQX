@@ -10,7 +10,7 @@ The [scientist guide to local spaces](../../concepts/hilbert/local-spaces.md) in
 
 ## Scalar domains and vector components
 
-[`LocalRange`](../../api/public/neuralqx/hilbert/index.md#neuralqx.hilbert.LocalRange) describes values $a+si$ for $i=0,\ldots,d-1$, where `start=a`, `step=s`, and `size=d`. The step must be nonzero and the size positive. [`ExplicitLocalSpace`](../../api/public/neuralqx/hilbert/index.md#neuralqx.hilbert.ExplicitLocalSpace) stores a finite sequence in the chosen basis order. Use distinct values, since repeated labels cannot be inverted uniquely.
+[`LocalRange`](../../api/public/neuralqx/hilbert/index.md#neuralqx.hilbert.LocalRange) describes values $a+si$ for $i=0,\ldots,d-1$, where `start=a`, `step=s`, and `size=d`. The step must be nonzero and the size positive. [`ExplicitLocalSpace`](../../api/public/neuralqx/hilbert/index.md#neuralqx.hilbert.ExplicitLocalSpace) stores a finite sequence in the chosen basis order. The constructor rejects labels that coincide in the effective JAX storage dtype. For example, `16777216` and `16777217` are distinct integers but round to the same `float32` value. Use an integer dtype for these labels to preserve both basis indices.
 
 [`VectorRange`](../../api/public/neuralqx/hilbert/index.md#neuralqx.hilbert.VectorRange) attaches several components with the same scalar domain to one entity. Its `components` determines the number of stored labels. Its `local_size` remains the dimension of each scalar component. An entity with $r$ independent components of local dimension $d$ contributes $d^r$ basis configurations before constraints.
 
