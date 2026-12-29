@@ -27,6 +27,7 @@ from typing import Any
 
 import jax.numpy as jnp
 
+from neuralqx.utils.errors import NeuralqxValueError
 from neuralqx.utils.struct import field
 
 from .abstract import AbstractDiscreteConstraint
@@ -34,6 +35,10 @@ from .abstract import AbstractDiscreteConstraint
 
 class CallableDiscreteConstraint(AbstractDiscreteConstraint):
     """A discrete constraint implemented by a user-provided predicate.
+
+    For a batch, reduce over the last axis to keep one decision per state.
+    For example, ``lambda x: x.sum(axis=-1) == 1`` checks each row separately.
+    A scalar result is valid only for a single state.
 
     Args:
         fn: Callable receiving a state array and returning truth values with
@@ -64,8 +69,23 @@ class CallableDiscreteConstraint(AbstractDiscreteConstraint):
 
         Returns:
             Boolean array produced by the callable and coerced to ``jnp.bool_``.
+
+        Raises:
+            ValueError: If the predicate does not return one decision per state.
         """
-        return jnp.asarray(self.fn(states), dtype=jnp.bool_)
+        mask = jnp.asarray(self.fn(states), dtype=jnp.bool_)
+        # Compare static shapes before a scalar or singleton axis can broadcast
+        # across independent states in validation or rejection sampling.
+        shape = states.shape if hasattr(states, "shape") else jnp.asarray(states).shape
+        expected = shape[:-1]
+        if mask.shape != expected:
+            label = "" if self.name is None else f" {self.name!r}"
+            raise NeuralqxValueError(
+                f"CallableDiscreteConstraint{label} returned mask shape {mask.shape}, "
+                f"expected {expected} for states with shape {shape}. "
+                "Return one decision per state."
+            )
+        return mask
 
     def _cache_key(self) -> tuple[Any, ...]:
         # Keep explicit keys separate even when a user supplies an integer
