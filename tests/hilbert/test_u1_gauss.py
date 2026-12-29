@@ -88,7 +88,18 @@ def test_constructed_basis_is_exact_kernel_of_modular_divergence(edges, componen
     assert space.constraint.dimension(space) == space.dimension
     assert space.gauge_fixing_topology.n_free == cycle_rank
     assert space.constraints_base == space.relations
-    assert not space.is_indexable
+    assert space.is_indexable
+    # Lexicographic order is on independent charges, not the complete row.
+    sites = [
+        component * graph.n_edges + edge
+        for component in range(components)
+        for edge in space.topology.free
+    ]
+    ordered = np.asarray(sorted(basis, key=lambda x: tuple(x[sites])))
+    np.testing.assert_array_equal(space.all_states(), ordered)
+    np.testing.assert_array_equal(
+        space.states_to_numbers(ordered), np.arange(len(basis))
+    )
     np.testing.assert_array_equal(jax.jit(space.is_valid)(rows), valid)
     np.testing.assert_array_equal(jax.vmap(space.is_gauge_invariant)(rows), valid)
     projected = np.asarray(jax.jit(space.reimpose_gauge_fixing)(rows))
