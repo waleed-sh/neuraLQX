@@ -24,6 +24,7 @@ title: Changelog
 - The [GPU installation guide](../distributed/single-gpu.md#using-an-existing-gpu-runtime) now explains how to reuse a working JAX GPU backend in Google Colab and avoid installing a second CUDA plugin. ([PR #8](https://github.com/waleed-sh/neuraLQX/pull/8))
 - [`AmplitudeExpr.same_as`](public/neuralqx/operator/symbolic/index.md#neuralqx.operator.symbolic.AmplitudeExpr.same_as) now compares each pair of shared subexpressions once. This avoids exponential work when comparing expressions built by repeated squaring. ([Issue #26](https://github.com/waleed-sh/neuraLQX/issues/26), [PR #31](https://github.com/waleed-sh/neuraLQX/pull/31))
 - When the single-device VQS connection tests fail, GitHub Actions now summarises the failures and includes the JUnit report in the CPU job artifacts when available. ([Issue #27](https://github.com/waleed-sh/neuraLQX/issues/27), [PR #32](https://github.com/waleed-sh/neuraLQX/pull/32))
+- With `show_progress=True`, [variational drivers](../concepts/drivers/running.md#progress-records-and-return-values) now check whether to refresh the objective every five steps (`progress_every=5`) and use a minimum display interval of 0.1 seconds (`progress_min_interval=0.1`). Optimisation steps and measurements run at the same frequency as before.
 
 ### Bug fixes {#v2-1-0-bug-fixes}
 

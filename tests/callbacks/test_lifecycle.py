@@ -53,6 +53,23 @@ EVENTS = (
 )
 
 
+@pytest.mark.parametrize(
+    "options, expected",
+    [({}, (5, 0.1)), ({"progress_every": 1, "progress_min_interval": 0.0}, (1, 0.0))],
+)
+def test_driver_progress_defaults_and_overrides(monkeypatch, options, expected):
+    settings = []
+
+    def capture(bar, context):
+        settings.append((bar.every, bar.min_interval))
+
+    monkeypatch.setattr(cb.ProgressBar, "run_started", capture)
+    driver = QuadraticDriver()
+    driver.run(7, show_progress=True, **options)
+    assert settings == [expected]
+    assert driver.step_count == 7
+
+
 def test_control_merge_has_a_neutral_element_and_preserves_first_reason():
     controls = [
         cb.CallbackControl.continue_(),
