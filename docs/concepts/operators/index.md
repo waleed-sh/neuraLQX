@@ -93,6 +93,8 @@ $$
 
 This quantity vanishes precisely when $A|\psi\rangle=0$. The [`Squared`](../../api/public/neuralqx/operator/index.md#neuralqx.operator.Squared) wrapper records this factorisation so that the expectation engine can use the [squared estimator trick](squared-estimators.md). It avoids constructing the full product connectivity simply to measure an action norm.
 
+[`QuantumFluctuation`](../../api/public/neuralqx/operator/index.md#neuralqx.operator.QuantumFluctuation) measures the part of this squared norm left after subtracting the squared mean. With two actions it measures a connected correlation. The [quantum fluctuations guide](quantum-fluctuations.md) shows how to estimate its uncertainty and use it in a loss.
+
 A penalty can describe a different kind of objective. For instance, you might penalise an expectation value that is too small. Such a cost is a function $f(\langle A\rangle)$ of a state-dependent mean. It is not generally the expectation of a new matrix obtained by applying $f$ to $A$. The [penalties guide](penalties.md) explains the distinction and how to combine these costs with a constraint objective.
 
 ## The interfaces you will encounter

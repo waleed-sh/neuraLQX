@@ -120,7 +120,7 @@ $$
 C_{12}=\langle P_1P_2\rangle-\langle P_1\rangle\langle P_2\rangle
 $$
 
-vanishes. In a correlated variational state, or after restricting the basis by gauge conditions, the joint probability need not factorise.
+vanishes. In a correlated variational state, or after restricting the basis by gauge conditions, the joint probability need not factorise. Use [`state.expect(QuantumFluctuation(first, second))`](quantum-fluctuations.md) to estimate the connected correlation and its uncertainty from the same samples.
 
 Repeated identical projectors have no additional effect. Incompatible charge selections on the same component give zero. An empty selection passed to `n_point_function` gives the identity. With `ChargeColoringOperator`, pass flat component indices and scalar charges instead of base-edge indices and charge vectors.
 
