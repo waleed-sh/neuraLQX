@@ -136,7 +136,7 @@ class LocalRange(AbstractLocalSpace):
         return raw.astype(jnp.int32)
 
     def contains(self, values: Any) -> jax.Array:
-        """Checks whether values lie exactly on this finite range.
+        """Checks membership in the finite range, allowing floating-point roundoff.
 
         Args:
             values: Candidate local values.
@@ -146,13 +146,44 @@ class LocalRange(AbstractLocalSpace):
             grid.
         """
         original = jnp.asarray(values)
+        if np.issubdtype(self.dtype, np.floating):
+            return _float_grid_contains(self, original, xp=jnp)
         vals = original.astype(self.dtype)
         idx = self.values_to_indices(vals)
         in_range = (idx >= 0) & (idx < self.size)
         reconstructed = self.indices_to_values(idx, dtype=self.dtype)
-        if np.issubdtype(self.dtype, np.floating):
-            return in_range & jnp.isclose(vals, reconstructed)
         return in_range & (original == vals) & (vals == reconstructed)
+
+
+def _float_grid_contains(space: LocalRange, values: Any, *, xp: Any) -> Any:
+    """Use the same grid and roundoff budget in JAX and host diagnostics."""
+    dtype = jax.dtypes.canonicalize_dtype(space.dtype)
+    start = xp.asarray(space.start, dtype=dtype)
+    step = xp.asarray(space.step, dtype=dtype)
+    values = xp.asarray(values)
+    rounded = values.astype(dtype)
+    index = xp.rint((rounded - start) / step)
+    label = start + index * step
+
+    # Compare before narrowing a wider candidate to the grid dtype. Include
+    # the origin in the scale because fused and unfused multiply-adds can
+    # disagree even when the final label is zero.
+    error = xp.abs(values.astype(xp.result_type(values.dtype, dtype)) - label)
+    eps = np.finfo(dtype).eps
+    if np.issubdtype(values.dtype, np.floating):
+        eps = max(eps, np.finfo(values.dtype).eps)
+    roundoff = (2 * eps) * xp.maximum(xp.abs(start), xp.abs(label))
+    # Leave a gap around every midpoint even at the limit of precision.
+    in_range = (index >= 0) & (index <= space.size - 1)
+    on_grid = in_range & (error <= roundoff) & (4 * error < xp.abs(step))
+    if np.issubdtype(values.dtype, np.integer):
+        # JAX may promote an integer and a float32 to float32, losing the
+        # integer's low bits. Guard the saturating cast at the upper limit.
+        upper = float(np.iinfo(values.dtype).max + 1)
+        if upper <= np.finfo(dtype).max:
+            on_grid &= rounded < upper
+        on_grid &= rounded.astype(values.dtype) == values
+    return on_grid
 
 
 def _integer_range_indices(values, starts, steps):
