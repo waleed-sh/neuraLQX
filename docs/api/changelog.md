@@ -8,21 +8,24 @@ title: Changelog
 
     For earlier releases, see the [v1.X changelog archived with v1.1.3](https://neuralqx.readthedocs.io/en/v1.1.3/change_log.html).
 
-## neuraLQX v2.0.1 (Unreleased) {#neuralqx-v2-0-1}
+## neuraLQX v2.1.0 (Unreleased) {#neuralqx-v2-1-0}
 
-### Breaking changes {#v2-0-1-breaking-changes}
+### Breaking changes {#v2-1-0-breaking-changes}
 
 - Comparing two [`AmplitudeExpr`](public/neuralqx/operator/symbolic/index.md#neuralqx.operator.symbolic.AmplitudeExpr) objects with `==` or `!=` now returns a [`PredicateExpr`](public/neuralqx/operator/symbolic/index.md#neuralqx.operator.symbolic.PredicateExpr). Python truth tests on ordering comparisons and compound predicates now raise `TypeError`. Use `&`, `|` and `~` to [combine symbolic conditions](../concepts/operators/symbolic/conditions.md#compose-logical-expressions). ([PR #10](https://github.com/waleed-sh/neuraLQX/pull/10))
 
-### New features {#v2-0-1-new-features}
+### New features {#v2-1-0-new-features}
 
 - [`AmplitudeExpr.same_as`](public/neuralqx/operator/symbolic/index.md#neuralqx.operator.symbolic.AmplitudeExpr.same_as) compares the structure of two expressions and returns a Python `bool`. Use `left.same_as(right)` in place of `(left == right) is True`. Dictionary keys and sets still use structural equality. ([PR #10](https://github.com/waleed-sh/neuraLQX/pull/10))
+- [`QuantumFluctuation`](public/neuralqx/operator/index.md#neuralqx.operator.QuantumFluctuation) measures quantum variances and connected correlations. With two operators, you can choose an ordered or symmetrized product. You can [optimise these quantities](../concepts/operators/quantum-fluctuations.md#optimise-a-fluctuation) or use `jackknife=True` to [estimate bias and uncertainty](../concepts/operators/quantum-fluctuations.md#read-the-uncertainty) across independent chains. ([Issue #33](https://github.com/waleed-sh/neuraLQX/issues/33), [PR #34](https://github.com/waleed-sh/neuraLQX/pull/34))
 
-### Changes {#v2-0-1-changes}
+### Changes {#v2-1-0-changes}
 
 - The [GPU installation guide](../distributed/single-gpu.md#using-an-existing-gpu-runtime) now explains how to reuse a working JAX GPU backend in Google Colab and avoid installing a second CUDA plugin. ([PR #8](https://github.com/waleed-sh/neuraLQX/pull/8))
+- [`AmplitudeExpr.same_as`](public/neuralqx/operator/symbolic/index.md#neuralqx.operator.symbolic.AmplitudeExpr.same_as) now compares each pair of shared subexpressions once. This avoids exponential work when comparing expressions built by repeated squaring. ([Issue #26](https://github.com/waleed-sh/neuraLQX/issues/26), [PR #31](https://github.com/waleed-sh/neuraLQX/pull/31))
+- When the single-device VQS connection tests fail, GitHub Actions now summarises the failures and includes the JUnit report in the CPU job artifacts when available. ([Issue #27](https://github.com/waleed-sh/neuraLQX/issues/27), [PR #32](https://github.com/waleed-sh/neuraLQX/pull/32))
 
-### Bug fixes {#v2-0-1-bug-fixes}
+### Bug fixes {#v2-1-0-bug-fixes}
 
 - [`CallableDiscreteConstraint`](public/neuralqx/hilbert/index.md#neuralqx.hilbert.CallableDiscreteConstraint) now distinguishes predicates by callable identity unless you supply a `hash_key`. Previously, switching predicates could silently reuse the first constraint and sample the wrong sector. ([Issue #4](https://github.com/waleed-sh/neuraLQX/issues/4), [PR #6](https://github.com/waleed-sh/neuraLQX/pull/6))
 - Generic rejection sampling in [`random_state`](public/neuralqx/hilbert/index.md#neuralqx.hilbert.random_state) now works under `jax.jit` and when [Metropolis chains](../concepts/samplers/metropolis.md) are initialised or redrawn. Sampling still reports failure if any partition exhausts its trial budget. ([Issue #5](https://github.com/waleed-sh/neuraLQX/issues/5), [PR #6](https://github.com/waleed-sh/neuraLQX/pull/6))
@@ -34,11 +37,14 @@ title: Changelog
 - [`ExplicitLocalSpace`](public/neuralqx/hilbert/index.md#neuralqx.hilbert.ExplicitLocalSpace) now rejects `NaN` and duplicate basis labels. This includes distinct values that become equal at the precision JAX uses to store them. ([Issue #14](https://github.com/waleed-sh/neuraLQX/issues/14), [PR #20](https://github.com/waleed-sh/neuraLQX/pull/20))
 - [`LocalRange.contains`](public/neuralqx/hilbert/index.md#neuralqx.hilbert.LocalRange.contains) now limits the tolerance for floating-point roundoff according to the grid spacing. Previously, a range with a large starting value could accept points halfway between adjacent labels. Symbolic diagnostics use the same tolerance. ([Issue #15](https://github.com/waleed-sh/neuraLQX/issues/15), [PR #21](https://github.com/waleed-sh/neuraLQX/pull/21))
 - [`numbers_to_states`](public/neuralqx/hilbert/index.md#neuralqx.hilbert.DiscreteHilbertSpace.numbers_to_states) now rejects non-integer and out-of-range labels by default for product bases and exact SU(2) bases. Previously, an invalid label could silently decode to a valid state. ([Issue #16](https://github.com/waleed-sh/neuraLQX/issues/16), [PR #22](https://github.com/waleed-sh/neuraLQX/pull/22))
+- [`states_to_numbers`](public/neuralqx/hilbert/index.md#neuralqx.hilbert.DiscreteHilbertSpace.states_to_numbers) with `validate=True` now works under `jax.jit` and `jax.vmap` for product bases and exact SU(2) bases. Exact SU(2) ranking also rejects configurations missing from the enumerated basis. ([Issue #23](https://github.com/waleed-sh/neuraLQX/issues/23), [PR #28](https://github.com/waleed-sh/neuraLQX/pull/28))
+- [`FunctionalRule`](public/neuralqx/sampler/index.md#neuralqx.sampler.FunctionalRule) now distinguishes all four callbacks when JAX caches a compiled rule. Previously, rules that shared a transition function could use the wrong callback to initialise or reset a chain or draw a random state. ([Issue #24](https://github.com/waleed-sh/neuraLQX/issues/24), [PR #29](https://github.com/waleed-sh/neuraLQX/pull/29))
+- [Model adapters](../developers/networks/parameters.md) now distinguish different computations even when their hashes match. Previously, a hash collision between static JAX arguments could cause a model to reuse code compiled for another model. ([Issue #25](https://github.com/waleed-sh/neuraLQX/issues/25), [PR #30](https://github.com/waleed-sh/neuraLQX/pull/30))
 
-### Deprecations {#v2-0-1-deprecations}
+### Deprecations {#v2-1-0-deprecations}
 
 None
 
-### Experimental {#v2-0-1-experimental}
+### Experimental {#v2-1-0-experimental}
 
 None
