@@ -13,7 +13,7 @@
 # limitations under the License.
 
 
-"""Basis decoding must preserve a label or report that it is invalid."""
+"""Checked basis conversions preserve valid inputs and reject invalid ones."""
 
 import jax.numpy as jnp
 import numpy as np
@@ -40,6 +40,77 @@ def basis(request, triangle, dipole):
         domains = {0: (3, -1), 1: (2, 0, 7), 2: (0, 1)}
         return HeterogeneousHilbert(triangle, HeterogeneousLocalSpace(edge_spaces=domains))
     return HomogeneousHilbert(triangle, (3, -1))
+
+
+@pytest.mark.jaxjit
+@pytest.mark.installed_wheel
+def test_checked_ranking_survives_nested_batching_and_unused_results(basis):
+    def rank(x):
+        return basis.states_to_numbers(x, validate=True)
+
+    labels = np.array([[0, basis.n_states - 1], [1, 0]], dtype=np.int32)
+    states = basis.numbers_to_states_python(labels)
+    invalid = states.astype(jnp.float32).at[1, 0, 0].set(0.5)
+    with pytest.raises(NeuralqxValueError, match="Hilbert space"):
+        rank(invalid)
+    with pytest.raises(NeuralqxValueError, match="Hilbert space"):
+        basis.states_to_numbers_python(invalid, validate=True)
+
+    checked = jax.jit(rank)
+    np.testing.assert_array_equal(checked(states), labels)
+    assert checked(states[0, 1]).shape == ()
+    assert checked(states[:, :0]).shape == (2, 0)
+    mapped = jax.jit(jax.vmap(jax.vmap(checked)))
+    np.testing.assert_array_equal(mapped(states), labels)
+    for fn in (checked, mapped):
+        with pytest.raises(jax.errors.JaxRuntimeError, match="Hilbert space"):
+            jax.block_until_ready(fn(invalid))
+
+    @jax.jit
+    def discard(batch):
+        rank(batch)
+        return batch[0, 0]
+
+    with pytest.raises(jax.errors.JaxRuntimeError, match="Hilbert space"):
+        jax.block_until_ready(discard(invalid))
+    assert not jax.make_jaxpr(basis.states_to_numbers)(states).effects
+
+
+@pytest.mark.jaxjit
+def test_checked_ranking_never_aliases_a_missing_exact_row_to_zero(dipole, monkeypatch):
+    states = SU2GaugeInvariantHilbert(dipole, cutoff=1, exact=True).all_states()
+    # Simulate an incomplete enumeration. Admissibility alone cannot detect it.
+    monkeypatch.setattr(
+        "neuralqx.hilbert.su2.spaces.gauge_invariant.enumerate_exact_states",
+        lambda **_: np.asarray(states[:-1]),
+    )
+    basis = SU2GaugeInvariantHilbert(dipole, cutoff=1, exact=True)
+    assert bool(basis.is_valid(states[-1]))
+    with pytest.raises(NeuralqxValueError, match="exact SU"):
+        basis.states_to_numbers(states[-1], validate=True)
+    checked = jax.jit(lambda x: basis.states_to_numbers(x, validate=True))
+    with pytest.raises(jax.errors.JaxRuntimeError, match="exact SU"):
+        jax.block_until_ready(checked(states))
+
+
+@pytest.mark.multidevice
+@pytest.mark.jaxjit
+def test_checked_ranking_preserves_shards_and_detects_a_bad_remote_row(basis):
+    devices = np.asarray(jax.local_devices())
+    mesh = jax.sharding.Mesh(devices, ("batch",))
+    rows = jax.sharding.NamedSharding(mesh, jax.sharding.PartitionSpec("batch", None))
+    labels = jax.sharding.NamedSharding(mesh, jax.sharding.PartitionSpec("batch"))
+    expected = np.tile(np.array([0, basis.n_states - 1], np.int32), devices.size)
+    host = np.array(basis.numbers_to_states_python(expected))
+    placed = jax.device_put(host, rows)
+    checked = jax.jit(lambda x: basis.states_to_numbers(x, validate=True), out_shardings=labels)
+    with jax.transfer_guard("disallow"):
+        actual = checked(placed).block_until_ready()
+    assert actual.sharding.is_equivalent_to(labels, ndim=1)
+    np.testing.assert_array_equal(actual, expected)
+    host[-1, 0] = 99
+    with pytest.raises(jax.errors.JaxRuntimeError, match="Hilbert space"):
+        jax.block_until_ready(checked(jax.device_put(host, rows)))
 
 
 @pytest.mark.installed_wheel

@@ -77,6 +77,12 @@ def main(address, rank, count):
         check_slices(configurations, table, partitions=jax.device_count())
         ranks = jax.jit(mixed.states_to_numbers, out_shardings=layout)(configurations)
         check_slices(ranks, np.arange(12), partitions=jax.device_count())
+        checked_rank = jax.jit(
+            lambda x: mixed.states_to_numbers(x, validate=True), out_shardings=layout
+        )
+        with jax.transfer_guard("disallow"):
+            checked = checked_rank(configurations).block_until_ready()
+        check_slices(checked, np.arange(12), partitions=jax.device_count())
         pw = SU2PeterWeylHilbert(path, two_j_max=2)
         triples = np.array(
             [

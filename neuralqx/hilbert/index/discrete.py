@@ -30,11 +30,16 @@ import numpy as np
 
 import jax
 from neuralqx.hilbert.space.discrete import DiscreteHilbertSpace
+from neuralqx.hilbert.utils._validation import check_success
 from neuralqx.utils.errors import NeuralqxRuntimeError
 from neuralqx.utils.errors import NeuralqxValueError
 
 from ._labels import checked_labels
 from ._labels import integer_label
+
+
+def _invalid_states() -> None:
+    raise NeuralqxValueError("states contain values outside the Hilbert space.")
 
 
 def states_to_numbers(
@@ -45,14 +50,15 @@ def states_to_numbers(
     Args:
         space: Indexable unconstrained discrete Hilbert space.
         states: State array whose trailing dimension equals ``space.size``.
-        validate: Whether to check membership before ranking.
+        validate: Check membership before returning labels. Keep this option
+            static under JIT. Only a failed compiled check calls the host.
 
     Returns:
         JAX integer labels matching the input batch shape.
     """
     _ensure_jax_indexable(space)
-    if validate and not bool(jnp.all(space.is_valid(states))):
-        raise NeuralqxValueError("states contain values outside the Hilbert space.")
+    if validate:
+        check_success(jnp.all(space.is_valid(states)), _invalid_states)
 
     local = space.states_to_local_indices(states).astype(jnp.int32)
     single = local.ndim == 1
@@ -112,7 +118,7 @@ def states_to_numbers_python(
             "Generic constrained ranking would require enumeration."
         )
     if validate and not bool(jnp.all(space.is_valid(states))):
-        raise NeuralqxValueError("states contain values outside the Hilbert space.")
+        _invalid_states()
 
     local = np.asarray(jax.device_get(space.states_to_local_indices(states)))
     single = local.ndim == 1
