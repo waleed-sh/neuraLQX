@@ -41,6 +41,7 @@ from .kernels import discrete_operator_terms_local_values
 from .kernels import squared_operator_local_values
 from .operators import discrete_linear_terms
 from .operators import is_operator_sequence
+from .operators import mean_variance_loss
 from .operators import needs_nodal_residual
 from .options import LocalEstimatorOptions
 from .statistics import LocalEstimators
@@ -83,6 +84,8 @@ def local_estimators(
         from .importance import importance_local_estimators
 
         return importance_local_estimators(vstate, operator, samples, options)
+    if mean_variance_loss(operator) is not None:
+        return _fluctuation_rows(vstate, operator, samples, options)
     if options.operator_sharding is True or (
         options.operator_sharding is None and config.get("operator_sharding_enabled")
     ):
@@ -173,6 +176,10 @@ def _fluctuation_local_estimator_kernel(
     samples: Any,
     options: LocalEstimatorOptions,
 ) -> LocalEstimators:
+    return _fluctuation_rows(vstate, operator, samples, options)
+
+
+def _fluctuation_rows(vstate, operator, samples, options):
     from .fluctuations import prepare_fluctuation
 
     flat = jnp.asarray(samples).reshape((-1, vstate.hilbert.size))

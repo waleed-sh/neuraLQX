@@ -61,6 +61,7 @@ def fluctuation_gradient(vstate, operator, kwargs):
         flat,
         plan.connections,
         None if measure is None else measure.log_density.reshape(-1),
+        variance_weight=plan.variance_weight,
         moment=plan.moment,
         layout=plan.layout,
         sample_shape=shape,
@@ -87,10 +88,13 @@ def _pullback(
     layout,
     sample_shape,
     chunk_size,
+    variance_weight=None,
 ):
     # This pullback only differentiates the global ratio. For adaptive
     # sampling the per-row JVP must still differentiate the centring means.
-    plan = FluctuationPlan(replace(moment, detach_centers=True), connections, layout)
+    plan = FluctuationPlan(
+        replace(moment, detach_centers=True), connections, layout, variance_weight
+    )
     coordinates, reassemble = split_tree_to_real(parameters)
 
     def loss(params):
@@ -104,7 +108,10 @@ def _pullback(
             centered = jax.lax.stop_gradient(values - values.mean())
             score = aux - jax.lax.stop_gradient(aux)
             return jnp.mean(values + centered * score), (values, None)
-        return values.sum() / aux.sum(), (values, aux)
+        mean = values.sum() / aux.sum()
+        if variance_weight is not None and moment.real_a:
+            mean = mean.real
+        return mean, (values, aux)
 
     value, pullback, (rows, norm) = vjp(loss, coordinates, has_aux=True)
     gradient = reassemble(pullback(jnp.ones_like(value))[0])

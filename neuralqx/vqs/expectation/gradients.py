@@ -55,6 +55,7 @@ from neuralqx.vqs.estimators.kernels import squared_operator_local_values
 from neuralqx.vqs.estimators.operators import discrete_linear_terms
 from neuralqx.vqs.estimators.operators import is_operator_sequence
 from neuralqx.vqs.estimators.operators import linear_operator_terms
+from neuralqx.vqs.estimators.operators import mean_variance_loss
 from neuralqx.vqs.estimators.operators import needs_nodal_residual
 from neuralqx.vqs.estimators.options import LocalEstimatorOptions
 from neuralqx.vqs.estimators.sharded import chunked_model_layout
@@ -84,7 +85,7 @@ def expect_and_grad(
     **kwargs: Any,
 ) -> tuple[Stats, Any]:
     """Estimate expectation statistics and optimizer-compatible gradients."""
-    if isinstance(operator, QuantumFluctuation):
+    if isinstance(operator, QuantumFluctuation) or mean_variance_loss(operator) is not None:
         if use_covariance:
             raise NeuralqxValueError(
                 "Covariance gradients omit the fluctuation estimator derivative."

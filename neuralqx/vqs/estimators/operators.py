@@ -30,6 +30,7 @@ from neuralqx.jax.sharding.placement import replica_layout
 from neuralqx.jax.sharding.placement import shared_operand
 from neuralqx.operator import AbstractOperator
 from neuralqx.operator import DiscreteOperator
+from neuralqx.operator import QuantumFluctuation
 from neuralqx.operator import ScaledOperator
 from neuralqx.operator import SumOfSquares
 from neuralqx.operator import SumOperator
@@ -52,6 +53,32 @@ def is_operator_sequence(operator: Any) -> bool:
         isinstance(operator, Sequence)
         and not isinstance(operator, (str, bytes, AbstractOperator))
     )
+
+
+def mean_variance_loss(operator):
+    """Recognise a shared parent in H + weight * Var(H), in either order.
+
+    Identity is only a work-sharing hint. Separate equivalent operators take
+    the general sequence path and retain their own matrix elements.
+    """
+    if not isinstance(operator, (list, tuple)) or len(operator) != 2:
+        return None
+    left, right = operator
+    if type(left) is PenaltyCost:
+        left, right = right, left
+    if (
+        isinstance(left, DiscreteOperator)
+        and type(right) is PenaltyCost
+        and type(right.operator) is QuantumFluctuation
+        and right.operator.other is None
+        and right.operator.operator is left
+        # A non-Hermitian mean can use a separate adjoint estimator whose
+        # finite-batch derivative differs from a direct pullback.
+        and left.is_hermitian
+        and not jnp.iscomplexobj(right.factor)
+    ):
+        return right.operator, right.factor
+    return None
 
 
 def as_operator_sequence(operator: Any) -> tuple[Any, ...]:

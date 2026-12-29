@@ -26,6 +26,7 @@ from neuralqx.vqs.estimators.options import LocalEstimatorOptions
 from neuralqx.vqs.expectation.fluctuations import _pullback
 from tests.operators.reference import A
 from tests.operators.reference import B
+from tests.operators.reference import C
 from tests.sharding.layouts import execution
 from tests.sharding.vqs.test_connection_tiles import _COLLECTIVE
 from tests.vqs.reference import PROPOSAL_COUNTS
@@ -40,7 +41,7 @@ pytestmark = [pytest.mark.multidevice, pytest.mark.jaxjit]
 
 def check_fluctuations(weighted, width, *, guard=False):
     """The basis populations differ across workers, including the two ranks."""
-    state, (a, b, _), params, labels = state_and_batch(
+    state, (a, b, c), params, labels = state_and_batch(
         importance=weighted, chains=jax.device_count(), width=width, log_shift=16.0
     )
     psi = wave(params)
@@ -77,9 +78,21 @@ def check_fluctuations(weighted, width, *, guard=False):
     results = jax.block_until_ready(state.expect_and_grad(variance, **opts))
     check_owned(results[0].mean, dense(psi, A))
     check_gradient(params, results[1], lambda q: dense(wave(q), A))
+    mixed = (c, 0.25 * QF(c))
+
+    def loss(q):
+        psi = wave(q)
+        return np.vdot(psi, C @ psi).real / np.vdot(psi, psi).real + 0.25 * dense(psi, C)
+
+    measured = state.expect(mixed, **opts)
+    joint, derivative = state.expect_and_grad(mixed, **opts)
+    check_owned(joint.mean, loss(params))
+    check_owned(joint.variance, measured.variance)
+    check_gradient(params, derivative, loss)
     if guard:
         with jax.transfer_guard("disallow"):
             jax.block_until_ready(state.expect_and_grad(variance, **opts))
+            jax.block_until_ready(state.expect_and_grad(mixed, **opts))
 
 
 @pytest.mark.parametrize("weighted", [False, True])

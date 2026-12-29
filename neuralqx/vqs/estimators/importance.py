@@ -45,6 +45,7 @@ from .connectivity import _apply_active
 from .connectivity import prepare_estimator
 from .kernels import prepare_discrete_connections
 from .operators import linear_operator_terms
+from .operators import mean_variance_loss
 from .operators import needs_nodal_residual
 from .sharded import sample_layout
 from .utils import validate_operator_hilbert
@@ -85,7 +86,7 @@ def prepare_importance(vstate, operator, samples, options):
 
     from .residual import prepare_residual
 
-    if isinstance(operator, QuantumFluctuation):
+    if isinstance(operator, QuantumFluctuation) or mean_variance_loss(operator) is not None:
         from .fluctuations import prepare_fluctuation
 
         plan = prepare_fluctuation(vstate, operator, flat, options)

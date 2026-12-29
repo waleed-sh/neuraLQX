@@ -198,3 +198,54 @@ def test_adaptive_sampling_differentiates_the_joint_influence_once_for_each_batc
         check_owned(grad["table"], [[derivative]])
         check_owned(state.sampling_exponent, expected)
         assert state.sample_measure is measure
+
+
+@pytest.mark.parametrize("weighted", [False, True])
+def test_energy_and_variance_share_action_rows_and_match_independent_terms(weighted):
+    from neuralqx.vqs.estimators.fluctuations import prepare_fluctuation
+    from neuralqx.vqs.estimators.options import LocalEstimatorOptions
+
+    state, (_, _, c), params, _ = state_and_batch(importance=weighted, chains=2)
+    variance = QF(c)
+    loss = (c, 0.35 * variance)
+    flat = state.samples.reshape(-1, 1)
+    plan = prepare_fluctuation(state, loss, flat, LocalEstimatorOptions())
+    assert len(plan.connections) == 2
+
+    def objective(q):
+        psi = wave(q)
+        mean = np.vdot(psi, C @ psi).real / np.vdot(psi, psi).real
+        return mean + 0.35 * dense(psi, C)
+
+    independent = (c.replace(matrix=c.matrix.copy()), 0.35 * variance)
+    separate, gradient = state.expect_and_grad(independent)
+    for terms in (loss, loss[::-1]):
+        stats, grad = state.expect_and_grad(terms)
+        measured = state.expect(terms)
+        for key in ("mean", "variance", "error_of_mean"):
+            check_owned(getattr(stats, key), getattr(separate, key))
+            check_owned(getattr(measured, key), getattr(separate, key))
+        check_owned(stats.mean, objective(params))
+        check_gradient(params, grad, objective)
+        for name in params:
+            check_owned(grad[name], gradient[name])
+
+
+@pytest.mark.parametrize("weighted", [False, True])
+def test_work_sharing_does_not_change_finite_sample_objectives_or_gradients(weighted):
+    state, (a, _, c), _, _ = state_and_batch(importance=weighted)
+    batch = jnp.array([[[1], [1], [2]]])
+    if weighted:
+        state.set_samples(batch, log_density=jnp.zeros((1, 3)))
+    else:
+        state.samples = batch
+    for op in (c, a):
+        penalty = 0.25 * QF(op)
+        same, grad = state.expect_and_grad((op, penalty))
+        independent, reference = state.expect_and_grad(
+            (op.replace(matrix=op.matrix.copy()), penalty)
+        )
+        for key in ("mean", "variance", "error_of_mean"):
+            check_owned(getattr(same, key), getattr(independent, key))
+        for name in grad:
+            check_owned(grad[name], reference[name])

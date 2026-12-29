@@ -32,6 +32,7 @@ from neuralqx.utils.stats import statistics
 from .importance import _amplitude_reference
 from .importance import _scaled_action
 from .kernels import prepare_discrete_connections
+from .operators import mean_variance_loss
 from .sharded import model_work_layout
 
 
@@ -56,6 +57,7 @@ class FluctuationPlan:
     moment: _Moment
     connections: tuple
     layout: object
+    variance_weight: object = None
 
     def evaluate(self, apply, variables, samples, *, chunk_size, log_density=None):
         return _evaluate(
@@ -64,6 +66,7 @@ class FluctuationPlan:
             samples,
             self.connections,
             log_density,
+            self.variance_weight,
             moment=self.moment,
             chunk_size=chunk_size,
             layout=self.layout,
@@ -81,6 +84,16 @@ def prepare_fluctuation(vstate, operator, flat, options, *, with_score=False, ja
         raise NeuralqxValueError(
             "Quantum fluctuations require Born sampling or explicit importance weights."
         )
+    variance_weight = None
+    combined = mean_variance_loss(operator)
+    if combined is not None:
+        from neuralqx.jax.sharding.placement import replicas_for
+        from neuralqx.jax.sharding.placement import shared_operand
+
+        operator, variance_weight = combined
+        replicas = replicas_for(flat)
+        if replicas is not None:
+            variance_weight = shared_operand(variance_weight, replicas)
     actions = operator._moment_actions
     single = operator.other is None
     same = single or operator.operator is operator.other
@@ -112,7 +125,9 @@ def prepare_fluctuation(vstate, operator, flat, options, *, with_score=False, ja
         )
         for action in actions
     )
-    return FluctuationPlan(moment, connections, model_work_layout(flat, vstate.variables))
+    return FluctuationPlan(
+        moment, connections, model_work_layout(flat, vstate.variables), variance_weight
+    )
 
 
 def _actions(apply, variables, samples, connections, density, moment, chunk_size, axes):
@@ -142,7 +157,7 @@ def _actions(apply, variables, samples, connections, density, moment, chunk_size
     return source, tuple(action(c) for c in connections)
 
 
-def _influence(moment, amplitude, actions, weighted):
+def _influence(moment, amplitude, actions, weighted, variance_weight):
     """Return the connected estimate plus its centred first-order influence.
 
     For x = <A>, y = <B>, each row contributes n_AB - y n_A - x n_B
@@ -194,6 +209,9 @@ def _influence(moment, amplitude, actions, weighted):
         numerator = joint - y * na - x * nb + (x * y) * d
     if moment.real_result:
         numerator = numerator.real
+    if variance_weight is not None:
+        # Keep the original complex energy rows for joint chain statistics.
+        numerator = multiplier * a + variance_weight * numerator
     if moment.jackknife_shape is not None:
         return _jackknife(moment, numerator, d, na - x * d, nb - y * d, weighted)
     return numerator, d if weighted else None
@@ -232,7 +250,9 @@ def _jackknife(moment, numerator, d, da, db, weighted):
 
 
 @partial(jax.jit, static_argnames=("apply", "moment", "chunk_size", "layout"))
-def _evaluate(apply, variables, samples, connections, density, *, moment, chunk_size, layout):
+def _evaluate(
+    apply, variables, samples, connections, density, variance_weight, *, moment, chunk_size, layout
+):
     if layout is None:
         source, actions = _actions(
             apply, variables, samples, connections, density, moment, chunk_size, None
@@ -270,6 +290,6 @@ def _evaluate(apply, variables, samples, connections, density, *, moment, chunk_
         source, actions = mapped(variables, samples, connections, density)
     if moment.with_score:
         log_pdf = source
-        rows, _ = _influence(moment, jnp.ones_like(log_pdf), actions, False)
+        rows, _ = _influence(moment, jnp.ones_like(log_pdf), actions, False, variance_weight)
         return rows, log_pdf
-    return _influence(moment, source, actions, density is not None)
+    return _influence(moment, source, actions, density is not None, variance_weight)
