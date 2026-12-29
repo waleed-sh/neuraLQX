@@ -21,10 +21,15 @@ from tests.sharding.cluster import run_cpu_cluster
 
 
 @pytest.mark.distributed
+@pytest.mark.parametrize("transport", ["shared", "tcp", "offline"])
 @pytest.mark.parametrize(
     "local_devices", [3, 4], ids=["cross-rank-tensor", "three-axes"]
 )
-def test_profile_transport_and_collective_execution(tmp_path, local_devices):
+def test_profile_transport_and_collective_execution(
+    tmp_path, monkeypatch, local_devices, transport
+):
+    # Give each transport fresh JAX processes, its own logs and a bounded deadline.
+    monkeypatch.setenv("NEURALQX_TEST_PROFILE_TRANSPORT", transport)
     run_cpu_cluster(
         "tests.sharding.profile._worker",
         tmp_path,

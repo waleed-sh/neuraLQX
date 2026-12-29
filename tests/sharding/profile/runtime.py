@@ -25,18 +25,24 @@ from tests.vqs.reference import check_estimate
 from tests.vqs.reference import state_and_batch
 
 
+def _expectations(case, mode):
+    check_estimate(case, "coherent-square", importance=True, operator_streaming=mode[1])
+    return case[0].expect_and_grad(case[1][2])
+
+
 def capture(root, mode, width, options):
     case = state_and_batch(importance=True, chains=jax.device_count(), width=width)
+    if jax.process_count() > 1 and options.level in ("trace", "full"):
+        # Compile and drain the distributed workload before native tracing. A
+        # standalone TCP capture cannot rely on another transport warming JAX.
+        jax.block_until_ready(_expectations(case, mode))
     with p.Profiler(root, options=options) as session:
         rank = jax.process_index()
         with (
             p.span("weighted expectation", attributes={"rank": rank}),
             jax.profiler.TraceAnnotation(f"native expectation rank {rank}"),
         ):
-            check_estimate(
-                case, "coherent-square", importance=True, operator_streaming=mode[1]
-            )
-            mean, grad = case[0].expect_and_grad(case[1][2])
+            mean, grad = _expectations(case, mode)
             p.counter("global sample count", {"count": int(mean.n_samples)})
         session.step(wait_for=grad)
     records = read_trace(session.result.rank_trace)["traceEvents"]
