@@ -173,11 +173,9 @@ class QuantumFluctuation(WrappedOperator):
         return bool(
             self.operator.is_hermitian
             and self.other.is_hermitian
-            and (
-                self.symmetrized
-                or self.operator is self.other
-                or (self.operator.is_diagonal and self.other.is_diagonal)
-            )
+            # A pytree round trip can break object aliases. Only explicit
+            # symmetrization or known commutation guarantees a real pair.
+            and (self.symmetrized or (self.operator.is_diagonal and self.other.is_diagonal))
         )
 
     @property

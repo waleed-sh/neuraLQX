@@ -210,3 +210,30 @@ def test_undefined_leave_one_out_normalization_reports_undefined_error():
     assert np.isfinite(state.expect(QF(a)).mean)
     summary = state.expect(QF(a), jackknife=True)
     assert np.isnan(summary.mean) and np.isnan(summary.error_of_mean)
+
+
+def test_ordered_pair_has_the_same_finite_batch_semantics_after_pytree_reconstruction():
+    state, (_, _, c), params, _ = state_and_batch()
+    labels = np.array([1, 1, 2])
+    batch = jnp.asarray(labels.reshape(1, -1, 1))
+    psi = wave(params)
+    x = ((C @ psi) / psi)[labels].real.mean()
+    ordered = ((C @ C @ psi) / psi)[labels].mean() - x**2
+    assert abs(ordered.imag) > 0.01
+
+    def measure(op):
+        return state.expect(op, samples=batch).mean
+
+    compiled = jax.jit(measure)
+    for op, expected in (
+        (QF(c, c), ordered),
+        (QF(c, c, symmetrized=True), ordered.real),
+        (QF(c), ordered.real),
+    ):
+        check_owned(measure(op), expected)
+        check_owned(compiled(op), expected)
+    # First use under a closed-over jit must not leave a tracer in the wrapper.
+    captured = QF(c)
+    with jax.checking_leaks():
+        check_owned(jax.jit(lambda x: state.expect(captured, samples=x).mean)(batch), ordered.real)
+    check_owned(measure(captured), ordered.real)

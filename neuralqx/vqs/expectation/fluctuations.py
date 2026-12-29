@@ -15,6 +15,7 @@
 
 """Fused pullback of a real variance or complex connected moment."""
 
+from dataclasses import replace
 from functools import partial
 
 import jax.numpy as jnp
@@ -87,7 +88,9 @@ def _pullback(
     sample_shape,
     chunk_size,
 ):
-    plan = FluctuationPlan(moment, connections, layout)
+    # This pullback only differentiates the global ratio. For adaptive
+    # sampling the per-row JVP must still differentiate the centring means.
+    plan = FluctuationPlan(replace(moment, detach_centers=True), connections, layout)
     coordinates, reassemble = split_tree_to_real(parameters)
 
     def loss(params):

@@ -137,3 +137,64 @@ def test_a_covariance_only_pullback_cannot_drop_the_estimator_derivative():
         state.expect_and_grad(QF(a), use_covariance=True)
     with pytest.raises(NeuralqxValueError, match="full derivative"):
         state.expect_and_forces(QF(a))
+
+
+def test_adaptive_sampling_differentiates_the_joint_influence_once_for_each_batch():
+    from neuralqx.sampler import ImportanceSampling
+    from neuralqx.sampler import MetropolisLocal
+    from neuralqx.vqs import VariationalState
+    from tests.operators.reference import levels
+    from tests.vqs.adaptation import BIAS
+    from tests.vqs.adaptation import CHARGE
+    from tests.vqs.adaptation import FEATURE
+    from tests.vqs.adaptation import model
+
+    h = levels()
+    rule = ImportanceSampling(
+        exponent=1.2,
+        adaptive=True,
+        update_every=1,
+        learning_rate=0.13,
+        max_change=0.2,
+        min_ess_fraction=0.01,
+        probes=1,
+    )
+    state = VariationalState(
+        MetropolisLocal(h, n_chains=4, importance_sampling=rule),
+        apply_fn=model,
+        parameters={"table": jnp.array([[0.36]])},
+        seed=212,
+        n_samples=128,
+    )
+    op = QF(UserRows(h, jnp.diag(jnp.asarray(CHARGE)), True))
+    labels = np.asarray(state.samples)[..., 0]
+    measure = state.sample_measure
+    logpsi = BIAS + 0.36 * FEATURE
+    frequencies = np.bincount(labels.ravel(), minlength=3) / labels.size
+
+    def refit(probabilities):
+        weights = probabilities * np.exp((2 - rule.exponent) * logpsi)
+        weights /= weights.sum()
+        centered = (CHARGE - weights @ CHARGE) ** 2
+        value = weights @ centered
+        derivative = 2 * (weights * (centered - value)) @ FEATURE
+        return value, derivative
+
+    # A single real parameter makes the squared random-sign projection exact.
+    epsilon = 2e-5
+    influence = []
+    for delta in epsilon * (np.eye(3) - frequencies):
+        influence.append(
+            (refit(frequencies + delta)[1] - refit(frequencies - delta)[1]) / (2 * epsilon)
+        )
+    variance = np.square(influence)
+    slope = (frequencies * (logpsi - frequencies @ logpsi)) @ variance
+    step = rule.learning_rate * slope / (frequencies @ variance)
+    expected = rule.exponent + np.clip(step, -rule.max_change, rule.max_change)
+    value, derivative = refit(frequencies)
+    for _ in range(2):
+        stats, grad = state.expect_and_grad(op)
+        check_owned(stats.mean, value)
+        check_owned(grad["table"], [[derivative]])
+        check_owned(state.sampling_exponent, expected)
+        assert state.sample_measure is measure

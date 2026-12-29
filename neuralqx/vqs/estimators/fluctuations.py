@@ -46,6 +46,7 @@ class _Moment:
     same_action: bool
     with_score: bool
     jackknife_shape: tuple | None
+    detach_centers: bool = False
 
 
 @dataclass(frozen=True)
@@ -172,7 +173,7 @@ def _influence(moment, amplitude, actions, weighted):
     if moment.real_b:
         y = y.real
 
-    if moment.with_score:
+    if moment.with_score or moment.detach_centers:
         # In a global mean the derivatives of both centring constants
         # cancel exactly. Avoid reducing their zero cotangents over workers.
         x, y = jax.lax.stop_gradient((x, y))
