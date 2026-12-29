@@ -76,7 +76,10 @@ def check():
     from .expectations import distributed_expectation
 
     if jax.local_device_count() > 2:
-        with process_boundary_mesh():
+        from .test_diagonal_aggregation import check_diagonal_rows
+
+        with process_boundary_mesh() as mesh:
+            check_diagonal_rows(mesh)
             samples, _ = distributed_expectation("coherent-square", True)
             assert not samples.is_fully_addressable
             distributed_expectation("independent-squares", False)
