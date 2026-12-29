@@ -26,6 +26,7 @@ from .cost import penalty_expectation_value
 from .cost import penalty_is_linear
 from .cost import penalty_linear_scale
 from .cost import penalty_local_value_coefficients
+from .fluctuation import QuantumFluctuation
 from .product import ProductOperator
 from .scaled import ScaledOperator
 from .squared import Squared
@@ -38,6 +39,7 @@ __all__ = [
     "InverseExpectationCost",
     "PenaltyCost",
     "ProductOperator",
+    "QuantumFluctuation",
     "ScaledOperator",
     "Squared",
     "SumOfSquares",
