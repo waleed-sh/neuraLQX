@@ -63,6 +63,8 @@ The predicate combination is valid, but the combined generic constraint does not
 
 Constraints support conjunction with `&`, disjunction with `|`, and negation with `~`. Local-domain validity still applies to the result. Negating a constraint does not make labels outside the local domains admissible.
 
+When you attach a composite constraint to a Hilbert space, each child with a `validate_hilbert` method checks its compatibility with that space. This includes children inside nested expressions. For example, a reference to a missing site raises an error during construction even if another branch of a disjunction would accept every state.
+
 ## Define a reusable constraint class
 
 Subclass [`AbstractDiscreteConstraint`](../../api/public/neuralqx/hilbert/index.md#neuralqx.hilbert.AbstractDiscreteConstraint) when the condition deserves a named, validated object. Implement `__call__` for the predicate, `validate_hilbert` for compatibility checks, and a structural hash for use as static metadata. Implement `dimension` only when you can return the exact number of accepted configurations.

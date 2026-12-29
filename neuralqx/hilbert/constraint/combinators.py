@@ -31,7 +31,17 @@ import jax.numpy as jnp
 from neuralqx.utils.errors import NeuralqxValueError
 from neuralqx.utils.struct import field
 
+from .abstract import AbstractConstraint
 from .abstract import AbstractDiscreteConstraint
+
+
+def _validate_children(hilbert: Any, children: Sequence[AbstractConstraint]) -> None:
+    # Boolean operators also accept general AbstractConstraint instances,
+    # which need not implement the discrete compatibility hook.
+    for child in children:
+        validate = getattr(child, "validate_hilbert", None)
+        if validate is not None:
+            validate(hilbert)
 
 
 class AndConstraint(AbstractDiscreteConstraint):
@@ -67,6 +77,10 @@ class AndConstraint(AbstractDiscreteConstraint):
     def __hash__(self) -> int:
         """Returns a structural hash for the conjunction."""
         return hash((type(self), self.constraints))
+
+    def validate_hilbert(self, hilbert: Any) -> None:
+        """Check each conjunct against the supplied Hilbert space."""
+        _validate_children(hilbert, self.constraints)
 
     def __call__(self, states: Any) -> jnp.ndarray:
         """Evaluates all child constraints and combines them with logical and.
@@ -118,6 +132,10 @@ class OrConstraint(AbstractDiscreteConstraint):
         """Returns a structural hash for the disjunction."""
         return hash((type(self), self.constraints))
 
+    def validate_hilbert(self, hilbert: Any) -> None:
+        """Check every alternative against the supplied Hilbert space."""
+        _validate_children(hilbert, self.constraints)
+
     def __call__(self, states: Any) -> jnp.ndarray:
         """Evaluates all child constraints and combines them with logical or.
 
@@ -151,6 +169,10 @@ class NotConstraint(AbstractDiscreteConstraint):
 
     constraint: AbstractDiscreteConstraint = field(static=True)
     """Child constraint to negate."""
+
+    def validate_hilbert(self, hilbert: Any) -> None:
+        """Check the negated constraint against the supplied Hilbert space."""
+        _validate_children(hilbert, (self.constraint,))
 
     def __call__(self, states: Any) -> jnp.ndarray:
         """Evaluates the child constraint and inverts the boolean mask.
