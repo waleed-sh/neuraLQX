@@ -18,6 +18,26 @@
 from tests.sharding.cluster import run_worker
 
 
+def check_binary_kernel():
+    from neuralqx.hilbert import ExplicitLocalSpace
+    from neuralqx.hilbert import HeterogeneousDiscreteHilbert
+    from neuralqx.hilbert import HeterogeneousLocalSpace
+    from neuralqx.sampler import MetropolisLocal
+    from tests.samplers.reference import path_graph
+    from tests.samplers.reference import single_site_proposal
+
+    from .reference import independent_step
+
+    pairs = ((3, -1), (-2, 0))
+    basis, q = single_site_proposal(pairs, "local")
+    domains = {i: ExplicitLocalSpace(pair) for i, pair in enumerate(pairs)}
+    space = HeterogeneousDiscreteHilbert(
+        path_graph(2), HeterogeneousLocalSpace(edge_spaces=domains)
+    )
+    sampler = MetropolisLocal(space, n_chains_per_device=len(basis) * 512, sweep_size=1)
+    independent_step(sampler, basis, [(1.0, q)], 43, 512)
+
+
 def check_gauge_kernels():
     import numpy as np
 
@@ -96,11 +116,13 @@ def check():
 
     if jax.local_device_count() > 2:
         with process_boundary_mesh():
+            check_binary_kernel()
             check_gauge_kernels()
             check_history(True, compiled_start=True)
         return
 
     with execution():
+        check_binary_kernel()
         check_gauge_kernels()
         for factory, options in (
             (MetropolisLocal, {}),
