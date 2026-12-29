@@ -27,7 +27,11 @@ from ..base import AbstractTransitionRule
 
 
 class FunctionalRule(AbstractTransitionRule):
-    """Transition rule backed by user-provided callables."""
+    """Transition rule backed by user-provided callables.
+
+    Rules with the same name and the same callback objects share a static JAX
+    cache key. Supply a new callback when its captured behaviour changes.
+    """
 
     transition_fn: Callable[..., Any] = field(pytree=False, compare=False)
     random_state_fn: Callable[..., Any] | None = field(
@@ -83,8 +87,30 @@ class FunctionalRule(AbstractTransitionRule):
             sampler, apply_fn, parameters, sampler_state, key, sigma
         )
 
+    def _cache_key(self) -> tuple[Any, ...]:
+        if type(self) is not FunctionalRule:
+            # Subclasses may add static configuration or capture dynamic leaves
+            # when the entire rule is passed as a static argument.
+            leaves, structure = jax.tree.flatten(self)
+            return (type(self), id(self)) if leaves else (type(self), structure)
+        # Match the opaque references in the pytree without calling user
+        # equality or hashing. The rule keeps every callback alive.
+        return (
+            type(self),
+            self.name,
+            id(self.transition_fn),
+            id(self.random_state_fn),
+            id(self.init_state_fn),
+            id(self.reset_fn),
+        )
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, FunctionalRule):
+            return NotImplemented
+        return self._cache_key() == other._cache_key()
+
     def __hash__(self) -> int:
-        return hash((type(self), self.name, id(self.transition_fn)))
+        return hash(self._cache_key())
 
 
 __all__ = ["FunctionalRule"]
