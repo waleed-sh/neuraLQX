@@ -41,6 +41,8 @@ A value and its local index serve different purposes. In `selected`, the physica
 
 Keep explicit values distinct so that each basis label has one local index. Integer labels are convenient for discrete charges, doubled spins, and occupation numbers. Arithmetic ranges can also contain floating point values, but a floating point label domain remains a finite discrete space. It does not define a continuous degree of freedom. Both constructors accept `dtype` when you need to control the stored value type.
 
+For a floating-point range, `contains` allows for rounding when reconstructing a label. The spacing limits that allowance. For instance, a range starting at `100000.0` with step `1.0` accepts `100001.0` and rejects `100001.5`. The large starting value cannot make a midpoint part of the grid.
+
 ## Homogeneous spaces
 
 [`HomogeneousHilbert`](../../api/public/neuralqx/hilbert/index.md#neuralqx.hilbert.HomogeneousDiscreteHilbert), also exported as [`HomogeneousDiscreteHilbert`](../../api/public/neuralqx/hilbert/index.md#neuralqx.hilbert.HomogeneousDiscreteHilbert), uses the same local declaration everywhere that degrees of freedom are enabled. By default, they live on edges, with no vertex labels.

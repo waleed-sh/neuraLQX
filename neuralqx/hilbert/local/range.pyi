@@ -16,8 +16,9 @@ from __future__ import annotations
 
 from typing import Any
 
-import jax
 import numpy as np
+
+import jax
 
 from .abstract import AbstractLocalSpace
 
@@ -41,3 +42,5 @@ class LocalRange(AbstractLocalSpace):
     ) -> jax.Array: ...
     def values_to_indices(self, values: Any) -> jax.Array: ...
     def contains(self, values: Any) -> jax.Array: ...
+
+def _float_grid_contains(space: LocalRange, values: Any, *, xp: Any) -> Any: ...

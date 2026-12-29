@@ -22,6 +22,7 @@ import numpy as np
 
 import jax
 from neuralqx.hilbert.local import LocalRange
+from neuralqx.hilbert.local.range import _float_grid_contains
 from neuralqx.utils.errors import NeuralqxTypeError
 from neuralqx.utils.errors import NeuralqxValueError
 
@@ -73,12 +74,8 @@ def illegal_local_positions(hilbert, state):
                     value == int(value) and offset % step == 0 and 0 <= position < count
                 )
             else:
-                position = (value - start) / step
-                valid = (
-                    np.isfinite(position)
-                    and 0 <= round(position) < count
-                    and np.isclose(value, start + step * round(position))
-                )
+                with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
+                    valid = _float_grid_contains(space, value, xp=np)
         else:
             valid = np.any(np.asarray(domain[1]) == value)
         if not valid:
