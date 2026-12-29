@@ -53,7 +53,7 @@ def check_rank_operator_storage():
         prepare_sharded_connections(distributed_rows, samples, prepare)
 
 
-def check():
+def check(workload=None):
     import jax
     from tests.sharding.layouts import execution
     from tests.sharding.layouts import process_boundary_mesh
@@ -96,7 +96,7 @@ def check():
                     ("hermitian-sequence", "coherent-square", "nested"),
                     stream=operators,
                 )
-    else:
+    elif workload == "adaptation":
         if jax.local_device_count() == 3:
             # One tensor group straddles the ranks. Local compact maxima
             # on either side of the process boundary need not be equal.
@@ -107,24 +107,28 @@ def check():
             check_adaptation(
                 True, chains=2 * jax.device_count(), width=2, read=global_values
             )
-            for weighted in (False, True):
-                check_layout(
-                    2,
-                    weighted,
-                    (
-                        "hermitian-sequence",
-                        "separate-squares",
-                        "coherent-square",
-                        "nested",
-                        "penalty-sequence",
-                    ),
-                    stream=True,
-                )
-                check_fluctuations(weighted, 2)
-                check_leakage(2, importance=weighted, reciprocal=weighted)
-                check_projected_penalties(
-                    importance=weighted, chains=jax.device_count(), width=2
-                )
+    elif workload in ("born", "importance"):
+        weighted = workload == "importance"
+        with process_boundary_mesh():
+            check_layout(
+                2,
+                weighted,
+                (
+                    "hermitian-sequence",
+                    "separate-squares",
+                    "coherent-square",
+                    "nested",
+                    "penalty-sequence",
+                ),
+                stream=True,
+            )
+            check_fluctuations(weighted, 2)
+            check_leakage(2, importance=weighted, reciprocal=weighted)
+            check_projected_penalties(
+                importance=weighted, chains=jax.device_count(), width=2
+            )
+    else:
+        raise ValueError(f"Unknown distributed VQS workload {workload!r}")
 
 
 if __name__ == "__main__":
