@@ -30,6 +30,7 @@ import numpy as np
 
 import jax
 from neuralqx.graph import AbstractGraph
+from neuralqx.hilbert.index._labels import checked_labels
 from neuralqx.hilbert.local import AbstractLocalSpace
 from neuralqx.hilbert.local import LocalRange
 from neuralqx.hilbert.space import DiscreteHilbertSpace
@@ -509,11 +510,13 @@ class SU2GaugeInvariantHilbert(
         out = jnp.argmax(matches, axis=-1).astype(jnp.int32)
         return out[0] if single else out.reshape(arr.shape[:-1])
 
-    def numbers_to_states(self, numbers: Any) -> jax.Array:
+    def numbers_to_states(self, numbers: Any, *, validate: bool = True) -> jax.Array:
         """Unranks exact-basis labels into SU(2) spin network states.
 
         Args:
-            numbers: Integer labels into the cached exact basis.
+            numbers: Integer labels in ``[0, n_states)`` into the cached exact basis.
+            validate: Check type and bounds before indexing. Under JIT, keep
+                this flag static. Use False only for trusted in-range labels.
 
         Returns:
             State array selected from the cached exact basis.
@@ -525,7 +528,11 @@ class SU2GaugeInvariantHilbert(
             raise NeuralqxRuntimeError(
                 "Constrained SU(2) unranking requires exact=True."
             )
-        nums = jnp.asarray(numbers, dtype=jnp.int32)
+        nums = (
+            checked_labels(numbers, self._exact_states.shape[0])
+            if validate
+            else jnp.asarray(numbers, dtype=jnp.int32)
+        )
         exact = jnp.asarray(self._exact_states, dtype=self.dtype)
         return exact[nums]
 

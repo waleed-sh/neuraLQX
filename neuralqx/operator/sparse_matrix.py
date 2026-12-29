@@ -14,6 +14,8 @@
 
 """Shared row and column access to an already available sparse matrix."""
 
+from inspect import signature
+
 import jax.numpy as jnp
 import numpy as np
 
@@ -164,7 +166,11 @@ class SparseMatrixOperator(ComputationalOperator):
         else:
             y = self.col_indices[slots]
             a = self.data[slots]
-        targets = self.hilbert.numbers_to_states(y).astype(x.dtype)
+        # CSR/CSC indices already belong to this basis. Keep compiled sparse
+        # lookups effect-free and support custom decoders with the original API.
+        decode = self.hilbert.numbers_to_states
+        options = {"validate": False} if "validate" in signature(decode).parameters else {}
+        targets = decode(y, **options).astype(x.dtype)
         return jnp.where(active[..., None], targets, x[:, None]), jnp.where(
             active, a, 0
         )

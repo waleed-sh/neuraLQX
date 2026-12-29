@@ -17,7 +17,6 @@ from __future__ import annotations
 from typing import Any
 
 import jax
-
 from neuralqx.hilbert.space import DiscreteHilbertSpace
 
 def states_to_numbers(
@@ -26,7 +25,9 @@ def states_to_numbers(
     *,
     validate: bool = False,
 ) -> jax.Array: ...
-def numbers_to_states(space: DiscreteHilbertSpace, numbers: Any) -> jax.Array: ...
+def numbers_to_states(
+    space: DiscreteHilbertSpace, numbers: Any, *, validate: bool = True
+) -> jax.Array: ...
 def states_to_numbers_python(
     space: DiscreteHilbertSpace,
     states: Any,

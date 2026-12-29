@@ -26,11 +26,9 @@ from __future__ import annotations
 import abc
 from typing import Any
 
-import jax.numpy as jnp
 import numpy as np
 
 import jax
-from neuralqx.hilbert.constraint import AbstractDiscreteConstraint
 from neuralqx.hilbert.constraint import IdentityConstraint
 from neuralqx.hilbert.proposal.moves import AbstractProposalMove
 from neuralqx.hilbert.utils import INDEX_LIMIT
@@ -219,11 +217,14 @@ class DiscreteHilbertSpace(AbstractHilbertSpace):
 
         return states_to_numbers(self, states, validate=validate)
 
-    def numbers_to_states(self, numbers: Any) -> jax.Array:
+    def numbers_to_states(self, numbers: Any, *, validate: bool = True) -> jax.Array:
         """Unranks JAX int32 basis labels into flat states.
 
         Args:
-            numbers: Integer basis labels.
+            numbers: Integer basis labels in ``[0, n_states)``.
+            validate: Check the label type and bounds before conversion. Under
+                JIT, keep this flag static. Use False only for trusted labels
+                to omit the bounds reduction and failure callback.
 
         Returns:
             State array with trailing dimension ``size``. The generic path is
@@ -232,7 +233,7 @@ class DiscreteHilbertSpace(AbstractHilbertSpace):
         """
         from neuralqx.hilbert.index import numbers_to_states
 
-        return numbers_to_states(self, numbers)
+        return numbers_to_states(self, numbers, validate=validate)
 
     def states_to_numbers_python(self, states: Any, *, validate: bool = False) -> Any:
         """Ranks unconstrained states using arbitrary-size Python integers.

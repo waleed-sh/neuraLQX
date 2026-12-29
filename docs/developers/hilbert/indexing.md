@@ -51,7 +51,9 @@ print(hilbert.all_states().tolist())
 [[-1, 0], [-1, 2], [-1, 5], [1, 0], [1, 2], [1, 5]]
 ```
 
-The `validate=True` option performs a host-side validity check. Use it before compiled numerical work. Inside a compiled rank calculation, use already validated configurations and the ordinary conversion path. For JAX unranking, ensure the input integers lie in $[0,\dim\mathcal H)$, since the generic conversion is not a comprehensive bounds validator.
+For ranking, `states_to_numbers(..., validate=True)` performs a host-side validity check. Use it before compiled numerical work. Inside a compiled rank calculation, use already validated configurations and the ordinary conversion path.
+
+For unranking, `numbers_to_states` checks by default that every label is an integer in $[0,\dim\mathcal H)$. This also applies to the exact SU(2) basis. With JIT, a failed bounds check reports an error through a callback. The error can surface when you wait for the result. For labels already guaranteed to be in range, `numbers_to_states(labels, validate=False)` omits the check and callback. Keep this option static under JIT.
 
 ## Large integer labels do not require a full basis
 
