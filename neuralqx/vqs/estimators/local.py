@@ -24,6 +24,7 @@ from plum import dispatch
 
 from neuralqx.config import config
 from neuralqx.operator import DiscreteOperator
+from neuralqx.operator import QuantumFluctuation
 from neuralqx.operator import Squared
 from neuralqx.operator.embedding import contains_residual
 from neuralqx.operator.wrappers import PenaltyCost
@@ -163,6 +164,23 @@ def local_estimator_kernel(
         operator_streaming_chunk_size=options.operator_streaming_chunk_size,
     )
     return LocalEstimators(values)
+
+
+@local_estimator_kernel.dispatch
+def _fluctuation_local_estimator_kernel(
+    vstate: Any,
+    operator: QuantumFluctuation,
+    samples: Any,
+    options: LocalEstimatorOptions,
+) -> LocalEstimators:
+    from .fluctuations import prepare_fluctuation
+
+    flat = jnp.asarray(samples).reshape((-1, vstate.hilbert.size))
+    plan = prepare_fluctuation(vstate, operator, flat, options)
+    values, _ = plan.evaluate(
+        vstate.apply_variables_kernel, vstate.variables, flat, chunk_size=options.chunk_size
+    )
+    return LocalEstimators(values.reshape(jnp.shape(samples)[:-1]))
 
 
 @local_estimator_kernel.dispatch
