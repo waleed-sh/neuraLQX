@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import abc
+from functools import cached_property
 from typing import TYPE_CHECKING
 from typing import Any
 
@@ -61,6 +62,27 @@ class ComputationalOperator(DiscreteOperator):
     Attributes:
         hilbert (AbstractHilbertSpace): Discrete Hilbert space shared by all connected configurations.
     """
+
+    @cached_property
+    def _estimator_view(self) -> ComputationalOperator | None:
+        """Narrow built-in factors before multiplying their row capacities.
+
+        Share the immutable wrapper across steps so device placement caches
+        retain their keys. Custom kernels keep their own row semantics.
+        """
+        from .wrappers import ProductOperator
+        from .wrappers import ScaledOperator
+        from .wrappers import SumOperator
+
+        if type(self) in (ProductOperator, SumOperator):
+            children = tuple(estimator_operator(child) for child in self.operators)
+            if any(a is not b for a, b in zip(children, self.operators, strict=True)):
+                return self.replace(operators=children)
+        elif type(self) is ScaledOperator:
+            child = estimator_operator(self.operator)
+            if child is not self.operator:
+                return self.replace(operator=child)
+        return None
 
     def __add__(self, other: Any) -> ComputationalOperator:
         """Return the lazy sum of this operator and another computational operator."""
@@ -277,6 +299,15 @@ def _validate_connected_shapes(
             f"{type(operator).__name__} kernel returned matrix elements with "
             f"shape {mel.shape}, expected {expected_mel}."
         )
+
+
+def estimator_operator(operator):
+    """Choose a static row width without reading samples or synchronizing ranks."""
+    if isinstance(operator, ComputationalOperator):
+        view = operator._estimator_view
+        if view is not None:
+            return view
+    return operator
 
 
 __all__ = ["ComputationalOperator"]

@@ -38,6 +38,7 @@ from neuralqx.operator import DiscreteOperator
 from neuralqx.operator import Squared
 from neuralqx.operator._connect import streamed_connected_components
 from neuralqx.operator._policy import resolve_streaming_policy
+from neuralqx.operator.computational import estimator_operator
 from neuralqx.profile._instrumentation import enabled as profiling_enabled
 from neuralqx.profile._instrumentation import instrument
 from neuralqx.utils.errors import NeuralqxTypeError
@@ -629,6 +630,7 @@ def prepare_discrete_connections(
     from .sharded import prepare_parallel_compact
     from .sharded import prepare_sharded_connections
 
+    operator = estimator_operator(operator)
     if not operator_streaming and operator_streaming_chunk_size is None:
         packed = prepare_parallel_compact(operator, flat)
         if packed is not None:

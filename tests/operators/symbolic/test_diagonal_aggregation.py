@@ -20,12 +20,19 @@ import numpy as np
 import pytest
 
 import jax
+from neuralqx.operator import QuantumFluctuation
+from neuralqx.operator import SumOfSquares
 from neuralqx.operator import symbolic as s
+from neuralqx.operator.computational import estimator_operator
+from neuralqx.vqs.estimators.kernels import prepare_discrete_connections
+from neuralqx.vqs.estimators.operators import linear_operator_terms
+from neuralqx.vqs.estimators.operators import squared_operator_parents
 from tests.operators.precision import assert_close
 
 from .reference import spin_space
 from .test_physics import hamiltonian
 from .test_physics import independent_matrix
+from .test_physics import vstate
 
 
 @pytest.mark.parametrize("optimized", [False, True])
@@ -103,3 +110,70 @@ def test_deduplicated_rows_and_nontrivial_updates_keep_their_own_schedule():
     )
     # Some inputs happen to be fixed points. That is not a static identity.
     assert flips._estimator_kernel is None
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_simplify_before_products_and_keep_the_public_row_contract(stream):
+    hi = spin_space(0.5, 4)
+    h = hamiltonian(hi, "ising").compile(deduplicate_connected_components=False)
+    h2 = h @ h
+    states = hi.all_states()
+
+    def prepare(x):
+        return prepare_discrete_connections(
+            h2,
+            x,
+            operator_streaming=stream,
+            operator_streaming_chunk_size=3 if stream else None,
+        )
+
+    xp, mels, owners = jax.jit(prepare)(states)
+    assert owners is None
+    assert xp.shape == (16, 25, 4)
+    assert mels.shape == (16, 25)
+    assert h2.max_conn_size == 49
+    assert h2.get_conn_padded(states)[1].shape == (16, 49)
+    view = estimator_operator(h2)
+    assert view is estimator_operator(h2)
+    assert estimator_operator(view) is view
+    assert_close(
+        view.to_dense(), np.linalg.matrix_power(independent_matrix(4, "ising"), 2), atol=1e-12
+    )
+    combined = (0.25 * h + h) @ h
+    assert estimator_operator(combined).max_conn_size == 50
+    assert_close(estimator_operator(combined).to_dense(), combined.to_dense(), atol=1e-12)
+    assert [t.operator.max_conn_size for t in linear_operator_terms(h + h2)] == [5, 25]
+    assert [p.max_conn_size for p in squared_operator_parents(SumOfSquares((h, h2)))] == [5, 25]
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_exact_energy_fluctuation_statistics_and_gradients(stream):
+    hi = spin_space(0.5, 4)
+    z = s.site("i").value
+    h = (
+        s.SymbolicOperatorBuilder(hi, "longitudinal field", hermitian=True)
+        .for_each(("i", "j"), over=[(0, 1), (1, 2), (2, 3)])
+        .emit(matrix_element=z * s.site("j").value + 0.5 * z)
+        .for_each_site("i")
+        .emit(s.write("i", -z), matrix_element=-0.75)
+        .compile(deduplicate_connected_components=False)
+    )
+    state = vstate(hi, uniform=True)
+    # Enumerating each basis vector once is exact at zero log weights.
+    # The longitudinal field makes both derivatives nonzero there.
+    x = np.asarray(hi.all_states(), dtype=float)
+    matrix = np.diag((x[:, :-1] * (x[:, 1:] + 0.5)).sum(axis=1))
+    matrix -= 0.75 * (np.sum(x[:, None] != x[None, :], axis=2) == 1)
+    e = matrix.sum(axis=1)
+    e2 = matrix @ e
+    options = dict(operator_streaming=stream, operator_streaming_chunk_size=3 if stream else None)
+    for action, expected, rows in (
+        (h, e.mean(), e),
+        (QuantumFluctuation(h), e2.mean() - e.mean() ** 2, e2 - 2 * e.mean() * e),
+    ):
+        stats, grad = state.expect_and_grad(action, **options)
+        assert_close(stats.mean, expected, atol=1e-10)
+        assert_close(stats.variance, np.var(rows), atol=1e-10)
+        derivative = 2 * np.mean(x * rows[:, None], axis=0)
+        assert np.any(derivative)
+        assert_close(grad["weights"], derivative, atol=1e-10)
