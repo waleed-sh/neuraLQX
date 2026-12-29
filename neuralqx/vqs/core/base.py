@@ -145,6 +145,10 @@ class AbstractVariationalState(abc.ABC):
             operator: Supported operator, wrapper, or operator sequence.
             **kwargs: Local-estimator options, including an explicit
                 ``samples`` batch or a model ``chunk_size`` override.
+                For ``QuantumFluctuation``, ``jackknife=True`` estimates bias
+                and error by leaving out one independent chain at a time.
+                It corrects the mean and error of the mean. The variance and
+                time diagnostics still describe the joint influence series.
 
         Returns:
             ``Stats`` containing the estimated mean, error of the mean,
@@ -195,7 +199,7 @@ class AbstractVariationalState(abc.ABC):
 
         The estimator chooses the covariance formula when valid and otherwise
         includes the local estimator's explicit parameter dependence. In
-        particular, ``Squared`` and ``SumOfSquares`` keep that direct
+        particular, ``Squared``, ``SumOfSquares`` and ``QuantumFluctuation`` keep that direct
         derivative. Their Hermiticity alone does not justify using only the
         covariance of their positive local values.
 

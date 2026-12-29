@@ -25,7 +25,9 @@ from jax.sharding import PartitionSpec as P
 from neuralqx.jax.shard_map import shard_map
 from neuralqx.jax.shard_map import varying_over
 from neuralqx.jax.streaming import apply_batched
+from neuralqx.sampler.importance import WeightedLocalEstimators
 from neuralqx.utils.errors import NeuralqxValueError
+from neuralqx.utils.stats import statistics
 
 from .importance import _amplitude_reference
 from .importance import _scaled_action
@@ -43,6 +45,7 @@ class _Moment:
     factorized: bool
     same_action: bool
     with_score: bool
+    jackknife_shape: tuple | None
 
 
 @dataclass(frozen=True)
@@ -66,7 +69,7 @@ class FluctuationPlan:
         )
 
 
-def prepare_fluctuation(vstate, operator, flat, options, *, with_score=False):
+def prepare_fluctuation(vstate, operator, flat, options, *, with_score=False, jackknife_shape=None):
     """Build only the rows needed for the chosen ordering and support."""
     from neuralqx.vqs.expectation.forces import _dispatch_power
     from neuralqx.vqs.expectation.forces import machine_pow_is_two
@@ -97,6 +100,7 @@ def prepare_fluctuation(vstate, operator, flat, options, *, with_score=False):
         factorized,
         same,
         with_score,
+        jackknife_shape,
     )
     connections = tuple(
         prepare_discrete_connections(
@@ -187,7 +191,43 @@ def _influence(moment, amplitude, actions, weighted):
             product = rest[0] if len(rest) == 1 else (rest[0] + rest[1]) / 2
             joint = multiplier * product
         numerator = joint - y * na - x * nb + (x * y) * d
-    return (numerator.real if moment.real_result else numerator), d if weighted else None
+    if moment.real_result:
+        numerator = numerator.real
+    if moment.jackknife_shape is not None:
+        return _jackknife(moment, numerator, d, na - x * d, nb - y * d, weighted)
+    return numerator, d if weighted else None
+
+
+def _jackknife(moment, numerator, d, da, db, weighted):
+    """Delete whole independent chains using sufficient statistics only.
+
+    For any subset S, averaging the full-batch influence rows over S
+    misses exactly the product of the shifts of its two means. Subtract
+    that term to recover each refit without evaluating a model again.
+    """
+    shape = moment.jackknife_shape
+    chains = shape[0]
+    if weighted:
+        estimates = WeightedLocalEstimators(numerator.reshape(shape), d.reshape(shape))
+        stats, weights = estimates.to_stats(), estimates.weights
+    else:
+        stats, weights = statistics(numerator.reshape(shape)), None
+    # Compute shifts from the omitted chain directly. Subtracting two nearly
+    # equal full means loses precision when there are many chains.
+    residuals = jnp.stack((numerator - stats.mean * d, da, db, d), axis=-1)
+    totals = residuals.reshape(chains, -1, 4).sum(axis=1)
+    mass = totals[:, 3].real
+    norm = mass.sum() - mass
+    # Deleting the only chain with positive weight makes the ratio undefined.
+    norm = jnp.where(norm > 0, norm, jnp.nan)
+    delta_a = totals[:, 1] / norm
+    correction = abs(delta_a) ** 2 if moment.single else delta_a * (totals[:, 2] / norm)
+    deviations = -totals[:, 0] / norm - correction
+    if moment.real_result:
+        deviations = deviations.real
+    bias = (chains - 1) * deviations.mean()
+    error = jnp.sqrt((chains - 1) * jnp.mean(abs(deviations - deviations.mean()) ** 2))
+    return stats.replace(mean=stats.mean - bias, error_of_mean=error), weights
 
 
 @partial(jax.jit, static_argnames=("apply", "moment", "chunk_size", "layout"))

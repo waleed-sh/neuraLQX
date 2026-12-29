@@ -157,3 +157,56 @@ def test_reject_uncorrected_tempering_and_averaging_nonlinear_batch_estimates():
         state.expect(QF(a))
     with pytest.raises(NeuralqxNotImplementedError, match="ordinary sample-wise"):
         state.expect_to_precision(QF(a), atol=0.1)
+
+
+@pytest.mark.parametrize("weighted", [False, True])
+@pytest.mark.parametrize("pair", [False, True])
+def test_delete_chain_jackknife_matches_independent_refits(weighted, pair):
+    state, (a, b, _), params, labels = state_and_batch(importance=weighted, chains=4)
+    psi = wave(params)
+    w = abs(psi[labels]) ** 2 / PROPOSAL_COUNTS[labels] if weighted else np.ones(labels.shape)
+    op = QF(a, b) if pair else QF(a)
+
+    def estimate(mask):
+        def avg(m):
+            return np.average(((m @ psi) / psi)[labels[mask]], weights=w[mask])
+
+        if pair:
+            return avg(A @ B) - avg(A) * avg(B)
+        return avg(A.conj().T @ A).real - abs(avg(A)) ** 2
+
+    chains = np.arange(len(labels))
+    full = estimate(chains)
+    refits = np.array([estimate(chains != k) for k in chains])
+    expected = full - (len(chains) - 1) * (refits.mean() - full)
+    error = np.sqrt((len(chains) - 1) * np.var(refits))
+    result = state.expect(op, jackknife=True)
+    check_owned(result.mean, expected)
+    check_owned(result.error_of_mean, error)
+    check_owned(result.variance, state.expect(op).variance)
+
+
+def test_independent_chain_correction_removes_the_variance_bias_for_binary_draws():
+    # Exhaust every ordered pair of independent draws at p(0) = p(1) = 1/2.
+    state, (a, _, _), _, _ = state_and_batch(chains=2)
+    op = QF(UserRows(a.hilbert, jnp.diag(jnp.array([0.0, 1.0, 0.0])), True))
+    samples = jnp.array([[[[i]], [[j]]] for i in range(2) for j in range(2)])
+
+    def estimate(x):
+        return (state.expect(op, samples=x).mean, state.expect(op, samples=x, jackknife=True).mean)
+
+    plug_in, corrected = jax.jit(jax.vmap(estimate))(samples)
+    check_owned(plug_in.mean(), 0.125)
+    check_owned(corrected.mean(), 0.25)
+    with pytest.raises(NeuralqxValueError, match="two independent chains"):
+        state.expect(op, samples=samples[0, :1], jackknife=True)
+
+
+def test_undefined_leave_one_out_normalization_reports_undefined_error():
+    state, (a, _, _), _, _ = state_and_batch(
+        importance=True, chains=2, model=NonVacuum()(mixed_log)
+    )
+    state.set_samples(jnp.array([[[0], [0]], [[1], [2]]]), log_density=jnp.zeros((2, 2)))
+    assert np.isfinite(state.expect(QF(a)).mean)
+    summary = state.expect(QF(a), jackknife=True)
+    assert np.isnan(summary.mean) and np.isnan(summary.error_of_mean)

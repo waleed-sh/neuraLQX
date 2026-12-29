@@ -57,6 +57,16 @@ def check_fluctuations(weighted, width, *, guard=False):
     check_owned(stats.variance, np.var(delta))
     check_owned(stats.error_of_mean, np.sqrt(np.var(delta.mean(axis=1)) / len(labels)))
     check_owned(estimates.to_stats().mean, stats.mean)
+    if len(labels) >= 2:
+        refits = []
+        for k in range(len(labels)):
+            keep = np.arange(len(labels)) != k
+            x, y, z = [np.average(r[keep], weights=w[keep]) for r in (ra, rb, rab)]
+            refits.append(z - x * y)
+        corrected = state.expect(op, jackknife=True, **opts)
+        full = mab - ma * mb
+        check_owned(corrected.mean, full - (len(labels) - 1) * (np.mean(refits) - full))
+        check_owned(corrected.error_of_mean, np.sqrt((len(labels) - 1) * np.var(refits)))
     check_gradient(params, gradient, lambda q: dense(wave(q), A, B))
     if weighted:
         check_owned(estimates.weights, w / labels.size)
