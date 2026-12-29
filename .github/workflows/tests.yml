@@ -117,13 +117,21 @@ jobs:
           python -m coverage run --parallel-mode -m pytest tests/sharding/nn/test_nodal_residual.py \
             --hypothesis-profile=nqx-ci --junitxml=test-results/nodal.xml
       - name: Exercise single-device VQS connection planning
+        id: vqs
         if: matrix.devices > 1
         env:
           JAX_NUM_CPU_DEVICES: '1'
         run: |
+          mkdir -p test-results
           python -m coverage run --parallel-mode -m pytest \
             tests/vqs/test_connection_plans.py tests/vqs/test_exact_derivatives.py \
-            -k 'test_connection_plans or compaction_and_streaming' --hypothesis-profile=nqx-ci
+            -k 'test_connection_plans or compaction_and_streaming' --hypothesis-profile=nqx-ci \
+            --junitxml=test-results/vqs-connection-plans.xml
+      - name: Summarize single-device VQS failures
+        if: failure() && steps.vqs.outcome == 'failure'
+        continue-on-error: true
+        run: |
+          python tests/infrastructure/junit_summary.py test-results/vqs-connection-plans.xml >> "$GITHUB_STEP_SUMMARY"
       - name: Measure four-device layouts on smaller CPU runners
         if: matrix.devices < 4
         env:
