@@ -351,11 +351,14 @@ class AmplitudeExpr:
         # construct a new symbolic predicate at every level of the tree.
         if not isinstance(other, AmplitudeExpr):
             return False
+        if self is other:
+            return True
         pending = [(self, other)]
+        # A shared operand can be paired with several distinct operands on
+        # the other side. Schedule each pair once without hashing trees.
+        seen = {(id(self), id(other))}
         while pending:
             left, right = pending.pop()
-            if left is right:
-                continue
             if (
                 type(left) is not type(right)
                 or left.op != right.op
@@ -368,7 +371,10 @@ class AmplitudeExpr:
                 if isinstance(a, AmplitudeExpr):
                     if not isinstance(b, AmplitudeExpr):
                         return False
-                    pending.append((a, b))
+                    pair = (id(a), id(b))
+                    if pair not in seen:
+                        seen.add(pair)
+                        pending.append((a, b))
                 elif isinstance(b, AmplitudeExpr) or a != b:
                     return False
         return True
