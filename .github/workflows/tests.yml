@@ -193,9 +193,11 @@ jobs:
           cache-dependency-path: pyproject.toml
       - run: python -m pip install -e ".[dev]"
       - name: Exercise and measure both ranks
+        env:
+          NEURALQX_TEST_RANK_LOG_DIR: ${{ github.workspace }}/test-results/ranks
         run: |
           mkdir -p test-results
-          python -m coverage run --parallel-mode -m pytest -m distributed \
+          python -m coverage run --parallel-mode -m pytest -v -m distributed --durations=12 \
             --hypothesis-profile=nqx-ci --junitxml=test-results/distributed.xml
           python -m coverage combine
       - uses: actions/upload-artifact@v7
