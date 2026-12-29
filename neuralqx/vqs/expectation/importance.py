@@ -34,6 +34,10 @@ from neuralqx.vqs.estimators.operators import sequence_is_hermitian
 from neuralqx.vqs.estimators.options import LocalEstimatorOptions
 from neuralqx.vqs.estimators.sharded import local_model_layout
 
+# Keeping the scalar argument gives a constant cotangent the objective's
+# device mesh, without copying a scalar from the default device per pullback.
+_unit_cotangent = jax.jit(jnp.ones_like, keep_unused=True)
+
 
 @instrument("gradient.importance", detail="detailed", category="neuralqx.gradient")
 def importance_expect_and_grad(vstate, operator, kwargs, *, expectation_transform=None):
@@ -126,7 +130,7 @@ def importance_expect_and_grad(vstate, operator, kwargs, *, expectation_transfor
             detail="developer",
             category="neuralqx.gradient",
         ):
-            gradient = reassemble(pullback(jnp.ones_like(objective))[0])
+            gradient = reassemble(pullback(_unit_cotangent(objective))[0])
     shape = samples.shape[:-1]
     estimates = WeightedLocalEstimators(
         numerator.reshape(shape), denominator.reshape(shape)

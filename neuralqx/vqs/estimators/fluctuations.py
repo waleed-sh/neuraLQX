@@ -93,6 +93,7 @@ class _Moment:
     diagonal: bool
     factorized: bool
     same_action: bool
+    with_score: bool
 
 
 @dataclass(frozen=True)
@@ -116,7 +117,7 @@ class FluctuationPlan:
         )
 
 
-def prepare_fluctuation(vstate, operator, flat, options):
+def prepare_fluctuation(vstate, operator, flat, options, *, with_score=False):
     """Build only the rows needed for the chosen ordering and support."""
     from neuralqx.vqs.expectation.forces import _dispatch_power
     from neuralqx.vqs.expectation.forces import machine_pow_is_two
@@ -147,7 +148,14 @@ def prepare_fluctuation(vstate, operator, flat, options):
             if operator.symmetrized and not (same or operator.is_hermitian):
                 actions.append(b @ a)
     moment = _Moment(
-        single, a.is_hermitian, b.is_hermitian, operator.is_hermitian, diagonal, factorized, same
+        single,
+        a.is_hermitian,
+        b.is_hermitian,
+        operator.is_hermitian,
+        diagonal,
+        factorized,
+        same,
+        with_score,
     )
     connections = tuple(
         prepare_discrete_connections(
@@ -168,7 +176,7 @@ def _actions(apply, variables, samples, connections, density, moment, chunk_size
         amplitude, reference = _amplitude_reference(
             apply, variables, samples, density, chunk_size=chunk_size, axis_name=axes
         )
-    elif moment.diagonal:
+    elif moment.diagonal and not moment.with_score:
         amplitude = jnp.ones(len(samples), dtype=jnp.result_type(float))
     else:
         reference = apply_batched(apply, variables, samples, chunk_size=chunk_size)
@@ -184,7 +192,8 @@ def _actions(apply, variables, samples, connections, density, moment, chunk_size
             apply, variables, samples, connection, reference, chunk_size=chunk_size
         )
 
-    return amplitude, tuple(action(c) for c in connections)
+    source = 2 * reference.real if moment.with_score else amplitude
+    return source, tuple(action(c) for c in connections)
 
 
 def _influence(moment, amplitude, actions, weighted):
@@ -218,6 +227,10 @@ def _influence(moment, amplitude, actions, weighted):
     if moment.real_b:
         y = y.real
 
+    if moment.with_score:
+        # In a global mean the derivatives of both centring constants
+        # cancel exactly. Avoid reducing their zero cotangents over workers.
+        x, y = jax.lax.stop_gradient((x, y))
     if moment.diagonal:
         centered = a - x
         numerator = d * (abs(centered) ** 2 if moment.single else centered * (b - y))
@@ -273,4 +286,8 @@ def _evaluate(apply, variables, samples, connections, density, *, moment, chunk_
             out_specs=(P(axis), tuple(P(axis) for _ in connections)),
         )
         amplitude, actions = mapped(variables, samples, connections, density)
+    if moment.with_score:
+        log_pdf = amplitude
+        rows, _ = _influence(moment, jnp.ones_like(log_pdf), actions, False)
+        return rows, log_pdf
     return _influence(moment, amplitude, actions, density is not None)

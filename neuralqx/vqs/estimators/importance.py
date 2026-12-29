@@ -342,10 +342,9 @@ def sharded_amplitude_values(
 def evaluate_importance(vstate, variables, prepared, options):
     """Select sample-local execution while respecting model-parallel variables."""
     flat, connections, squared, coefficients, measure = prepared
+    from .fluctuations import FluctuationPlan
     from .residual import ResidualPlan
     from .residual import evaluate_residual
-
-    from .fluctuations import FluctuationPlan
 
     if isinstance(connections, FluctuationPlan):
         return connections.evaluate(

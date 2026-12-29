@@ -1,0 +1,139 @@
+# Copyright (c) 2026 The neuraLQX Authors - All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#    http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+
+"""Compare connected-moment gradients to independent dense finite differences."""
+
+import jax.numpy as jnp
+import numpy as np
+import optax
+import pytest
+
+import jax
+from neuralqx.driver import VMC
+from neuralqx.nn.projectors import NonVacuum
+from neuralqx.operator import QuantumFluctuation as QF
+from neuralqx.utils.errors import NeuralqxValueError
+from tests.driver.reference import physical_gradient
+from tests.operators.reference import A
+from tests.operators.reference import B
+from tests.operators.reference import C
+from tests.operators.reference import MatrixRows
+from tests.vqs.reference import check_owned
+from tests.vqs.reference import cost
+from tests.vqs.reference import inverse
+from tests.vqs.reference import mixed_log
+from tests.vqs.reference import state_and_batch
+from tests.vqs.reference import wave
+from tests.vqs.test_fluctuations import dense
+from tests.vqs.test_generic_rows import UserRows
+
+pytestmark = pytest.mark.jaxjit
+
+
+def check_gradient(params, gradient, objective):
+    table = physical_gradient(lambda t: objective(dict(params, table=t)), params["table"])
+    eps = 2.0e-5
+
+    def evaluate(d):
+        return objective(dict(params, field=params["field"] + d))
+
+    check_owned(gradient["table"], table)
+    check_owned(gradient["field"], (evaluate(eps) - evaluate(-eps)) / (2 * eps))
+
+
+@pytest.mark.parametrize("weighted", [False, True])
+@pytest.mark.parametrize(
+    "kind", ["variance", "ordered", "symmetric", "factorized", "diagonal", "inverse"]
+)
+def test_direct_and_sampling_derivatives_in_mixed_complex_coordinates(weighted, kind):
+    state, (a, b, c), params, _ = state_and_batch(importance=weighted, chains=2, log_shift=-170.0)
+    h = A + A.conj().T
+    hermitian = MatrixRows(a.hilbert, jnp.asarray(h), hermitian=True)
+    d = np.diag([0.75, -1.5, 2.5])
+    diagonal = UserRows(a.hilbert, jnp.asarray(d), True)
+    observable, value = {
+        "variance": (QF(a), lambda psi: dense(psi, A)),
+        "ordered": (QF(a, b), lambda psi: dense(psi, A, B)),
+        "symmetric": (
+            QF(hermitian, c, symmetrized=True),
+            lambda psi: dense(psi, h, C, symmetric=True).real,
+        ),
+        "factorized": (
+            QF(hermitian, c, symmetrized=True, assume_full_support=True),
+            lambda psi: dense(psi, h, C, symmetric=True).real,
+        ),
+        "diagonal": (QF(diagonal), lambda psi: dense(psi, d)),
+        "inverse": (cost(QF(a)), lambda psi: inverse(dense(psi, A))),
+    }[kind]
+    options = dict(chunk_size=4, operator_streaming=True, operator_streaming_chunk_size=3)
+    measured = state.expect(observable, **options)
+    stats, gradient = state.expect_and_grad(observable, **options)
+    check_owned(stats.mean, value(wave(params)))
+    check_owned(stats.variance, measured.variance)
+    check_owned(stats.error_of_mean, measured.error_of_mean)
+    check_gradient(params, gradient, lambda q: value(wave(q)))
+
+
+@pytest.mark.parametrize("weighted", [False, True])
+def test_gradient_keeps_interference_through_a_projected_out_intermediate(weighted):
+    state, (a, _, _), params, _ = state_and_batch(importance=weighted, model=NonVacuum()(mixed_log))
+    if not weighted:
+        state.samples = jnp.array([[[1], [1], [2], [2], [2]]], dtype=jnp.int32)
+    matrix = np.array([[0, 1, 2j], [0, 0, 0], [0, 0, 0]])
+    op = MatrixRows(a.hilbert, jnp.asarray(matrix))
+
+    def objective(q):
+        psi = wave(q)
+        psi[0] = 0
+        return dense(psi, matrix)
+
+    stats, gradient = state.expect_and_grad(QF(op))
+    check_owned(stats.mean, objective(params))
+    check_gradient(params, gradient, objective)
+
+
+@pytest.mark.parametrize("weighted", [True, False])
+def test_mixed_vmc_loss_preconditions_once_and_updates_parameters(weighted):
+    state, (a, b, _), params, _ = state_and_batch(importance=weighted, chains=2)
+    steps = []
+
+    def preconditioner(vstate, grad, *, samples, step):
+        assert vstate is state and samples is state.samples
+        steps.append(step)
+        return jax.tree.map(lambda x: x * 0.5, grad)
+
+    def loss(q):
+        psi = wave(q)
+        return (np.linalg.norm(B @ psi) / np.linalg.norm(psi)) ** 2 + 0.35 * dense(psi, A)
+
+    objective = (b.squared(), 0.35 * QF(a))
+    driver = VMC(objective, optax.sgd(0.01), variational_state=state, preconditioner=preconditioner)
+    observed = driver.estimate({"variance": QF(a)})
+    check_owned(observed["variance"].mean, dense(wave(params), A))
+    stats, updates = driver.compute_loss_and_update()
+    assert steps == [0]
+    check_owned(stats.mean, loss(params))
+    check_gradient(params, jax.tree.map(lambda x: x * 2, updates), loss)
+    driver.update_parameters(updates)
+    for name in params:
+        check_owned(state.parameters[name], params[name] - 0.01 * updates[name])
+
+
+def test_a_covariance_only_pullback_cannot_drop_the_estimator_derivative():
+    state, (a, _, _), _, _ = state_and_batch()
+    with pytest.raises(NeuralqxValueError, match="Covariance"):
+        state.expect_and_grad(QF(a), use_covariance=True)
+    with pytest.raises(NeuralqxValueError, match="full derivative"):
+        state.expect_and_forces(QF(a))
