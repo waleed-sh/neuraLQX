@@ -54,27 +54,16 @@ class TensorParallelFramework(AbstractModelFramework):
     def has_projector(self):
         return self.base.has_projector
 
-    def __hash__(self):
-        return hash(self.jit_cache_key())
-
     def jit_cache_key(self):
         """Include the complete partition policy and the base model definition."""
+        if type(self) is not TensorParallelFramework:
+            return super().jit_cache_key()
         return (
             type(self),
             self.base.jit_cache_key(),
             self.rules,
             self.generic,
             self.required_patterns,
-        )
-
-    def __eq__(self, other):
-        if not isinstance(other, TensorParallelFramework):
-            return NotImplemented
-        return (
-            self.base.jit_cache_key() == other.base.jit_cache_key()
-            and self.rules == other.rules
-            and self.generic == other.generic
-            and self.required_patterns == other.required_patterns
         )
 
     def partition_plan(self, parameters):

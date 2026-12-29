@@ -115,6 +115,16 @@ class AbstractModelFramework(Struct, metaclass=StructABCMeta):
         _parameters, model_state = self.split_variables(variables)
         return model_state
 
+    def __eq__(self, other: object) -> bool:
+        """Use the same model identity for static adapters and their wrappers."""
+        if type(self) is not type(other):
+            return NotImplemented
+        # A hash collision must still compare the complete static definition.
+        return self is other or self.jit_cache_key() == other.jit_cache_key()
+
+    def __hash__(self) -> int:
+        return hash(self.jit_cache_key())
+
     def jit_cache_key(self) -> Any:
         """Describe all static choices made by the compiled model adapter.
 
@@ -143,6 +153,10 @@ class FrameworkApply:
 
     framework: AbstractModelFramework
     training_kwargs: tuple[tuple[str, Any], ...] = ()
+
+    def __reduce__(self):
+        # Rebuild process-local cache keys and hashes after copying or unpickling.
+        return type(self), (self.framework, self.training_kwargs)
 
     @property
     def has_projector(self) -> bool:
@@ -192,6 +206,9 @@ class FrameworkMerge:
     """Stable static callable for framework variable assembly inside JIT kernels."""
 
     framework: AbstractModelFramework
+
+    def __reduce__(self):
+        return type(self), (self.framework,)
 
     def __call__(self, parameters: Any, model_state: Any | None = None) -> Variables:
         return self.framework.merge_variables(parameters, model_state)

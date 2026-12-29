@@ -49,9 +49,17 @@ class CallableFramework(AbstractModelFramework):
     def name(self) -> str:
         return self.framework_name
 
-    def __hash__(self) -> int:
-        return hash(
-            (type(self), self.framework_name, id(self.apply_fn), id(self.init_fn))
+    def jit_cache_key(self):
+        """Keep opaque callables distinct even when they overload equality."""
+        if type(self) is not CallableFramework:
+            # A user adapter may add fields that affect the compiled function.
+            return super().jit_cache_key()
+        return (
+            type(self),
+            id(self.apply_fn),
+            id(self.init_fn),
+            self.expects_variables,
+            self.framework_name,
         )
 
     def init(

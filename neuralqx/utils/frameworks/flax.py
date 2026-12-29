@@ -17,6 +17,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from dataclasses import fields
+from dataclasses import is_dataclass
+from functools import cached_property
 from typing import Any
 
 import jax.numpy as jnp
@@ -39,8 +43,32 @@ def _definition_key(definition):
     try:
         hash(definition)
     except TypeError:
-        return type(definition), id(definition)
+        return None
     return type(definition), definition
+
+
+def _linen_definition_key(model):
+    # Linen formats the entire module on a failed hash, which can read device
+    # buffers. A custom hash can also hide arrays from the hash check, leaving
+    # dataclass equality to compare them elementwise. Inspect only metadata.
+    pending = [model]
+    seen = set()
+    while pending:
+        value = pending.pop()
+        if id(value) in seen:
+            continue
+        seen.add(id(value))
+        if isinstance(value, jax.Array) or type(value).__hash__ is None:
+            return None
+        if isinstance(value, tuple):
+            pending.extend(value)
+        elif isinstance(value, Mapping):
+            pending.extend(value.values())
+        elif not isinstance(value, type) and is_dataclass(value):
+            pending.extend(
+                getattr(value, f.name) for f in fields(value) if f.compare or f.hash
+            )
+    return _definition_key(model)
 
 
 class FlaxLinenFramework(AbstractModelFramework):
@@ -59,12 +87,18 @@ class FlaxLinenFramework(AbstractModelFramework):
 
         return isinstance(self.model, ProjectedLinen)
 
-    def __hash__(self) -> int:
-        return hash(self.jit_cache_key())
+    @cached_property
+    def _model_key(self):
+        return _linen_definition_key(self.model)
 
     def jit_cache_key(self):
         """Use the unbound module configuration, including hidden fields."""
-        return type(self), _definition_key(self.model)
+        if type(self) is not FlaxLinenFramework:
+            return super().jit_cache_key()
+        # A copied adapter can own a new model. Never cache a process-local
+        # object address on the adapter.
+        key = self._model_key
+        return type(self), id(self.model) if key is None else key
 
     def init(
         self,
@@ -159,14 +193,14 @@ class FlaxNNXFramework(AbstractModelFramework):
     def name(self) -> str:
         return "flax.nnx"
 
-    def __hash__(self) -> int:
-        return hash(self.jit_cache_key())
-
     def jit_cache_key(self):
         """Share executables for equivalent NNX graphs with dynamic state."""
+        if type(self) is not FlaxNNXFramework:
+            return super().jit_cache_key()
+        key = _definition_key(self.graphdef)
         return (
             type(self),
-            _definition_key(self.graphdef),
+            id(self.graphdef) if key is None else key,
             self.supports_connections,
             self.has_projector,
         )

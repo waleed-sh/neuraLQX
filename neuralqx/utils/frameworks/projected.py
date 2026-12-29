@@ -48,11 +48,10 @@ class ProjectedFramework(AbstractModelFramework):
         """Projection can introduce exact amplitude nodes."""
         return True
 
-    def __hash__(self):
-        return hash(self.jit_cache_key())
-
     def jit_cache_key(self):
         """Reuse only equivalent base models with the same projector recipe."""
+        if type(self) is not ProjectedFramework:
+            return super().jit_cache_key()
         return type(self), self.base.jit_cache_key(), id(self.projector)
 
     def init(self, key, input_shape, *, dtype):
