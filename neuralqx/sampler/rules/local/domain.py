@@ -21,6 +21,7 @@ import jax.numpy as jnp
 import numpy as np
 
 import jax
+from neuralqx.hilbert.local.explicit import ExplicitLocalSpace
 from neuralqx.hilbert.local.range import _integer_range_indices
 
 
@@ -80,6 +81,25 @@ def binary_flip_values(hilbert, dtype, starts, steps, sites, current_values):
     endpoints = homogeneous_binary_flip_parameters(hilbert, dtype)
     start, step = (starts[sites], steps[sites]) if endpoints is None else endpoints
     return jnp.where(current_values == start, start + step, start)
+
+
+def binary_table_flip_values(hilbert, sites, current_values):
+    """Choose the opposite stored label, including non-arithmetic domains."""
+    spaces = hilbert.local_spaces
+    dtype = current_values.dtype
+    first = spaces[0]
+    if all(space is first for space in spaces):
+        # A homogeneous lattice needs only two scalar constants.
+        pair = first.all_values(dtype=dtype)
+    elif all(type(space) is ExplicitLocalSpace for space in spaces):
+        # Build one constant, even for large tables of distinct explicit pairs.
+        pairs = np.asarray([space.values for space in spaces], dtype=dtype)
+        pair = jnp.asarray(pairs)[sites]
+    else:
+        # Custom domains may construct their table with traced JAX operations.
+        pairs = jnp.stack([space.all_values(dtype=dtype) for space in spaces])
+        pair = pairs[sites]
+    return jnp.where(current_values == pair[..., 0], pair[..., 1], pair[..., 0])
 
 
 def local_value_table(hilbert, dtype) -> tuple[jax.Array, jax.Array, jax.Array]:

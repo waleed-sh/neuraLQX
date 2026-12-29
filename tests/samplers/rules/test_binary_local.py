@@ -36,6 +36,30 @@ from ..reference import single_site_proposal
 from .test_custom_domains import PowersOfTwo
 
 
+def test_binary_tables_draw_only_the_site_and_need_no_domain_search(monkeypatch):
+    from neuralqx.sampler.rules.local import rule
+
+    sampler = MetropolisLocal(
+        _space(ExplicitLocalSpace((7, -4)), ExplicitLocalSpace((5, 3))),
+        n_chains=2,
+    )
+    draws = []
+
+    def choose(key, shape, minval, maxval, dtype):
+        draws.append((shape, minval, maxval))
+        return jnp.asarray([0, 1], dtype=dtype)
+
+    def unexpected(*args):
+        pytest.fail("A binary flip should not construct the general candidate table")
+
+    monkeypatch.setattr(jax.random, "randint", choose)
+    monkeypatch.setattr(rule, "local_value_table", unexpected)
+    x = jnp.asarray([[7, 5], [-4, 3]], dtype=jnp.int32)
+    y, correction = sampler.rule.transition(sampler, None, None, None, jax.random.key(42), x)
+    assert draws == [((2,), 0, 2)] and correction is None
+    np.testing.assert_array_equal(y, [[-4, 5], [-4, 5]])
+
+
 def _space(*domains, constraint=None):
     return HeterogeneousDiscreteHilbert(
         path_graph(len(domains)),
