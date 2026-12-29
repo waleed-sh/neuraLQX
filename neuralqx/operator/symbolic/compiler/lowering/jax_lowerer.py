@@ -75,6 +75,7 @@ from neuralqx.operator.symbolic.compiler.lowering.operator_registry import (
 from neuralqx.operator.symbolic.compiler.passes.deduplication import (
     analyze_connectivity,
 )
+from neuralqx.operator.symbolic.core.compiled import CompiledOperator
 from neuralqx.operator.symbolic.core.compiled import create_compiled_operator
 from neuralqx.operator.symbolic.debug import event as debug_event
 from neuralqx.operator.symbolic.ir.expressions import AmplitudeExpr
@@ -699,6 +700,25 @@ def _make_kbody_runner(
 #   Compiled operator builder
 
 
+def _diagonal_estimator_kernel(raw, diagonal, other):
+    """Reduce guarded, typed amplitudes in the interpreter and precision fallback."""
+    diagonal = np.asarray(diagonal, dtype=np.int32)
+    other = np.asarray(other, dtype=np.int32)
+
+    @jax.jit
+    def evaluate(x):
+        targets, mels = raw(x)
+        total = jnp.sum(mels[..., diagonal], axis=-1, keepdims=True)
+        if not len(other):
+            return x[..., None, :], total
+        return (
+            jnp.concatenate((x[..., None, :], targets[..., other, :]), axis=-2),
+            jnp.concatenate((total, mels[..., other]), axis=-1),
+        )
+
+    return evaluate
+
+
 def _build_compiled_operator(
     hilbert: Any,
     operator_name: str,
@@ -917,10 +937,18 @@ class JAXSymbolicLowerer(AbstractSymbolicLowerer):
         from neuralqx.operator.symbolic.compiler.core.actions import _target
 
         supports = set()
+        diagonal = []
+        raw_size = 0
         for term in ir.terms:
             for row in term.iterator.index_sets:
                 bindings = dict(zip(term.iterator.labels, row, strict=False))
                 for emission in term.effective_emissions:
+                    # The interpreter and native plan both flatten visits first,
+                    # then emissions. An empty program preserves every input,
+                    # even when an emission predicate is data-dependent.
+                    if not emission.update_program.ops:
+                        diagonal.append(raw_size)
+                    raw_size += 1
                     target = _target(
                         emission.update_program.ops, bindings, ir.hilbert_size
                     )
@@ -998,6 +1026,34 @@ class JAXSymbolicLowerer(AbstractSymbolicLowerer):
                 deduplicate_connected_components=context.options.deduplicate_connected_components,
                 deduplication_plan=deduplication_plan,
             )
+
+        # Preserve the public branch multiset. Only estimators may contract
+        # repeated self targets, before allocating product rows or model batches.
+        # Leave custom factories, truncated rows and integer arithmetic alone.
+        if (
+            not context.options.deduplicate_connected_components
+            and len(diagonal) > 1
+            and raw_size == total_max_conn_size
+            and np.dtype(output_dtype).kind in "fc"
+            and lowering_target.factory is None
+            and type(compiled_op) is CompiledOperator
+        ):
+            other = sorted(set(range(raw_size)).difference(diagonal))
+            capacity = 1 + len(other)
+            reference = _diagonal_estimator_kernel(compiled_op._fn, diagonal, other)
+            estimator = reference
+            if kernel_plan is not None and kernel_plan.fallback_reason is None:
+                # Materialize just one source target. Keep the existing guarded
+                # scalar DAGs for all visits, including emitted-state reads.
+                estimator = make_kernel_function(
+                    kernel_plan,
+                    ir.hilbert_size,
+                    output_dtype,
+                    capacity,
+                    reference_factory=lambda: reference,
+                    evaluation_groups=(tuple(diagonal), *((i,) for i in other)),
+                )
+            compiled_op = compiled_op.replace(_estimator_kernel=(capacity, estimator))
 
         context.set_selected_lowerer(self._LOWERER_NAME)
         debug_event(

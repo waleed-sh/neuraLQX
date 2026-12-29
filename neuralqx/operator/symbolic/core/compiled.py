@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from functools import cached_property
 from typing import Any
 
 import jax.numpy as jnp
@@ -47,6 +48,15 @@ class CompiledOperator(ComputationalOperator):
     _diagonal: bool = field(static=True, default=False)
     _support: tuple[tuple[int, ...], ...] | None = field(static=True, default=None)
     _adjoint_fn: Callable | None = field(static=True, default=None)
+    _estimator_kernel: tuple[int, Callable] | None = field(static=True, default=None)
+
+    @cached_property
+    def _estimator_view(self):
+        """Share one immutable row kernel across repeated estimator calls."""
+        if type(self) is not CompiledOperator or self._estimator_kernel is None:
+            return None
+        capacity, fn = self._estimator_kernel
+        return self.replace(_fn=fn, _max_conn_size=capacity, _estimator_kernel=None)
 
     def residual_output_support(self):
         """Return the local replacement stencils recorded by the compiler. If site information is
