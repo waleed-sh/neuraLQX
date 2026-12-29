@@ -52,9 +52,17 @@ from neuralqx.hilbert.su2.utils import validate_two_j_max
 from neuralqx.hilbert.u1.utils import scientific_int
 from neuralqx.hilbert.utils import INDEX_LIMIT
 from neuralqx.hilbert.utils import product
+from neuralqx.hilbert.utils._validation import check_success
 from neuralqx.utils.errors import NeuralqxRuntimeError
 from neuralqx.utils.errors import NeuralqxValueError
 from neuralqx.utils.struct import field
+
+
+def _invalid_states() -> None:
+    raise NeuralqxValueError(
+        "states contain values outside the SU(2) Hilbert space "
+        "or are missing from the exact SU(2) basis."
+    )
 
 
 class SU2GaugeInvariantHilbert(
@@ -481,7 +489,8 @@ class SU2GaugeInvariantHilbert(
 
         Args:
             states: Valid spin network states to rank.
-            validate: Whether to check membership before returning labels.
+            validate: Check admissibility and exact basis membership before
+                returning labels. Keep this option static under JIT.
 
         Returns:
             Integer labels locating each state in the cached exact basis.
@@ -494,19 +503,16 @@ class SU2GaugeInvariantHilbert(
         if self._exact_states is None:
             raise NeuralqxRuntimeError("Constrained SU(2) ranking requires exact=True.")
         arr = jnp.asarray(states)
-        if validate and not bool(jnp.all(self.is_valid(arr))):
-            raise NeuralqxValueError(
-                "states contain values outside the SU(2) Hilbert space."
-            )
+        if validate:
+            valid = self.is_valid(arr)
         exact = jnp.asarray(self._exact_states, dtype=jnp.int32)
         single = arr.ndim == 1
         rows = arr[None, :] if single else arr.reshape((-1, self.size))
         matches = jnp.all(rows[:, None, :] == exact[None, :, :], axis=-1)
-        found = jnp.any(matches, axis=-1)
-        if validate and not bool(jnp.all(found)):
-            raise NeuralqxValueError(
-                "states are valid-shaped but not present in exact SU(2) basis."
-            )
+        if validate:
+            # Combine row checks before reducing across any sharded batch axes.
+            found = jnp.any(matches, axis=-1).reshape(arr.shape[:-1])
+            check_success(jnp.all(valid & found), _invalid_states)
         out = jnp.argmax(matches, axis=-1).astype(jnp.int32)
         return out[0] if single else out.reshape(arr.shape[:-1])
 

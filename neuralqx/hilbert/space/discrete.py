@@ -208,7 +208,8 @@ class DiscreteHilbertSpace(AbstractHilbertSpace):
 
         Args:
             states: State array to rank.
-            validate: Whether to check membership before ranking.
+            validate: Check membership before returning labels. Keep this
+                option static under JIT. The default skips validation.
 
         Returns:
             Integer basis labels in rightmost-fast order.

@@ -51,7 +51,7 @@ print(hilbert.all_states().tolist())
 [[-1, 0], [-1, 2], [-1, 5], [1, 0], [1, 2], [1, 5]]
 ```
 
-For ranking, `states_to_numbers(..., validate=True)` performs a host-side validity check. Use it before compiled numerical work. Inside a compiled rank calculation, use already validated configurations and the ordinary conversion path.
+Ranking trusts the input by default. Use `states_to_numbers(states, validate=True)` to check every configuration, including membership in the cached basis for exact SU(2) spaces. Keep `validate` static under JIT. The check works inside `jax.jit` and `jax.vmap`. A sharded batch requires a global validity decision, but only a failed compiled check calls the host. The error can surface when you wait for the labels. For states already known to be valid, the default path skips both the check and its reduction.
 
 For unranking, `numbers_to_states` checks by default that every label is an integer in $[0,\dim\mathcal H)$. This also applies to the exact SU(2) basis. With JIT, a failed bounds check reports an error through a callback. The error can surface when you wait for the result. For labels already guaranteed to be in range, `numbers_to_states(labels, validate=False)` omits the check and callback. Keep this option static under JIT.
 
