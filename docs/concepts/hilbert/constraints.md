@@ -58,7 +58,7 @@ $$
 \qquad\text{for every row }r.
 $$
 
-`sites`, `weights`, and `targets` specify these rows. Site indices refer to the flat configuration, including component and vertex offsets. Obtain them through the [layout](state-layouts.md) when a space has more than one scalar label per edge.
+`sites`, `weights`, and `targets` specify these rows. Site indices must be non-negative integers. Weights and targets may be fractional. Site indices refer to the flat configuration, including component and vertex offsets. Obtain them through the [layout](state-layouts.md) when a space has more than one scalar label per edge.
 
 For example, take three parallel edges, with the first directed from $a$ to $b$ and the other two in the opposite direction. The zero charge condition at either vertex reduces to $q_0-q_1-q_2=0$.
 
@@ -92,7 +92,7 @@ print(hilbert.is_valid(candidates).tolist())
 
 These are ordinary integer equalities. They do not wrap at the cutoff. This distinction matters when comparing a generic linear Gauss condition with the [cyclic constructive U(1) space](u1.md#what-the-finite-cutoff-means). The second candidate illustrates the difference: $-1$ and $2+2$ agree modulo five, but they are not equal as integers.
 
-For integer charge constraints, leave `atol=0.0` so equality is exact. With floating point domains, a positive `atol` switches the comparison to `jax.numpy.isclose`, which also uses its default relative tolerance. Use a custom predicate if you need a different numerical definition of equality.
+For integer charge constraints, leave `atol=0.0` so equality is exact. For floating-point comparisons, a positive `atol` sets an absolute tolerance. The relative tolerance is zero, so increasing the magnitude of the target does not widen the accepted interval.
 
 ## Write a custom constraint
 
