@@ -84,7 +84,15 @@ def expect_and_grad(
     **kwargs: Any,
 ) -> tuple[Stats, Any]:
     """Estimate expectation statistics and optimizer-compatible gradients."""
-    if isinstance(operator, PenaltyCost):
+    if isinstance(operator, QuantumFluctuation):
+        if use_covariance:
+            raise NeuralqxValueError(
+                "Covariance gradients omit the fluctuation estimator derivative."
+            )
+        from .fluctuations import fluctuation_gradient
+
+        stats, grad = fluctuation_gradient(vstate, operator, kwargs)
+    elif isinstance(operator, PenaltyCost):
         stats, grad = penalty_expect_and_grad(
             vstate,
             operator,

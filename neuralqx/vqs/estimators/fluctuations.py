@@ -25,63 +25,12 @@ from jax.sharding import PartitionSpec as P
 from neuralqx.jax.shard_map import shard_map
 from neuralqx.jax.shard_map import varying_over
 from neuralqx.jax.streaming import apply_batched
-from neuralqx.operator import ComputationalOperator
-from neuralqx.operator import DiscreteOperator
-from neuralqx.operator import Squared
-from neuralqx.operator import SumOfSquares
-from neuralqx.utils.errors import NeuralqxTypeError
 from neuralqx.utils.errors import NeuralqxValueError
 
 from .importance import _amplitude_reference
 from .importance import _scaled_action
 from .kernels import prepare_discrete_connections
 from .sharded import model_work_layout
-
-
-class _RowAdapter(ComputationalOperator):
-    """Allow a public-only DiscreteOperator to participate in matrix products."""
-
-    rows: DiscreteOperator
-
-    @property
-    def dtype(self):
-        return self.rows.dtype
-
-    @property
-    def max_conn_size(self):
-        return self.rows.max_conn_size
-
-    @property
-    def is_hermitian(self):
-        return self.rows.is_hermitian
-
-    @property
-    def is_diagonal(self):
-        return self.rows.is_diagonal
-
-    @property
-    def adjoint(self):
-        return _linear(self.rows.adjoint)
-
-    def _get_conn_padded_kernel(self, state):
-        x, m = self.rows.get_conn_padded(state[None, :])
-        return x[0], m[0]
-
-    def _get_conn_padded_batch_kernel(self, states):
-        return self.rows.get_conn_padded(states)
-
-
-def _linear(op):
-    if isinstance(op, ComputationalOperator):
-        return op
-    if isinstance(op, DiscreteOperator):
-        return _RowAdapter(op.hilbert, op)
-    if isinstance(op, Squared):
-        a = _linear(op.operator)
-        return (a if a.is_hermitian else a.adjoint) @ a
-    if isinstance(op, SumOfSquares):
-        return sum(_linear(term) for term in op)
-    raise NeuralqxTypeError("A connected moment needs a discrete linear action.")
 
 
 @dataclass(frozen=True)
@@ -128,25 +77,17 @@ def prepare_fluctuation(vstate, operator, flat, options, *, with_score=False):
         raise NeuralqxValueError(
             "Quantum fluctuations require Born sampling or explicit importance weights."
         )
+    actions = operator._moment_actions
     single = operator.other is None
     same = single or operator.operator is operator.other
-    a = _linear(operator.operator)
-    b = a if same else _linear(operator.other)
+    a = actions[0]
+    b = a if same else actions[1]
     diagonal = a.is_diagonal and b.is_diagonal
     factorized = operator.assume_full_support and not diagonal
     if factorized and getattr(getattr(vstate, "framework", None), "has_projector", False):
         raise NeuralqxValueError(
             "Projected states require the default support-safe fluctuation estimator."
         )
-    actions = [a] if same else [a, b]
-    if not (diagonal or factorized):
-        if single:
-            actions.append((a if a.is_hermitian else a.adjoint) @ a)
-        else:
-            actions.append(a @ b)
-            # For Hermitian parents <BA> = conj(<AB>), even at a node.
-            if operator.symmetrized and not (same or operator.is_hermitian):
-                actions.append(b @ a)
     moment = _Moment(
         single,
         a.is_hermitian,
@@ -252,7 +193,7 @@ def _influence(moment, amplitude, actions, weighted):
 @partial(jax.jit, static_argnames=("apply", "moment", "chunk_size", "layout"))
 def _evaluate(apply, variables, samples, connections, density, *, moment, chunk_size, layout):
     if layout is None:
-        amplitude, actions = _actions(
+        source, actions = _actions(
             apply, variables, samples, connections, density, moment, chunk_size, None
         )
     else:
@@ -285,9 +226,9 @@ def _evaluate(apply, variables, samples, connections, density, *, moment, chunk_
             in_specs=(P(), P(axis), specs, None if density is None else P(axis)),
             out_specs=(P(axis), tuple(P(axis) for _ in connections)),
         )
-        amplitude, actions = mapped(variables, samples, connections, density)
+        source, actions = mapped(variables, samples, connections, density)
     if moment.with_score:
-        log_pdf = amplitude
+        log_pdf = source
         rows, _ = _influence(moment, jnp.ones_like(log_pdf), actions, False)
         return rows, log_pdf
-    return _influence(moment, amplitude, actions, density is not None)
+    return _influence(moment, source, actions, density is not None)

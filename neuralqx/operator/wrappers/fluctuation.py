@@ -17,8 +17,12 @@
 
 from __future__ import annotations
 
+from functools import cached_property
+
+import jax
 from neuralqx.operator._algebra import is_scalar_like
 from neuralqx.operator.abstract import AbstractOperator
+from neuralqx.operator.computational import ComputationalOperator
 from neuralqx.operator.discrete import DiscreteOperator
 from neuralqx.utils.errors import NeuralqxTypeError
 from neuralqx.utils.errors import NeuralqxValueError
@@ -29,6 +33,72 @@ from .base import WrappedOperator
 from .cost import PenaltyCost
 from .squared import Squared
 from .sum_of_squares import SumOfSquares
+
+
+class _RowAdapter(ComputationalOperator):
+    """Allow a public-only DiscreteOperator to participate in matrix products."""
+
+    rows: DiscreteOperator
+
+    @property
+    def dtype(self):
+        return self.rows.dtype
+
+    @property
+    def max_conn_size(self):
+        return self.rows.max_conn_size
+
+    @property
+    def is_hermitian(self):
+        return self.rows.is_hermitian
+
+    @property
+    def is_diagonal(self):
+        return self.rows.is_diagonal
+
+    @property
+    def adjoint(self):
+        return _linear(self.rows.adjoint)
+
+    def _get_conn_padded_kernel(self, state):
+        x, m = self.rows.get_conn_padded(state[None, :])
+        return x[0], m[0]
+
+    def _get_conn_padded_batch_kernel(self, states):
+        return self.rows.get_conn_padded(states)
+
+
+def _linear(op):
+    if isinstance(op, ComputationalOperator):
+        return op
+    if isinstance(op, DiscreteOperator):
+        return _RowAdapter(op.hilbert, op)
+    if isinstance(op, Squared):
+        a = _linear(op.operator)
+        return (a if a.is_hermitian else a.adjoint) @ a
+    if isinstance(op, SumOfSquares):
+        return sum(_linear(term) for term in op)
+    raise NeuralqxTypeError("A connected moment needs a discrete linear action.")
+
+
+def _moment_actions(operator):
+    """Expand matrix products once per immutable measurement."""
+    single = operator.other is None
+    same = single or operator.operator is operator.other
+    a = _linear(operator.operator)
+    b = a if same else _linear(operator.other)
+    diagonal = a.is_diagonal and b.is_diagonal
+    factorized = operator.assume_full_support and not diagonal
+    actions = [a] if same else [a, b]
+    if not (diagonal or factorized):
+        if single:
+            actions.append((a if a.is_hermitian else a.adjoint) @ a)
+        else:
+            actions.append(a @ b)
+            # For Hermitian parents <BA> = conj(<AB>), even at a node.
+            if operator.symmetrized and not (same or operator.is_hermitian):
+                actions.append(b @ a)
+    return tuple(actions)
 
 
 class QuantumFluctuation(WrappedOperator):
@@ -80,6 +150,15 @@ class QuantumFluctuation(WrappedOperator):
             and not (self.operator.is_hermitian and self.other.is_hermitian)
         ):
             raise NeuralqxValueError("A factorized pair requires two Hermitian actions.")
+
+    @cached_property
+    def _moment_actions(self):
+        # Cache the immutable actions only. Connections, amplitudes and
+        # normalizers depend on the batch and must never be reused here.
+        # A first evaluation inside an outer jit must not cache tracers
+        # for scalar coefficients constructed from Python constants.
+        with jax.ensure_compile_time_eval():
+            return _moment_actions(self)
 
     @property
     def dtype(self):
