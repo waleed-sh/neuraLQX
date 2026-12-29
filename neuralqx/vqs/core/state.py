@@ -1072,6 +1072,7 @@ class VariationalState(AbstractVariationalState):
             NeuralqxValueError: A stopping option is invalid.
         """
         from neuralqx.operator import PenaltyCost
+        from neuralqx.operator import QuantumFluctuation
         from neuralqx.operator.embedding import contains_residual
         from neuralqx.vqs.estimators.operators import linear_operator_terms
         from neuralqx.vqs.estimators.operators import needs_nodal_residual
@@ -1104,7 +1105,7 @@ class VariationalState(AbstractVariationalState):
             or contains_residual(operator)
             or needs_nodal_residual(self, operator)
             or any(
-                isinstance(t.operator, PenaltyCost)
+                isinstance(t.operator, (PenaltyCost, QuantumFluctuation))
                 for t in linear_operator_terms(operator)
             )
         ):

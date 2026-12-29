@@ -30,6 +30,7 @@ from neuralqx.jax.streaming import apply_batched
 from neuralqx.jax.streaming import apply_connected
 from neuralqx.jax.streaming.connections import padded_log_values
 from neuralqx.operator import DiscreteOperator
+from neuralqx.operator import QuantumFluctuation
 from neuralqx.operator import Squared
 from neuralqx.operator.wrappers import PenaltyCost
 from neuralqx.operator.wrappers import penalty_local_value_coefficients
@@ -44,6 +45,7 @@ from .connectivity import _apply_active
 from .connectivity import prepare_estimator
 from .kernels import prepare_discrete_connections
 from .operators import linear_operator_terms
+from .operators import mean_variance_loss
 from .operators import needs_nodal_residual
 from .sharded import sample_layout
 from .utils import validate_operator_hilbert
@@ -84,6 +86,11 @@ def prepare_importance(vstate, operator, samples, options):
 
     from .residual import prepare_residual
 
+    if isinstance(operator, QuantumFluctuation) or mean_variance_loss(operator) is not None:
+        from .fluctuations import prepare_fluctuation
+
+        plan = prepare_fluctuation(vstate, operator, flat, options)
+        return flat, plan, (), None, measure
     if isinstance(operator, Squared) and needs_nodal_residual(vstate, operator):
         from neuralqx.hilbert import BasisEmbedding
 
@@ -96,7 +103,7 @@ def prepare_importance(vstate, operator, samples, options):
         return flat, plan, (), jnp.ones(1), measure
     terms = linear_operator_terms(operator)
     if any(
-        isinstance(t.operator, PenaltyCost)
+        isinstance(t.operator, (PenaltyCost, QuantumFluctuation))
         or contains_residual(t.operator)
         or needs_nodal_residual(vstate, t.operator)
         for t in terms
@@ -200,6 +207,18 @@ def _amplitude_term(
     chunk_size,
     rematerialize=True,
 ):
+    acted = _scaled_action(
+        apply, variables, samples, connection, reference,
+        chunk_size=chunk_size, rematerialize=rematerialize,
+    )
+    value = abs(acted) ** 2 if square else jnp.conj(amplitude) * acted
+    return coefficient * value
+
+
+def _scaled_action(
+    apply, variables, samples, connection, reference, *, chunk_size, rematerialize=True
+):
+    """Apply a row to amplitudes in the source row's common log scale."""
     targets, mels, owners = connection
 
     def action(variables):
@@ -221,9 +240,7 @@ def _amplitude_term(
         values = mels * jnp.exp(jnp.where(mels != 0, connected - reference[owners], 0))
         return jnp.zeros(len(samples), values.dtype).at[owners].add(values)
 
-    acted = (jax.checkpoint(action) if rematerialize else action)(variables)
-    value = abs(acted) ** 2 if square else jnp.conj(amplitude) * acted
-    return coefficient * value
+    return (jax.checkpoint(action) if rematerialize else action)(variables)
 
 
 def amplitude_values(
@@ -326,9 +343,15 @@ def sharded_amplitude_values(
 def evaluate_importance(vstate, variables, prepared, options):
     """Select sample-local execution while respecting model-parallel variables."""
     flat, connections, squared, coefficients, measure = prepared
+    from .fluctuations import FluctuationPlan
     from .residual import ResidualPlan
     from .residual import evaluate_residual
 
+    if isinstance(connections, FluctuationPlan):
+        return connections.evaluate(
+            vstate.apply_variables_kernel, variables, flat,
+            log_density=measure.log_density.reshape(-1), chunk_size=options.chunk_size,
+        )
     if isinstance(connections, ResidualPlan):
         return evaluate_residual(
             vstate,

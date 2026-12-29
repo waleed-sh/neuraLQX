@@ -36,6 +36,7 @@ from .wrappers import ComputationalWrappedOperator
 from .wrappers import InverseExpectationCost
 from .wrappers import PenaltyCost
 from .wrappers import ProductOperator
+from .wrappers import QuantumFluctuation
 from .wrappers import ScaledOperator
 from .wrappers import Squared
 from .wrappers import SumOfSquares
@@ -64,6 +65,7 @@ __all__ = [
     "OutputSupport",
     "PenaltyCost",
     "ProductOperator",
+    "QuantumFluctuation",
     "ReciprocalSupport",
     "ScaledOperator",
     "SiteSupport",

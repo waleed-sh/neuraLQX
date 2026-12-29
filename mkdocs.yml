@@ -90,6 +90,7 @@ nav:
           - Applying operators: concepts/operators/application.md
           - Operator algebra: concepts/operators/algebra.md
           - Squared estimators: concepts/operators/squared-estimators.md
+          - Quantum fluctuations: concepts/operators/quantum-fluctuations.md
           - Penalties and objectives: concepts/operators/penalties.md
           - Restricted spaces and residuals: concepts/operators/restricted-spaces.md
           - Prebuilt operators: concepts/operators/prebuilt.md

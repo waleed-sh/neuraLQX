@@ -30,6 +30,7 @@ from neuralqx.jax.sharding.placement import place_operands
 from neuralqx.jax.sharding.placement import replicas_for
 from neuralqx.jax.streaming import apply_batched
 from neuralqx.operator import DiscreteOperator
+from neuralqx.operator import QuantumFluctuation
 from neuralqx.operator import Squared
 from neuralqx.operator.embedding import contains_residual
 from neuralqx.operator.wrappers import PenaltyCost
@@ -59,6 +60,10 @@ def expect_and_forces(
     **kwargs: Any,
 ) -> tuple[Stats, Any]:
     """Estimate expectation statistics and covariance forces."""
+    if isinstance(operator, QuantumFluctuation):
+        raise NeuralqxValueError(
+            "Quantum fluctuations require the full derivative. Use expect_and_grad."
+        )
     if contains_residual(operator):
         raise NeuralqxValueError(
             "Embedded residuals require expect_and_grad, including the estimator derivative."
@@ -539,7 +544,7 @@ def can_use_covariance(operator: Any, *, machine_pow: Any = 2.0) -> bool:
         return all(
             can_use_covariance(item, machine_pow=machine_pow) for item in operator
         )
-    if isinstance(operator, Squared):
+    if isinstance(operator, (Squared, QuantumFluctuation)):
         return False
     if isinstance(operator, PenaltyCost):
         return bool(

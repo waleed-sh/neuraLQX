@@ -62,6 +62,7 @@ def check():
     from tests.sharding.vqs.checks import check_tempered
     from tests.sharding.vqs.residual import check_leakage
     from tests.sharding.vqs.test_connection_tiles import check_connection_tiles
+    from tests.sharding.vqs.test_quantum_fluctuation import check_fluctuations
     from tests.vqs.adaptation import check_adaptation
     from tests.vqs.projected import check_projected_penalties
     from tests.vqs.test_exact_derivatives import check_compact_squares
@@ -119,6 +120,7 @@ def check():
                     ),
                     stream=True,
                 )
+                check_fluctuations(weighted, 2)
                 check_leakage(2, importance=weighted, reciprocal=weighted)
                 check_projected_penalties(
                     importance=weighted, chains=jax.device_count(), width=2

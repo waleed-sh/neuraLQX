@@ -34,6 +34,7 @@ from neuralqx.jax.streaming import apply_batched
 from neuralqx.jax.streaming import apply_connected
 from neuralqx.jax.streaming.connections import padded_log_values
 from neuralqx.operator import DiscreteOperator
+from neuralqx.operator import QuantumFluctuation
 from neuralqx.operator import Squared
 from neuralqx.operator.embedding import contains_residual
 from neuralqx.operator.wrappers import PenaltyCost
@@ -54,6 +55,7 @@ from neuralqx.vqs.estimators.kernels import squared_operator_local_values
 from neuralqx.vqs.estimators.operators import discrete_linear_terms
 from neuralqx.vqs.estimators.operators import is_operator_sequence
 from neuralqx.vqs.estimators.operators import linear_operator_terms
+from neuralqx.vqs.estimators.operators import mean_variance_loss
 from neuralqx.vqs.estimators.operators import needs_nodal_residual
 from neuralqx.vqs.estimators.options import LocalEstimatorOptions
 from neuralqx.vqs.estimators.sharded import chunked_model_layout
@@ -68,6 +70,7 @@ from .forces import covariance_gradient
 from .forces import expect_and_forces
 from .forces import force_to_grad
 from .forces import machine_pow_is_two
+from .importance import _unit_cotangent
 from .penalties import penalty_expect_and_grad
 
 
@@ -82,7 +85,15 @@ def expect_and_grad(
     **kwargs: Any,
 ) -> tuple[Stats, Any]:
     """Estimate expectation statistics and optimizer-compatible gradients."""
-    if isinstance(operator, PenaltyCost):
+    if isinstance(operator, QuantumFluctuation) or mean_variance_loss(operator) is not None:
+        if use_covariance:
+            raise NeuralqxValueError(
+                "Covariance gradients omit the fluctuation estimator derivative."
+            )
+        from .fluctuations import fluctuation_gradient
+
+        stats, grad = fluctuation_gradient(vstate, operator, kwargs)
+    elif isinstance(operator, PenaltyCost):
         stats, grad = penalty_expect_and_grad(
             vstate,
             operator,
@@ -184,7 +195,9 @@ def _expect_and_grad_noncovariance(
             return distributed
     if expectation_transform is None:
         terms = linear_operator_terms(operator)
-        if any(isinstance(term.operator, PenaltyCost) for term in terms):
+        if is_operator_sequence(operator) and any(
+            isinstance(term.operator, (PenaltyCost, QuantumFluctuation)) for term in terms
+        ):
             gradients = []
             for index, term in enumerate(terms):
                 with operator_region(
@@ -217,14 +230,20 @@ def _expect_and_grad_noncovariance(
         if biadjoint is not None:
             return biadjoint
     model_chunk_size = options.chunk_size
-    plan = prepare_estimator(
-        operator,
-        samples,
-        operator_sharding=options.operator_sharding,
-        operator_streaming=options.operator_streaming,
-        operator_streaming_chunk_size=options.operator_streaming_chunk_size,
-        enabled=options.connection_deduplication,
-    )
+    fluctuation = isinstance(operator, QuantumFluctuation)
+    if fluctuation:
+        from neuralqx.vqs.estimators.fluctuations import prepare_fluctuation
+
+        plan = prepare_fluctuation(vstate, operator, flat_samples, options, with_score=True)
+    else:
+        plan = prepare_estimator(
+            operator,
+            samples,
+            operator_sharding=options.operator_sharding,
+            operator_streaming=options.operator_streaming,
+            operator_streaming_chunk_size=options.operator_streaming_chunk_size,
+            enabled=options.connection_deduplication,
+        )
 
     squared_terms = tuple(operator) if is_operator_sequence(operator) else (operator,)
     if (
@@ -334,8 +353,13 @@ def _expect_and_grad_noncovariance(
         return jnp.asarray(power) * jnp.real(logpsi)
 
     def objective_for_params(real_parameters):
-        values = values_for_params(real_parameters)
-        log_pdf = log_pdf_for_params(real_parameters)
+        if fluctuation:
+            # The moment plan already evaluated the source wavefunction.
+            # Reuse it for the Born score in this same reverse pass.
+            values, log_pdf = values_for_params(real_parameters)
+        else:
+            values = values_for_params(real_parameters)
+            log_pdf = log_pdf_for_params(real_parameters)
         # This term is zero in value and contributes the normalized sampling
         # score to the derivative. Keep the direct estimator derivative in the
         # same graph so both contributions share one pullback.
@@ -359,7 +383,7 @@ def _expect_and_grad_noncovariance(
     with region(
         "gradient.backward_pullback", detail="developer", category="neuralqx.gradient"
     ):
-        gradient = reassemble(pullback(jnp.ones_like(objective))[0])
+        gradient = reassemble(pullback(_unit_cotangent(objective))[0])
     return stats, gradient
 
 
