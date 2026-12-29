@@ -29,7 +29,6 @@ from typing import NamedTuple
 
 import jax.numpy as jnp
 import numpy as np
-from jax.experimental import io_callback
 from plum import dispatch
 
 import jax
@@ -42,6 +41,7 @@ from neuralqx.hilbert.su2.spaces import SU2GaugeInvariantHilbert
 from neuralqx.hilbert.u1.spaces import U1GaugeInvariantHilbert
 from neuralqx.hilbert.u1.spaces import U1Hilbert
 from neuralqx.hilbert.utils import batch_shape
+from neuralqx.hilbert.utils._validation import check_success
 from neuralqx.utils.errors import NeuralqxRuntimeError
 from neuralqx.utils.errors import NeuralqxTypeError
 
@@ -112,22 +112,7 @@ def _check_rejection(
             "for this constraint."
         )
 
-    if not isinstance(success, jax.core.Tracer):
-        if not bool(success):
-            fail()
-        return
-
-    @jax.custom_batching.custom_vmap
-    def check(ok):
-        jax.lax.cond(jnp.all(ok), lambda: None, lambda: io_callback(fail, None))
-
-    @check.def_vmap
-    def check_batch(_axis_size, _in_batched, ok):
-        # Reduce all mapped flags before branching. A batched cond would
-        # evaluate both branches, including the failure effect.
-        return check(ok), None
-
-    check(success)
+    check_success(success, fail)
 
 
 @dispatch

@@ -16,9 +16,9 @@ from __future__ import annotations
 
 from typing import Any
 
-import jax
 import numpy as np
 
+import jax
 from neuralqx.hilbert.constraint import AbstractDiscreteConstraint
 from neuralqx.hilbert.proposal import AbstractProposalMove
 
@@ -60,7 +60,7 @@ class DiscreteHilbertSpace(AbstractHilbertSpace):
     def states_to_numbers(
         self, states: Any, *, validate: bool = False
     ) -> jax.Array: ...
-    def numbers_to_states(self, numbers: Any) -> jax.Array: ...
+    def numbers_to_states(self, numbers: Any, *, validate: bool = True) -> jax.Array: ...
     def states_to_numbers_python(
         self, states: Any, *, validate: bool = False
     ) -> Any: ...

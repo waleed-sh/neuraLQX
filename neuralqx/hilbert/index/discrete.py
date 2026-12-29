@@ -33,6 +33,9 @@ from neuralqx.hilbert.space.discrete import DiscreteHilbertSpace
 from neuralqx.utils.errors import NeuralqxRuntimeError
 from neuralqx.utils.errors import NeuralqxValueError
 
+from ._labels import checked_labels
+from ._labels import integer_label
+
 
 def states_to_numbers(
     space: DiscreteHilbertSpace, states: Any, *, validate: bool = False
@@ -59,18 +62,26 @@ def states_to_numbers(
     return out[0] if single else out.reshape(local.shape[:-1])
 
 
-def numbers_to_states(space: DiscreteHilbertSpace, numbers: Any) -> jax.Array:
+def numbers_to_states(
+    space: DiscreteHilbertSpace, numbers: Any, *, validate: bool = True
+) -> jax.Array:
     """Unranks integer labels for indexable unconstrained spaces.
 
     Args:
         space: Indexable unconstrained discrete Hilbert space.
-        numbers: Integer labels to decode.
+        numbers: Integer labels in the interval ``[0, space.n_states)``.
+        validate: Check the label type and bounds before conversion. Set to
+            False only for trusted integer labels known to be in range.
 
     Returns:
         State array with trailing dimension ``space.size``.
     """
     _ensure_jax_indexable(space)
-    nums = jnp.asarray(numbers, dtype=jnp.int32)
+    nums = (
+        checked_labels(numbers, space.unconstrained_dimension)
+        if validate
+        else jnp.asarray(numbers, dtype=jnp.int32)
+    )
     single = nums.ndim == 0
     flat = nums.reshape((-1,))
     digits = []
@@ -129,7 +140,7 @@ def numbers_to_states_python(space: DiscreteHilbertSpace, numbers: Any) -> jax.A
     nums = np.asarray(numbers, dtype=object)
     single = nums.ndim == 0
     rows = [
-        _unrank_number(int(number), space.local_sizes) for number in nums.reshape((-1,))
+        _unrank_number(integer_label(number), space.local_sizes) for number in nums.flat
     ]
     local = jnp.asarray(rows, dtype=jnp.int32).reshape((nums.size, space.size))
     states = space.local_indices_to_states(local)
