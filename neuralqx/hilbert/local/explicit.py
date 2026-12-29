@@ -45,7 +45,8 @@ class ExplicitLocalSpace(AbstractLocalSpace):
     ``values[1]``, and so on.
 
     Args:
-        values: Allowed local quantum-number values.
+        values: Scalar quantum numbers that remain distinct in the effective
+            JAX storage dtype. Their order defines the local basis.
         dtype: Optional dtype used when materializing values as JAX arrays.
 
     Attributes:
@@ -59,12 +60,28 @@ class ExplicitLocalSpace(AbstractLocalSpace):
     """Optional dtype used when materializing values as JAX arrays."""
 
     def __post_init__(self) -> None:
-        """Normalizes the value table and resolves its dtype."""
+        """Check that the stored labels map back to unique local indices."""
         values = tuple(self.values)
         if not values:
             raise NeuralqxValueError("values must contain at least one local state.")
+        if any(np.ndim(value) != 0 for value in values):
+            raise NeuralqxValueError("Explicit local states must be scalar values.")
+        dtype = canonical_dtype(self.dtype, *values)
+        # JAX can narrow an explicitly requested dtype when x64 is disabled.
+        # Check the static table on the host without sorting the user's basis.
+        storage_dtype = jax.dtypes.canonicalize_dtype(dtype)
+        try:
+            table = np.asarray(values, dtype=storage_dtype)
+        except (OverflowError, TypeError, ValueError) as exc:
+            raise NeuralqxValueError(
+                f"Explicit local states cannot be represented in {storage_dtype}."
+            ) from exc
+        if np.isnan(table).any():
+            raise NeuralqxValueError("NaN cannot identify a local basis state.")
+        if np.unique(table).size != table.size:
+            raise NeuralqxValueError(f"Explicit local states must be distinct in {storage_dtype}.")
         object.__setattr__(self, "values", values)
-        object.__setattr__(self, "dtype", canonical_dtype(self.dtype, *values))
+        object.__setattr__(self, "dtype", dtype)
 
     def __hash__(self) -> int:
         """Returns a structural hash for the explicit local space."""
@@ -103,7 +120,7 @@ class ExplicitLocalSpace(AbstractLocalSpace):
         )
 
     def values_to_indices(self, values: Any) -> jax.Array:
-        """Maps local values to their first matching table indices.
+        """Maps local values to their unique matching table indices.
 
         Args:
             values: Candidate local values.
