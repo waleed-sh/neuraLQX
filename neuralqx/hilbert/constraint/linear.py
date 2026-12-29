@@ -23,22 +23,36 @@ evaluated directly on JAX arrays.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from operator import index
 from typing import Any
 
 import jax.numpy as jnp
+import numpy as np
 
 from neuralqx.utils.errors import NeuralqxIndexError
+from neuralqx.utils.errors import NeuralqxTypeError
 from neuralqx.utils.errors import NeuralqxValueError
 from neuralqx.utils.struct import field
 
 from .abstract import AbstractDiscreteConstraint
 
 
+def _site_index(site: Any) -> int:
+    """Accept integer indices without truncating numeric values or parsing strings."""
+    if not isinstance(site, (bool, np.bool_)):
+        try:
+            return index(site)
+        except TypeError:
+            pass
+    raise NeuralqxTypeError(f"LinearConstraint sites must be integer indices, got {site!r}.")
+
+
 class LinearConstraint(AbstractDiscreteConstraint):
     """Sparse equalities of the form ``sum(weights * state[sites]) == target``.
 
     Args:
-        sites: Per-row site indices participating in each equality.
+        sites: Non-negative integer site indices for each equality. Booleans
+            and floating-point values are rejected.
         weights: Per-row coefficients paired with ``sites``.
         targets: Target value for each equality row.
         atol: Absolute tolerance used for approximate comparison.
@@ -63,7 +77,7 @@ class LinearConstraint(AbstractDiscreteConstraint):
 
     def __post_init__(self) -> None:
         """Normalizes rows and validates shape consistency."""
-        sites = tuple(tuple(int(site) for site in row) for row in self.sites)
+        sites = tuple(tuple(_site_index(site) for site in row) for row in self.sites)
         weights = tuple(tuple(weight for weight in row) for row in self.weights)
         targets = tuple(self.targets)
         if not sites:
