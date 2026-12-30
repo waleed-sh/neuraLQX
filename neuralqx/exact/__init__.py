@@ -15,8 +15,11 @@
 
 """Spectra and eigenstates in the physical basis of a discrete Hilbert space."""
 
+from ._dense import full_ed
+
 # Host eigensolvers load their SciPy dependencies only when requested.
 
 __all__ = [
+    "full_ed",
     # Partial spectra
 ]
