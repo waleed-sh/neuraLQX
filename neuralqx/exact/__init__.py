@@ -18,8 +18,10 @@
 from ._dense import full_ed
 
 # Host eigensolvers load their SciPy dependencies only when requested.
+from ._sparse import lanczos_ed
 
 __all__ = [
     "full_ed",
     # Partial spectra
+    "lanczos_ed",
 ]

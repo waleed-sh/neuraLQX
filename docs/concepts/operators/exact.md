@@ -52,6 +52,32 @@ The unique zero-energy state has charge zero. Each excited energy appears twice.
 
 The row index of an eigenvector follows the enumeration returned by `space.all_states()`. Column `i` belongs to the energy at position `i`. Each column can change by an overall phase. At energy one, any orthonormal pair spanning the two charges $q=\pm1$ is a valid choice. Compare the projector $V V^\dagger$ formed from both columns if you want to compare two calculations.
 
+## Lowest energies on the CPU
+
+[`nqx.exact.lanczos_ed`](../../api/public/neuralqx/exact/index.md#neuralqx.exact.lanczos_ed) selects the lowest `k` energies, counting multiplicity. Request three states to include the ground state and both members of the first excited level.
+
+```python
+low, modes = nqx.exact.lanczos_ed(H, k=3, compute_eigenvectors=True)
+print(low.tolist())
+```
+
+```text
+[0.0, 1.0, 1.0]
+```
+
+The solver builds a sparse matrix from batches of JAX rows, transferring each batch to the host once. It sorts a diagonal action like $Q^2$ directly. To mix neighbouring charges, add a [cyclic shift](../../api/public/neuralqx/operator/prebuilt/wcl/index.md#neuralqx.operator.prebuilt.wcl.U1HolonomyOperator) and its adjoint.
+
+```python
+from neuralqx.operator.prebuilt.wcl import U1HolonomyOperator
+
+shift = U1HolonomyOperator(space, edge=0)
+coupled = H - 0.1 * (shift + shift.adjoint)
+levels = nqx.exact.lanczos_ed(coupled, k=3)
+gap = levels[1] - levels[0]
+```
+
+For this coupled model, each new search projects out the previously found states. The iterative solver works with the stored sparse matrix entirely on the CPU and returns NumPy arrays. Use small `k` for large spaces. Asking for the entire spectrum of a nondiagonal matrix invokes a dense solve.
+
 ## Choosing a calculation size
 
 Check the physical dimension and the number of connections per row before increasing `max_states` or `max_bytes`. The latter bounds an estimate, so leave room for the operator and solver workspaces. A smaller `chunk_size` reduces temporary row storage. It does not change the dimension of the matrix. Enable double precision before building the operator when resolving small gaps.
