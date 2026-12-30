@@ -188,6 +188,7 @@ include = [
     "neuralqx/callbacks/*",
     "neuralqx/jax/*",
     "neuralqx/driver/*",
+    "neuralqx/exact/*",
     "neuralqx/_cite.py",
     "neuralqx/vqs/*",
     "neuralqx/config.py",

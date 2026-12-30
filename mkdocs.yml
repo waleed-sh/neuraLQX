@@ -89,6 +89,7 @@ nav:
               - Reading the intermediate representation: concepts/operators/symbolic/ir.md
           - Applying operators: concepts/operators/application.md
           - Operator algebra: concepts/operators/algebra.md
+          - Exact diagonalisation: concepts/operators/exact.md
           - Squared estimators: concepts/operators/squared-estimators.md
           - Quantum fluctuations: concepts/operators/quantum-fluctuations.md
           - Penalties and objectives: concepts/operators/penalties.md

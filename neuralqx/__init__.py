@@ -29,6 +29,7 @@ from . import callbacks
 from . import driver
 from . import lqx
 from . import nn
+from . import exact
 from . import profile
 
 #
@@ -72,6 +73,7 @@ __all__ = [
     "sampler",
     "callbacks",
     "driver",
+    "exact",
     "lqx",
     "nn",
     "profile",
