@@ -35,6 +35,7 @@ from neuralqx.operator import ScaledOperator
 from neuralqx.operator import SumOfSquares
 from neuralqx.operator import SumOperator
 from neuralqx.operator._algebra import is_known_real_scalar
+from neuralqx.operator.computational import estimator_operator
 from neuralqx.operator.wrappers import PenaltyCost
 from neuralqx.utils.errors import NeuralqxValueError
 
@@ -118,9 +119,9 @@ def squared_operator_parents(operator: Any) -> tuple[Any, ...] | None:
     from neuralqx.operator import Squared
 
     if type(operator) is Squared:
-        return (operator.operator,)
+        return (estimator_operator(operator.operator),)
     if type(operator) is SumOfSquares:
-        return tuple(operator.operators)
+        return tuple(estimator_operator(parent) for parent in operator.operators)
     if is_operator_sequence(operator):
         parents = []
         for item in operator:
@@ -206,9 +207,7 @@ def _linear_operator_terms(
             )
             terms.extend(_linear_operator_terms(child, coefficient=child_coeff))
         return tuple(terms)
-    if isinstance(operator, PenaltyCost):
-        return (OperatorTerm(operator, coefficient),)
-    return (OperatorTerm(operator, coefficient),)
+    return (OperatorTerm(estimator_operator(operator), coefficient),)
 
 
 __all__ = [

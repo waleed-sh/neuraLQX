@@ -459,6 +459,8 @@ def make_kernel_function(
     dtype: Any,
     capacity: int,
     reference_factory: Callable[[], Callable[[Any], tuple[Any, Any]]] | None = None,
+    *,
+    evaluation_groups: tuple[tuple[int, ...], ...] | None = None,
 ) -> Callable[[Any], tuple[Any, Any]]:
     """Generates a batched connection function from a structured kernel plan.
 
@@ -468,6 +470,8 @@ def make_kernel_function(
         dtype: Matrix-element output dtype.
         capacity: Proven padded output size.
         reference_factory: Lazy reference kernel for precision-sensitive cases.
+        evaluation_groups: Static self-connection groups for raw estimator rows.
+            No collision search or data-dependent compaction is needed.
 
     Returns:
         JIT-compatible function supporting arbitrary batch leading dimensions.
@@ -478,13 +482,16 @@ def make_kernel_function(
         _apply_update_program,
     )
 
+    groups = plan.connectivity.groups if plan.connectivity else evaluation_groups
+    if evaluation_groups is not None:
+        plan = dataclasses.replace(
+            plan, representatives=tuple(group[0] for group in evaluation_groups)
+        )
     count = len(plan.representatives)
     branch_to_target = {
         branch: position
         for position, group in enumerate(
-            plan.connectivity.groups
-            if plan.connectivity
-            else tuple((i,) for i in range(len(plan.actions)))
+            groups if groups is not None else ((i,) for i in range(len(plan.actions)))
         )
         for branch in group
     }
@@ -578,15 +585,15 @@ def make_kernel_function(
         return result
 
     widths: dict[int, list[int]] = {}
-    if connectivity is not None:
-        for i, group in enumerate(connectivity.groups):
+    if groups is not None:
+        for i, group in enumerate(groups):
             widths.setdefault(len(group), []).append(i)
     buckets = (
         tuple(
-            restore[np.asarray([connectivity.groups[i] for i in ids], np.int32)]
+            restore[np.asarray([groups[i] for i in ids], np.int32)]
             for ids in widths.values()
         )
-        if connectivity
+        if groups is not None
         else ()
     )
     group_restore = np.argsort([i for ids in widths.values() for i in ids]).astype(
@@ -684,7 +691,7 @@ def make_kernel_function(
 
     def amplitudes(x: Any, xp: Any) -> Any:
         raw = jnp.concatenate([run(x, xp) for run in runners])
-        if connectivity is None:
+        if groups is None:
             return _static_take(raw, restore)
         parts = []
         for members in buckets:
