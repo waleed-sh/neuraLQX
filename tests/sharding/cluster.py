@@ -15,11 +15,14 @@
 
 """Run a test worker on a small, isolated, local JAX CPU cluster."""
 
+import faulthandler
 import os
+import runpy
 import socket
 import subprocess
 import sys
 import time
+import traceback
 from pathlib import Path
 
 
@@ -63,23 +66,30 @@ def configure_cpu_collectives():
         backend.register_backend_factory("cpu", loopback_client)
 
 
-def run_cpu_cluster(module, tmp_path, *, processes=2, local_devices=1, timeout=100):
+def run_cpu_cluster(
+    module, tmp_path, *, processes=2, local_devices=1, timeout=100, worker_args=()
+):
     """Run all ranks concurrently and retain each rank's output on failure."""
     from coverage import Coverage
 
     # Each rank is a fresh interpreter. Record the instructions run by the
     # owners of the global arrays when the parent is collecting coverage.
-    # Keep a Python stack in the rank log if a native backend crashes.
-    launcher = [sys.executable, "-B", "-X", "faulthandler"]
+    launcher = [sys.executable, "-B", "-u", "-X", "faulthandler"]
     if Coverage.current() is not None:
         launcher.extend(["-m", "coverage", "run", "--parallel-mode"])
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         coordinator = f"127.0.0.1:{sock.getsockname()[1]}"
 
+    # Keep CI logs separate from worker checkpoints, profiles and test data.
+    log_root = os.environ.get("NEURALQX_TEST_RANK_LOG_DIR")
+    log_dir = Path(log_root) / tmp_path.name if log_root else tmp_path
+    log_dir.mkdir(parents=True, exist_ok=True)
     workers = []
     logs = []
     deadline = time.monotonic() + timeout
+    # Use the parent's clock so slow imports count against the same deadline.
+    dump_at = deadline - min(15.0, timeout / 4)
     try:
         for rank in range(processes):
             env = dict(
@@ -90,7 +100,7 @@ def run_cpu_cluster(module, tmp_path, *, processes=2, local_devices=1, timeout=1
                 OMP_NUM_THREADS="1",
                 NEURALQX_TEST_CLUSTER_DIR=str(tmp_path),
             )
-            path = tmp_path / f"rank-{rank}.log"
+            path = log_dir / f"rank-{rank}.log"
             logs.append(path)
             with path.open("w") as stream:
                 workers.append(
@@ -98,10 +108,13 @@ def run_cpu_cluster(module, tmp_path, *, processes=2, local_devices=1, timeout=1
                         [
                             *launcher,
                             "-m",
+                            "tests.sharding.cluster",
                             module,
+                            str(dump_at),
                             coordinator,
                             str(rank),
                             str(processes),
+                            *worker_args,
                         ],
                         cwd=Path(__file__).resolve().parents[2],
                         env=env,
@@ -113,10 +126,11 @@ def run_cpu_cluster(module, tmp_path, *, processes=2, local_devices=1, timeout=1
             statuses = [worker.poll() for worker in workers]
             if all(code == 0 for code in statuses):
                 return
-            if (
-                any(code not in (0, None) for code in statuses)
-                or time.monotonic() >= deadline
-            ):
+            if any(code not in (0, None) for code in statuses):
+                reason = "rank failure"
+                break
+            if time.monotonic() >= deadline:
+                reason = f"timeout after {timeout}s"
                 break
             time.sleep(0.1)
     finally:
@@ -127,7 +141,8 @@ def run_cpu_cluster(module, tmp_path, *, processes=2, local_devices=1, timeout=1
             worker.wait()
     diagnostics = "\n".join(f"{p.name}\n{p.read_text(errors='replace')}" for p in logs)
     raise AssertionError(
-        f"Ranks exited or timed out with statuses {statuses}\n{diagnostics}"
+        f"{module}: {reason} ({processes} ranks, {local_devices} devices per rank), "
+        f"statuses before cleanup {statuses}\n{diagnostics}"
     )
 
 
@@ -135,12 +150,34 @@ def run_worker(check):
     """Discover the backend only after initialization and always shut down the rank."""
     import jax
 
-    address, rank, count = sys.argv[1:]
+    address, rank, count, *worker_args = sys.argv[1:]
     initialize_cpu_rank(address, int(rank), int(count))
     try:
         assert jax.process_count() == int(count) and jax.process_index() == int(rank)
         assert jax.local_device_count() == int(os.environ["JAX_NUM_CPU_DEVICES"])
         assert jax.device_count() == jax.process_count() * jax.local_device_count()
-        check()
+        check(*worker_args)
+    except BaseException:
+        # A peer can still be in a collective when this rank starts shutdown.
+        # Record the original error before shutdown has a chance to block.
+        traceback.print_exc()
+        raise
     finally:
         jax.distributed.shutdown()
+
+
+def _run_rank():
+    """Arm the stack dump before importing JAX or the worker module."""
+    module, dump_at = sys.argv[1:3]
+    del sys.argv[1:3]
+    case = os.environ.get("PYTEST_CURRENT_TEST", module)
+    print(f"{case} | rank {sys.argv[2]} | {module}")
+    faulthandler.dump_traceback_later(max(0.01, float(dump_at) - time.monotonic()))
+    try:
+        runpy.run_module(module, run_name="__main__", alter_sys=True)
+    finally:
+        faulthandler.cancel_dump_traceback_later()
+
+
+if __name__ == "__main__":
+    _run_rank()

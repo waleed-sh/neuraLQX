@@ -21,13 +21,20 @@ from tests.sharding.cluster import run_cpu_cluster
 
 
 @pytest.mark.distributed
-@pytest.mark.parametrize(
-    "devices", [1, 3, 4], ids=("separate-axes", "cross-rank-tensor", "all-three-axes")
-)
-def test_optimizer_histories_and_pair_gradients_on_both_ranks(tmp_path, devices):
+def test_optimizer_histories_on_separate_axes(tmp_path):
+    run_cpu_cluster("tests.sharding.driver._distributed_worker", tmp_path, timeout=150)
+
+
+@pytest.mark.distributed
+@pytest.mark.parametrize("devices", [3, 4], ids=("cross-rank-tensor", "all-three-axes"))
+@pytest.mark.parametrize("workload", ["joint", "live", "heterogeneous"])
+def test_optimizer_histories_and_pair_gradients_on_both_ranks(tmp_path, devices, workload):
+    # Independent drivers get fresh CPU collectives. Both steps of the joint
+    # update stay in the same process so the second tests optimizer history.
     run_cpu_cluster(
         "tests.sharding.driver._distributed_worker",
         tmp_path,
         local_devices=devices,
         timeout=150,
+        worker_args=(workload,),
     )

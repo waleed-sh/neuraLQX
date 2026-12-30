@@ -25,6 +25,9 @@ import jax
 from jax.sharding import NamedSharding
 from jax.sharding import PartitionSpec
 from neuralqx.hilbert import CallableDiscreteConstraint
+from neuralqx.hilbert import ExplicitLocalSpace
+from neuralqx.hilbert import HeterogeneousDiscreteHilbert
+from neuralqx.hilbert import HeterogeneousLocalSpace
 from neuralqx.hilbert import LinearConstraint
 from neuralqx.jax.sharding import place_sample_batch
 from neuralqx.jax.sharding import sample_mesh
@@ -35,6 +38,7 @@ from neuralqx.sampler import MetropolisSampler
 from neuralqx.utils.errors import NeuralqxRuntimeError
 from tests.samplers.reference import levels
 from tests.samplers.reference import log_model
+from tests.samplers.reference import path_graph
 from tests.sharding.layouts import check_slices
 from tests.sharding.layouts import execution
 from tests.sharding.layouts import needs_tensor_group
@@ -216,11 +220,20 @@ def test_chain_history_includes_support_repair_only_on_the_partition_that_needed
 
 
 @pytest.mark.parametrize("constrained", [False, True])
-def test_independent_chain_loop_stays_on_device_without_gathers(constrained):
+@pytest.mark.parametrize("binary", [False, True])
+def test_independent_chain_loop_stays_on_device_without_gathers(constrained, binary):
     if jax.default_backend() != "cpu":
         pytest.skip("checks the CPU executable's collective instructions")
     with execution():
-        space = levels(3, 2)
+        if binary:
+            space = HeterogeneousDiscreteHilbert(
+                path_graph(2),
+                HeterogeneousLocalSpace(
+                    edge_spaces={0: ExplicitLocalSpace((0, 3)), 1: ExplicitLocalSpace((5, -2))}
+                ),
+            )
+        else:
+            space = levels(3, 2)
         if constrained:
             space = space.with_constraint(
                 CallableDiscreteConstraint(lambda x: x[..., 0] > 0)
@@ -240,13 +253,16 @@ def test_independent_chain_loop_stays_on_device_without_gathers(constrained):
         with jax.transfer_guard_device_to_host("disallow_explicit"):
             y, _ = jax.block_until_ready(executable(state))
         assert y.shape == (sampler.n_chains, 3, 2)
+        if binary:
+            assert np.isin(np.asarray(y)[..., 0], [0, 3]).all()
+            assert np.isin(np.asarray(y)[..., 1], [5, -2]).all()
         if constrained:
             assert np.all(np.asarray(y)[..., 0] > 0)
         hlo = executable.as_text()
         assert "callback" not in hlo.lower()
         # Match HLO instructions, excluding comments and names inherited from source code.
         assert not re.search(
-            r"= [^\n]*?\s(?:all-gather|all-to-all|all-reduce)(?:-start)?\(",
+            r"= [^\n]*?\s(?:all-gather|all-to-all|all-reduce|collective-permute|reduce-scatter)(?:-start)?\(",
             hlo,
             re.I,
         )

@@ -130,12 +130,4 @@ def check():
 
 
 if __name__ == "__main__":
-    import faulthandler
-
-    # Dump the stacks of both ranks before the parent kills an unresponsive
-    # cluster. The normal worker exit status and the parent's timeout still apply.
-    faulthandler.dump_traceback_later(120)
-    try:
-        run_worker(check)
-    finally:
-        faulthandler.cancel_dump_traceback_later()
+    run_worker(check)

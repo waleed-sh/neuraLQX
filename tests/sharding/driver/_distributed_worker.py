@@ -18,7 +18,7 @@
 from tests.sharding.cluster import run_worker
 
 
-def check():
+def check(workload=None):
     import jax
     from tests.driver.reference import check_heterogeneous_step
     from tests.driver.reference import check_joint_steps
@@ -27,12 +27,8 @@ def check():
     from tests.sharding.layouts import process_boundary_mesh
 
     n = jax.device_count()
-    if jax.local_device_count() in (3, 4):
-        with process_boundary_mesh():
-            check_joint_steps(width=2, chains=n)
-            check_live_step(2)
-            check_heterogeneous_step(width=2, chains=n)
-    else:
+    if workload is None:
+        assert jax.local_device_count() == 1
         for sample, operator, width in (
             (True, False, 1),
             (False, True, 1),
@@ -40,6 +36,17 @@ def check():
         ):
             with execution(samples=sample, operators=operator, tensor=width):
                 check_joint_steps((0, 1), width=width, chains=n)
+        return
+
+    with process_boundary_mesh():
+        if workload == "joint":
+            check_joint_steps(width=2, chains=n)
+        elif workload == "live":
+            check_live_step(2)
+        elif workload == "heterogeneous":
+            check_heterogeneous_step(width=2, chains=n)
+        else:
+            raise ValueError(f"Unknown distributed driver workload {workload!r}")
 
 
 if __name__ == "__main__":

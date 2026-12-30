@@ -21,15 +21,24 @@ from tests.sharding.cluster import run_cpu_cluster
 
 
 @pytest.mark.distributed
-@pytest.mark.parametrize(
-    "local_devices",
-    [1, 2, 3, 4],
-    ids=["two-ranks", "paired-axes", "cross-rank-tensor", "three-axes"],
-)
+@pytest.mark.parametrize("local_devices", [1, 2], ids=["two-ranks", "paired-axes"])
 def test_rank_owned_wavefunction_and_global_density_ratios(tmp_path, local_devices):
     run_cpu_cluster(
         "tests.sharding.vqs._distributed_worker",
         tmp_path,
         local_devices=local_devices,
         timeout=220,
+    )
+
+
+@pytest.mark.distributed
+@pytest.mark.parametrize("local_devices", [3, 4], ids=["cross-rank-tensor", "three-axes"])
+@pytest.mark.parametrize("workload", ["adaptation", "born", "importance"])
+def test_process_boundary_estimators(tmp_path, local_devices, workload):
+    run_cpu_cluster(
+        "tests.sharding.vqs._distributed_worker",
+        tmp_path,
+        local_devices=local_devices,
+        timeout=220,
+        worker_args=(workload,),
     )

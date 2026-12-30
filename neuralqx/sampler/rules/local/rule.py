@@ -27,6 +27,7 @@ from neuralqx.sampler.rules.base import AbstractTransitionRule
 
 from .domain import all_local_sizes_equal
 from .domain import binary_flip_values
+from .domain import binary_table_flip_values
 from .domain import local_range_parameters
 from .domain import local_value_table
 from .domain import range_indices
@@ -48,11 +49,10 @@ class LocalRule(AbstractTransitionRule):
         del apply_fn, parameters, sampler_state
         n_chains = sigma.shape[0]
         range_parameters = local_range_parameters(sampler.hilbert, sigma.dtype)
-        binary_range = range_parameters is not None and all_local_sizes_equal(
-            sampler.hilbert,
-            2,
-        )
-        if binary_range:
+        binary = all_local_sizes_equal(sampler.hilbert, 2)
+        # Preserve the site subkey used by each representation before
+        # specialising binary tables. Only non-binary domains need a value draw.
+        if binary and range_parameters is not None:
             key_sites = key
         else:
             key_sites, key_values = jax.random.split(key)
@@ -65,28 +65,29 @@ class LocalRule(AbstractTransitionRule):
             dtype=jnp.int32,
         )
         rows = jnp.arange(n_chains, dtype=jnp.int32)
+        current_values = sigma[rows, sites]
+
+        if binary:
+            if range_parameters is None:
+                update_values = binary_table_flip_values(
+                    sampler.hilbert, sites, current_values
+                )
+            else:
+                starts, steps, _ = range_parameters
+                update_values = binary_flip_values(
+                    sampler.hilbert, sigma.dtype, starts, steps, sites, current_values
+                )
+            proposed = sigma.at[rows, sites].set(update_values.astype(sigma.dtype))
+            return _enforce_constraints(sampler.hilbert, sigma, proposed), None
 
         if range_parameters is not None:
             starts, steps, local_sizes = range_parameters
-            current_values = sigma[rows, sites]
-            if binary_range:
-                update_values = binary_flip_values(
-                    sampler.hilbert,
-                    sigma.dtype,
-                    starts,
-                    steps,
-                    sites,
-                    current_values,
-                )
-                proposed = sigma.at[rows, sites].set(update_values.astype(sigma.dtype))
-                return _enforce_constraints(sampler.hilbert, sigma, proposed), None
             current = range_indices(current_values, starts[sites], steps[sites])
         else:
             values_table, valid_table, local_sizes = local_value_table(
                 sampler.hilbert,
                 sigma.dtype,
             )
-            current_values = sigma[rows, sites]
             candidate_values = values_table[sites]
             candidate_valid = valid_table[sites]
             matches = values_equal(current_values, candidate_values)
