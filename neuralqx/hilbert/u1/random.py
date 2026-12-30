@@ -63,7 +63,7 @@ def reimpose_gauge_fixing_jit(space: Any, states: jax.Array) -> jax.Array:
 
     Args:
         space: gauge invariant U(1) Hilbert space.
-        states: Two-dimensional state batch.
+        states: State array with trailing dimension ``space.size``.
 
     Returns:
         State batch with slave edges recomputed from free edges.

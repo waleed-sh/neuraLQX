@@ -54,6 +54,7 @@ def main(address, rank, count):
         from neuralqx.hilbert import HeterogeneousHilbert
         from neuralqx.hilbert import HeterogeneousLocalSpace
         from neuralqx.hilbert import SU2PeterWeylHilbert
+        from neuralqx.hilbert import U1GaugeInvariantHilbert
         from tests.sharding.layouts import check_slices
 
         mesh = Mesh(np.array(jax.devices()), ("chains",))
@@ -83,6 +84,23 @@ def main(address, rank, count):
         with jax.transfer_guard("disallow"):
             checked = checked_rank(configurations).block_until_ready()
         check_slices(checked, np.arange(12), partitions=jax.device_count())
+
+        # Reconstruct a dependent charge using only this rank's labels.
+        gauge = U1GaugeInvariantHilbert(path, cutoff=6, gauge_fixing=[[[0], ["-1"]]])
+        decode = jax.jit(
+            lambda x: gauge.numbers_to_states(x, validate=False),
+            out_shardings=NamedSharding(mesh, P("chains", None)),
+        )
+        encode = jax.jit(gauge.states_to_numbers, out_shardings=layout)
+        with jax.transfer_guard("disallow"):
+            rows = decode(ids).block_until_ready()
+            labels = encode(rows).block_until_ready()
+        charges = np.arange(12) - 6
+        check_slices(
+            rows, np.column_stack((-charges, charges)), partitions=jax.device_count()
+        )
+        check_slices(labels, np.arange(12), partitions=jax.device_count())
+
         pw = SU2PeterWeylHilbert(path, two_j_max=2)
         triples = np.array(
             [

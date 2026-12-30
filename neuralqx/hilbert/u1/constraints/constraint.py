@@ -27,10 +27,10 @@ import jax.numpy as jnp
 
 import jax
 from neuralqx.hilbert.constraint import AbstractDiscreteConstraint
-from neuralqx.hilbert.u1.utils.arithmetic import signed_modular_sum
 from neuralqx.utils.errors import NeuralqxValueError
 from neuralqx.utils.struct import field
 
+from .project import _relation_value
 from .relation import GaugeRelation
 
 
@@ -144,13 +144,17 @@ class U1GaugeConstraint(AbstractDiscreteConstraint):
             relation in every gauge component.
         """
         arr = jnp.asarray(states)
-        single = arr.ndim == 1
         flat_size = self.gauge_dimensions * self.n_edges
-        arr2 = arr[None, :] if single else arr.reshape((-1, flat_size))
-        ok = jnp.ones((arr2.shape[0],), dtype=jnp.bool_)
+        if arr.shape[-1:] != (flat_size,):
+            raise NeuralqxValueError(
+                f"Expected a trailing dimension of {flat_size}, got shape {arr.shape}."
+            )
+        # Merging independently partitioned batch axes can gather complete
+        # configurations when only a scalar validity reduction is required.
+        ok = jnp.ones(arr.shape[:-1], dtype=jnp.bool_)
         for relation in self.relations:
-            ok = ok & _relation_satisfied(self, arr2, relation)
-        return ok[0] if single else ok.reshape(arr.shape[:-1])
+            ok = ok & _relation_satisfied(self, arr, relation)
+        return ok
 
 
 def _relation_satisfied(
@@ -159,21 +163,16 @@ def _relation_satisfied(
     relation: GaugeRelation,
 ) -> jax.Array:
     """Checks one gauge relation across all gauge dimensions."""
-    ok = jnp.ones((states.shape[0],), dtype=jnp.bool_)
+    ok = jnp.ones(states.shape[:-1], dtype=jnp.bool_)
     for gauge in range(constraint.gauge_dimensions):
         lhs_site = gauge * constraint.n_edges + relation.lhs
-        rhs_sites = jnp.asarray(
-            [gauge * constraint.n_edges + edge for edge, _ in relation.rhs],
-            dtype=jnp.int32,
-        )
-        signs = jnp.asarray([sign for _, sign in relation.rhs], dtype=states.dtype)
-        rhs = signed_modular_sum(
-            jnp.take(states, rhs_sites, axis=-1),
-            signs,
+        rhs = _relation_value(
+            states,
+            gauge * constraint.n_edges,
+            relation.rhs,
             q_min=constraint.q_min,
             step=constraint.step,
             local_size=constraint.local_size,
-            dtype=states.dtype,
         )
-        ok = ok & (states[:, lhs_site] == rhs)
+        ok = ok & (states[..., lhs_site] == rhs)
     return ok

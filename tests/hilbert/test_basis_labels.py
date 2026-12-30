@@ -26,14 +26,17 @@ from neuralqx.hilbert import HeterogeneousLocalSpace
 from neuralqx.hilbert import HomogeneousHilbert
 from neuralqx.hilbert import LocalRange
 from neuralqx.hilbert import SU2GaugeInvariantHilbert
+from neuralqx.hilbert import U1GaugeInvariantHilbert
 from neuralqx.hilbert import VectorRange
 from neuralqx.operator import SparseMatrixOperator
 from neuralqx.utils.errors import NeuralqxTypeError
 from neuralqx.utils.errors import NeuralqxValueError
 
 
-@pytest.fixture(params=["product", "mixed", "exact"])
+@pytest.fixture(params=["product", "mixed", "exact", "gauge"])
 def basis(request, triangle, dipole):
+    if request.param == "gauge":
+        return U1GaugeInvariantHilbert(triangle, cutoff=1, auto_constraint=True)
     if request.param == "exact":
         return SU2GaugeInvariantHilbert(dipole, cutoff=1, exact=True)
     if request.param == "mixed":

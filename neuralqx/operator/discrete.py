@@ -24,6 +24,7 @@ from jax.experimental.sparse import BCOO
 
 import jax
 from neuralqx.hilbert import DiscreteHilbertSpace
+from neuralqx.hilbert import U1GaugeInvariantHilbert
 from neuralqx.utils.errors import NeuralqxRuntimeError
 from neuralqx.utils.errors import NeuralqxTypeError
 from neuralqx.utils.errors import NeuralqxValueError
@@ -174,13 +175,23 @@ class DiscreteOperator(AbstractOperator):
 
         Rows are the input basis states and columns are the connected states
         returned by :meth:`get_conn_padded`, matching the local-estimator
-        convention used throughout neuraLQX.
+        convention used throughout neuraLQX. In a constructive U(1) basis,
+        every nonzero connection must satisfy the gauge relations. Unused
+        padding slots may contain arbitrary targets.
         """
         if not self.hilbert.is_indexable:
             raise NeuralqxRuntimeError("to_sparse requires an indexable Hilbert space.")
 
         states = self.hilbert.all_states(max_states=max_states)
         x_primes, mels = self.get_conn_padded(states, use_streaming=False)
+        if isinstance(self.hilbert, U1GaugeInvariantHilbert):
+            # Ranking reads only free charges. An unphysical target could
+            # otherwise alias a physical column with the same free charges.
+            x_primes = jnp.where((mels != 0)[..., None], x_primes, states[:, None, :])
+            if not bool(jnp.all(self.hilbert.is_valid(x_primes))):
+                raise NeuralqxValueError(
+                    "A nonzero matrix element connects outside the physical U(1) Hilbert space."
+                )
         n_states = int(states.shape[0])
         cols = self.hilbert.states_to_numbers(x_primes).reshape((-1,))
         rows = jnp.repeat(jnp.arange(n_states, dtype=cols.dtype), int(mels.shape[-1]))
