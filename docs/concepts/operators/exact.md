@@ -32,6 +32,22 @@ H = charge @ charge
 
 Use [operator products](algebra.md#product-order) to construct the linear action you want to diagonalise. For example, `A.adjoint @ A` represents $A^\dagger A$. A [factorised objective](squared-estimators.md) has a separate role in expectation calculations.
 
+## Full spectrum on a JAX device
+
+[`nqx.exact.full_ed`](../../api/public/neuralqx/exact/index.md#neuralqx.exact.full_ed) returns all energies in ascending order. Request eigenvectors to determine the charge content of each level.
+
+```python
+energies, vectors = nqx.exact.full_ed(H, compute_eigenvectors=True)
+print(energies.tolist())
+ground_state = vectors[:, 0]
+```
+
+```text
+[0.0, 1.0, 1.0, 4.0, 4.0, 9.0, 9.0]
+```
+
+The unique zero-energy state has charge zero. Each excited energy appears twice. The solver builds a dense matrix on one device and returns JAX arrays there. For dimension $D$, storage grows as $D^2$ and the work of the eigensolver grows as $D^3$.
+
 ## Basis order and degeneracy
 
 The row index of an eigenvector follows the enumeration returned by `space.all_states()`. Column `i` belongs to the energy at position `i`. Each column can change by an overall phase. At energy one, any orthonormal pair spanning the two charges $q=\pm1$ is a valid choice. Compare the projector $V V^\dagger$ formed from both columns if you want to compare two calculations.
