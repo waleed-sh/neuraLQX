@@ -385,6 +385,23 @@ article #page-header > h1 {
   }
 }
 
+/* Scroll wide equations without clipping tall symbols or changing their spacing. */
+article .katex-display .katex-html {
+  overflow: auto hidden;
+  padding-block: 0.5em;
+  margin-block: -0.5em;
+}
+
+/* A single KaTeX base has no internal line breaks. Keep other inline math wrappable. */
+article :not(.katex-display) > .katex > .katex-html:has(> .base:only-child) {
+  display: inline-grid;
+  box-sizing: content-box;
+  max-width: 100%;
+  overflow: auto hidden;
+  padding: 0.5em 0.15em;
+  margin: -0.5em -0.15em;
+}
+
 /* Keep saved notebook outputs readable alongside the theme in either mode. */
 article .jp-Notebook {
   --jp-layout-color0: var(--background);
