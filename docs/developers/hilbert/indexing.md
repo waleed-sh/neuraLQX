@@ -119,7 +119,9 @@ Here the exact sector size is six, but `LinearConstraint` does not supply that c
 
 ## Supplying a specialised constrained index
 
-A complete constrained index needs a stable ordering, a map from every valid configuration to its rank, and its inverse. For fixed occupation, combinatorial counting can rank configurations without visiting all product states. For a gauge construction, the index may instead operate on independent coordinates and reconstruct the remaining labels.
+A complete constrained index needs a stable ordering, a map from every valid configuration to its rank, and its inverse. For fixed occupation, combinatorial counting can rank configurations without visiting all product states.
+
+The [constructive U(1) basis](../../concepts/hilbert/u1.md#number-the-physical-basis) uses one digit per free edge in each gauge component. Ranking reads those digits in component order and then increasing edge index order. Checked ranking must validate the full input before discarding dependent charges, since two rows can agree on the free edges while only one satisfies Gauss's law. Decoding applies the same ordered reconstruction as sampling. Keeping the leading axes separate throughout reconstruction allows independent batch partitions to stay local.
 
 Override the relevant space methods consistently, including `is_indexable`, rank, unrank, and enumeration where supported. Merely setting `is_indexable=True` does not replace the inherited functions' explicit rejection of constrained spaces. If a consumer calls a module-level indexing helper directly, overriding the method also does not change that separate helper. Test the complete consumer path you need, such as `to_array` or operator matrix conversion.
 

@@ -201,7 +201,7 @@ Check `is_valid` before local conversion if the input may contain invalid values
 
 Generic JAX basis ranking uses 32 bit integer indices and is available only for unconstrained products within its index range. Larger unconstrained products have `states_to_numbers_python` and `numbers_to_states_python`, which use Python integer arithmetic. This makes large labels representable, but it does not make full enumeration affordable. `all_states` allocates the complete basis and has a `max_states` guard.
 
-Generic constrained spaces do not provide automatic basis ranking or enumeration. The [SU(2) exact basis option](su2.md#exact-bases-and-larger-calculations) is a specialised exception. See the [constraint guide](constraints.md#dimension-and-enumeration) for the implications of an unknown dimension.
+Generic constrained spaces do not provide automatic basis ranking or enumeration. Specialised spaces can use the [constructive U(1) basis](u1.md#number-the-physical-basis) or the [SU(2) exact basis option](su2.md#exact-bases-and-larger-calculations). See the [constraint guide](constraints.md#dimension-and-enumeration) for the implications of an unknown dimension.
 
 ## The SU(2) spin network layout
 
