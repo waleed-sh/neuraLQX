@@ -16,7 +16,9 @@
 """Spectra and eigenstates in the physical basis of a discrete Hilbert space."""
 
 # Host eigensolvers load their SciPy dependencies only when requested.
+from ._sparse import lanczos_ed
 
 __all__ = [
     # Partial spectra
+    "lanczos_ed",
 ]
