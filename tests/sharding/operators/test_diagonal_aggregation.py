@@ -36,8 +36,13 @@ from tests.sharding.vqs.test_connection_tiles import _COLLECTIVE
 pytestmark = [pytest.mark.multidevice, pytest.mark.jaxjit]
 
 
-def _problem(mesh):
-    h = hamiltonian(spin_space(0.5, 4), "ising").compile(deduplicate_connected_components=False)
+def _problem(mesh, *, deduplicate=False):
+    # Guarded exchanges give each owner a different pattern of inactive slots.
+    model = "heisenberg" if deduplicate else "ising"
+    h = hamiltonian(spin_space(0.5, 4), model).compile(
+        deduplicate_connected_components=deduplicate
+    )
+    assert h._estimator_view is not None
     states = np.array(list(itertools.product((-1, 1), repeat=4)), dtype=np.int32)
     axis = mesh.axis_names[0]
     # Each worker gets different populations, including across rank boundaries.
@@ -54,26 +59,30 @@ def _prepare(action, samples, stream):
     )
 
 
-def check_diagonal_rows(mesh):
+def check_diagonal_rows(mesh, *, deduplicate=False):
     """Check each owned slice without collecting the global sample buffer."""
-    h, states, samples = _problem(mesh)
+    h, states, samples = _problem(mesh, deduplicate=deduplicate)
     parts = mesh.shape[mesh.axis_names[0]]
-    matrix = independent_matrix(4, "ising")
-    psi = np.exp(0.125 * states.sum(-1))
-    for op, width, reference in ((h, 5, matrix), (h @ h, 25, matrix @ matrix)):
+    matrix = independent_matrix(4, "heisenberg" if deduplicate else "ising")
+    psi = np.exp(0.125 * (states @ np.arange(1, 5)))
+    k = 4 if deduplicate else 5
+    for op, width, reference in ((h, k, matrix), (h @ h, k * k, matrix @ matrix)):
         for stream in (False, True):
             with jax.transfer_guard_device_to_host("disallow_explicit"):
                 xp, mels, owners = _prepare(op, samples, stream)
                 assert owners is None
                 assert mels.shape == (len(samples), width)
                 assert xp.shape == (len(samples), width, 4)
-                ratios = jnp.exp(0.125 * (xp - samples[:, None]).sum(-1))
+                delta = ((xp - samples[:, None]) * jnp.arange(1, 5)).sum(-1)
+                ratios = jnp.exp(0.125 * delta)
                 values = jax.block_until_ready((mels * ratios).sum(-1))
             expected = np.repeat((reference @ psi) / psi, parts)
             check_slices(values, expected, partitions=parts, atol=1e-5, rtol=2e-5)
 
 
-def test_diagonal_rows_on_mixed_mesh():
+@pytest.mark.parametrize("deduplicate", [False, True])
+def test_mixed_mesh_rows_up_to_all_three_axes(deduplicate):
+    """Use the CI eight-device selection for a nontrivial 2 x 2 x 2 mesh."""
     n = jax.device_count()
     if n < 4 or n % 4:
         pytest.skip("requires a sample axis and pairs of tensor workers")
@@ -83,21 +92,22 @@ def test_diagonal_rows_on_mixed_mesh():
         mesh_sample_axis_size=n // 2 if n == 4 else n // 4,
         mesh_operator_axis_size=1 if n == 4 else 2,
     ):
-        check_diagonal_rows(tensor_mesh())
+        check_diagonal_rows(tensor_mesh(), deduplicate=deduplicate)
 
 
-def test_compiled_symbolic_rows_keep_the_same_collectives_as_raw_rows():
+@pytest.mark.parametrize("deduplicate", [False, True])
+def test_compiled_symbolic_rows_keep_the_same_collectives_as_raw_rows(deduplicate):
     if jax.device_count() < 2:
         pytest.skip("requires multiple sample shards")
     with execution():
         mesh = work_mesh()
-        h, _, samples = _problem(mesh)
+        h, _, samples = _problem(mesh, deduplicate=deduplicate)
         p = place(np.float32(0.125), mesh)
 
         def compile_and_run(action):
             def values(weight, batch):
                 xp, mels, _ = _prepare(action, batch, False)
-                delta = (xp - batch[:, None]).sum(-1)
+                delta = ((xp - batch[:, None]) * jnp.arange(1, 5)).sum(-1)
                 return (mels * jnp.exp(weight * delta)).sum(-1)
 
             forward = jax.jit(values).lower(p, samples).compile()
@@ -115,6 +125,6 @@ def test_compiled_symbolic_rows_keep_the_same_collectives_as_raw_rows():
             return result
 
         original = compile_and_run(h.replace(_estimator_kernel=None))
-        narrower = compile_and_run(h)
-        for got, want in zip(narrower, original, strict=True):
+        optimized = compile_and_run(h)
+        for got, want in zip(optimized, original, strict=True):
             np.testing.assert_allclose(got, want, atol=1e-5, rtol=2e-5)

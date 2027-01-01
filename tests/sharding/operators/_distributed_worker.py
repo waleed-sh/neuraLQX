@@ -80,6 +80,7 @@ def check():
 
         with process_boundary_mesh() as mesh:
             check_diagonal_rows(mesh)
+            check_diagonal_rows(mesh, deduplicate=True)
             samples, _ = distributed_expectation("coherent-square", True)
             assert not samples.is_fully_addressable
             distributed_expectation("independent-squares", False)
