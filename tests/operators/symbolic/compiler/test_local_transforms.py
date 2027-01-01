@@ -202,3 +202,60 @@ def test_guarded_shift_uses_only_live_labels_and_never_uses_an_inexact_guard():
     assert narrow[0, 0].pairs == ((0, 1), (1, 2))
     wide = plan.coordinate_transformations(np.int32, hilbert_size=2)
     assert wide[1, 0] == narrow[0, 0]
+
+
+def test_guarded_cycles_match_reference_lowering_on_the_complete_basis():
+    from neuralqx.operator import symbolic as s
+    from tests.operators.symbolic.reference import homogeneous_space
+
+    hi = homogeneous_space((2, 7), N=3)
+    i, j, k = s.site("i"), s.site("j"), s.site("k")
+    builder = (
+        s.SymbolicOperatorBuilder(hi, "cycles")
+        .for_each(("i", "j", "k"), over=((0, 1, 2), (1, 2, 0), (0, 1, 0), (1, 1, 2)))
+        .where(i != j)
+        .emit_if(j != k, s.permute("i", "j", "k"), matrix_element=1.0)
+    )
+    plan = _plan(builder, deduplicate=False)
+    facts = plan.coordinate_transformations(np.int32, hilbert_size=3)
+    reference = builder.compile(
+        optimize_kernels=False, deduplicate_connected_components=False
+    )
+    states = np.asarray(hi.all_states(), dtype=np.int32)
+    targets, weights = map(np.asarray, reference.get_conn_padded(states))
+    assert any(fact.identity for fact in facts.values())
+    assert any(fact.xor_mask == 5 for fact in facts.values())
+    for slot, action in enumerate(plan.actions):
+        active = weights[:, slot] != 0
+        for site, _ in action.target.coordinates:
+            if not active.any():
+                assert (slot, site) not in facts
+                continue
+            relation = facts[slot, site]
+            actual = set(
+                zip(states[active, site], targets[active, slot, site], strict=True)
+            )
+            assert set(relation.pairs) == actual
+
+
+def test_analysis_declines_unavailable_or_oversized_domains_and_preserves_plan():
+    from dataclasses import replace
+    from neuralqx.operator import symbolic as s
+    from tests.operators.symbolic.reference import fock_space
+
+    hi = fock_space(1, N=2)
+    plan = _plan(
+        s.SymbolicOperatorBuilder(hi, "domains")
+        .globally()
+        .emit(s.write(0, 0), matrix_element=1.0)
+    )
+    before = plan.as_dict()
+    assert plan.coordinate_transformations(np.uint8, hilbert_size=2)[0, 0].constant == 0
+    for basis in ((), (-1, 1), (0, 256), (0.0, 1.0), tuple(range(65))):
+        assert not replace(plan, local_states=basis).coordinate_transformations(
+            np.uint8, hilbert_size=2
+        )
+    assert not replace(plan, fallback_reason="unsupported").coordinate_transformations(
+        np.int32, hilbert_size=2
+    )
+    assert plan.as_dict() == before

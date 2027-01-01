@@ -16,13 +16,15 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 from itertools import product
+from typing import Any
 
 import numpy as np
 
 from .actions import _Node, _UNKNOWN, _evaluate
-from .kernel import scalar_template
+from .kernel import KernelPlan, scalar_template
 
 _MAX_LABELS = 64
 _MAX_NODES = 128
@@ -60,7 +62,7 @@ def _classify(pairs: dict[int, int], dtype: np.dtype) -> LocalTransform | None:
     limits = np.iinfo(dtype)
     entries = tuple(sorted(pairs.items()))
 
-    def fixed(values):
+    def fixed(values: Iterator[int]) -> int | None:
         first = next(values)
         if limits.min <= first <= limits.max and all(v == first for v in values):
             return first
@@ -81,12 +83,11 @@ def _cost(roots: tuple[_Node, ...], size: int, dtype: np.dtype) -> int | None:
     explicit conversions, mixed signedness, floating arithmetic and opaque
     operations. Count expanded uses so even a shared DAG has bounded cost.
     """
-    stack = [(root, i == 2) for i, root in enumerate(roots)]
+    source, target, active = roots
+    stack = [(source, False), (target, False), (active, True)]
     count = 0
     while stack:
         count += 1
-        if count + len(stack) - 1 > _MAX_NODES:
-            return None
         node, predicate = stack.pop()
         op = node[0]
         if predicate != (
@@ -197,7 +198,7 @@ class _DomainAnalysis:
 
 
 def analyze_plan(
-    plan, dtype, *, hilbert_size: int, weak_type: bool
+    plan: KernelPlan, dtype: Any, *, hilbert_size: int, weak_type: bool
 ) -> dict[tuple[int, int], LocalTransform]:
     """Collect bounded facts without sampling, tracing JAX or changing the plan."""
     dtype = np.dtype(dtype)
