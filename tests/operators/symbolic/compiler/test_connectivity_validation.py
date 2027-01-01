@@ -89,3 +89,38 @@ def test_each_failing_source_is_reported_once(monkeypatch):
     findings = _diagnose(_context(_problem(), lint_branch_sample_cap=5))
     failures = [dict(d.context) for d in findings if d.code == "NQXDSL-I302"]
     assert failures == [{"evaluation_failure_count": 1}]
+
+
+def test_bounded_blocks_match_scalar_diagnostics_including_the_tail(monkeypatch):
+    from neuralqx.operator.symbolic.compiler.diagnostics.rules import _sampled
+
+    samples = np.array([[0, 1], [1, 0]] * 3 + [[0, 1]], dtype=np.int32)
+    monkeypatch.setattr(rules, "sample_source_states", lambda *a, **k: samples)
+    ctx = _context(_problem(), lint_branch_sample_cap=32)
+    monkeypatch.setattr(_sampled, "_MAX_BATCH_BYTES", 1)
+    scalar = _diagnose(ctx)
+    assert scalar
+    monkeypatch.setattr(_sampled, "_MAX_BATCH_BYTES", 4096)
+    monkeypatch.setattr(_sampled, "_MAX_SOURCES", 3)
+    assert _diagnose(ctx) == scalar
+
+
+def test_batching_does_not_dispatch_once_per_source(monkeypatch):
+    from neuralqx.operator.symbolic.compiler.diagnostics.rules import _sampled
+
+    calls = []
+
+    def runner(x):
+        calls.append(x.shape)
+        return x[None, :], x[:1], x[:1] > 0
+
+    samples = np.arange(30, dtype=np.int32).reshape(15, 2)
+    monkeypatch.setattr(_sampled, "_MAX_BATCH_BYTES", 21 * 4)
+    options = dict(branches=1, amplitude_dtype="float32", mapped=True)
+    results = list(_sampled.sampled_rows(runner, samples, **options))
+    assert [len(block[0]) for block in results] == [4, 4, 4, 3]
+    assert len(calls) <= len(results)
+    np.testing.assert_array_equal(
+        np.concatenate([r[1][:, 0] for r in results]), samples
+    )
+    assert not list(_sampled.sampled_rows(runner, samples[:0], **options))

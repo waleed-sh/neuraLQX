@@ -19,10 +19,10 @@ from __future__ import annotations
 
 from typing import Any
 
-import jax.numpy as jnp
 import numpy as np
 
 from neuralqx.operator.symbolic.compiler.diagnostics.models import DSLDiagnostic
+from neuralqx.operator.symbolic.compiler.diagnostics.rules._sampled import sampled_rows
 from neuralqx.operator.symbolic.compiler.diagnostics.rules.base import (
     AbstractDiagnosticRule,
 )
@@ -179,28 +179,27 @@ class GeneratedConnectivityValidityRule(AbstractDiagnosticRule):
                 evaluation_failures[name] = evaluation_failures.get(name, 0) + 1
                 continue
 
-            for source_state in samples:
-                source_state = np.asarray(source_state)
-                try:
-                    x_primes, _mels, valids = runner(jnp.asarray(source_state))
-                except Exception:
+            for block in sampled_rows(
+                runner,
+                samples,
+                branches=len(term.iterator.index_sets) * emission_count,
+                amplitude_dtype=ir.dtype_str,
+                mapped=bool(term.iterator.labels),
+            ):
+                if block is None:
                     name = str(term.name)
                     evaluation_failures[name] = evaluation_failures.get(name, 0) + 1
                     continue
-
-                x_primes_np = np.asarray(x_primes)
-                valids_np = np.asarray(valids).reshape(-1).astype(bool)
-                if x_primes_np.ndim == 1:
-                    x_primes_np = x_primes_np[None, :]
-
-                for branch_index, is_valid in enumerate(valids_np):
-                    if sampled_branches >= max_branch_samples:
-                        break
-                    if not bool(is_valid):
-                        continue
-                    sampled_branches += 1
-                    target_state = np.asarray(x_primes_np[branch_index])
-                    emission_index = int(branch_index % emission_count)
+                sources, targets, valid = block
+                # Visit order is source, iterator position, then emission.
+                # A valid zero-weight branch still consumes validation budget.
+                live = np.flatnonzero(valid)[: max_branch_samples - sampled_branches]
+                sampled_branches += len(live)
+                owners, slots = np.divmod(live, valid.shape[-1])
+                for owner, slot in zip(owners, slots, strict=True):
+                    source_state = sources[owner]
+                    target_state = targets[owner, slot]
+                    emission_index = int(slot % emission_count)
 
                     illegal_positions = illegal_local_state_positions(
                         target_state, local_states, hilbert=hilbert
