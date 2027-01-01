@@ -124,3 +124,64 @@ def test_batching_does_not_dispatch_once_per_source(monkeypatch):
         np.concatenate([r[1][:, 0] for r in results]), samples
     )
     assert not list(_sampled.sampled_rows(runner, samples[:0], **options))
+
+
+def test_block_membership_matches_scalar_domains_without_materialising_ranges():
+    from types import SimpleNamespace
+    from neuralqx.hilbert.local import ExplicitLocalSpace, LocalRange
+    from neuralqx.operator.symbolic.compiler.diagnostics.rules import _sampled
+    from neuralqx.operator.symbolic.compiler.diagnostics.state_sampling import (
+        illegal_local_state_positions,
+    )
+
+    for spaces, rows in (
+        (
+            (
+                LocalRange(5, -3, 4),
+                ExplicitLocalSpace((-7, 2, 9)),
+                LocalRange(-2, 3, 10000000),
+            ),
+            np.array([[5, -7, -2], [-4, 0, 1], [1, 9, 2], [-7, 2, 29999998]], np.int32),
+        ),
+        (
+            (LocalRange(0.1, 0.1, 6, dtype=np.float32), ExplicitLocalSpace((0.1, 0.3))),
+            np.array([[0.3, 0.3], [0.35, 0.2], [np.nan, 0.1], [np.inf, 0.1]]),
+        ),
+        ((LocalRange(-2, 2, 3),), np.array([[0], [2], [2**64 - 2]], np.uint64)),
+        ((LocalRange(-2, 2, 3),), np.array([[0.0], [0.2], [2.0]])),
+        ((ExplicitLocalSpace(tuple(range(30))),), np.array([[2], [29], [30]])),
+        (None, np.array([[0.0, 0.25], [0.1, 0.3]])),
+    ):
+        hi = SimpleNamespace(local_spaces=spaces)
+        basis = np.array([0.0, 0.3])
+        actual = _sampled.invalid_sites(hi, basis, rows)
+        for mask, row in zip(actual, rows, strict=True):
+            assert tuple(np.flatnonzero(mask)) == illegal_local_state_positions(
+                row, basis, hilbert=hi
+            )
+
+
+def test_constraint_batches_preserve_unknown_results_and_custom_row_order():
+    from types import SimpleNamespace
+    from neuralqx.hilbert.constraint.linear import LinearConstraint
+    from neuralqx.operator.symbolic.compiler.diagnostics.rules import _sampled
+
+    rows = np.array([[0, 1], [1, 1], [2, 0], [1, 1]], np.int32)
+    linear = LinearConstraint.sum((0, 1), target=1)
+    hi = SimpleNamespace(constraint=linear)
+    np.testing.assert_array_equal(
+        _sampled.constraint_failures(hi, rows), [False, True, True, True]
+    )
+    calls = []
+
+    def custom(batch):
+        calls.append(batch.tolist())
+        if batch[0, 0] == 2:
+            raise ValueError("unavailable")
+        return linear(batch)
+
+    hi.constraint = custom
+    np.testing.assert_array_equal(
+        _sampled.constraint_failures(hi, rows), [False, True, False, True]
+    )
+    assert calls == [[row.tolist()] for row in rows]

@@ -74,3 +74,99 @@ def sampled_rows(
             yield row[None, :], np.asarray(targets).reshape(
                 1, branches, -1
             ), np.asarray(valid).reshape(1, branches)
+
+
+def invalid_sites(hilbert, local_states, rows: np.ndarray) -> np.ndarray:
+    """Return one illegal-label mask per target without expanding local grids.
+
+    Use the same host domain descriptions and floating-point membership rule
+    as single-row validation. Mixed integer/real inputs and wide unsigned
+    offsets retain the scalar check where narrowing would change equality.
+    """
+    from neuralqx.hilbert.local.range import _float_grid_contains
+    from neuralqx.operator.symbolic._hilbert import domain_descriptor
+    from neuralqx.operator.symbolic.compiler.diagnostics.state_sampling import (
+        illegal_local_state_positions,
+    )
+
+    invalid = np.zeros(rows.shape, dtype=bool)
+
+    def scalar():
+        for i, row in enumerate(rows):
+            sites = illegal_local_state_positions(row, local_states, hilbert=hilbert)
+            invalid[i, :] = False
+            invalid[i, list(sites)] = True
+        return invalid
+
+    spaces = getattr(hilbert, "local_spaces", None)
+    if spaces is None:
+        return scalar() if local_states is not None else invalid
+
+    # Reuse the domain description of repeated local spaces within this
+    # block. Never retain a constraint result or a sampled state across calls.
+    domains = {}
+    for site, (space, values) in enumerate(zip(spaces, rows.T, strict=False)):
+        key = id(space)
+        if key not in domains:
+            domains[key] = domain_descriptor(space)
+        domain = domains[key]
+        if domain[0] == "explicit":
+            basis = np.asarray(domain[1])
+            if basis.size <= 16:
+                valid = np.any(values[:, None] == basis, axis=1)
+            else:
+                valid = np.isin(values, basis)
+        elif not np.issubdtype(space.dtype, np.integer):
+            with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
+                valid = _float_grid_contains(space, values, xp=np)
+        else:
+            _, start, step, count = domain
+            end = start + step * (count - 1)
+            low, high = sorted((start, end))
+            if (
+                values.dtype.kind not in "iu"
+                or not np.can_cast(values.dtype, np.int64)
+                or low < -(1 << 63)
+                or high >= 1 << 63
+                or abs(step) >= 1 << 63
+            ):
+                return scalar()
+            # Compare remainders without subtracting opposite signed endpoints.
+            integers = values.astype(np.int64, copy=False)
+            valid = (integers >= low) & (integers <= high)
+            if abs(step) != 1:
+                valid &= integers % abs(step) == start % abs(step)
+        invalid[:, site] = ~valid
+    return invalid
+
+
+def constraint_failures(hilbert, rows: np.ndarray) -> np.ndarray:
+    """Batch exact integer equalities and preserve custom single-row calls."""
+    from neuralqx.hilbert.constraint.identity import IdentityConstraint
+    from neuralqx.hilbert.constraint.linear import LinearConstraint
+    from neuralqx.operator.symbolic.compiler.diagnostics.state_sampling import (
+        evaluate_constraint_accepts_state,
+    )
+
+    constraint = getattr(hilbert, "constraint", None)
+    if constraint is None or type(constraint) is IdentityConstraint:
+        return np.zeros(len(rows), dtype=bool)
+    if (
+        type(constraint) is LinearConstraint
+        and rows.dtype.kind == "i"
+        and constraint.atol == 0
+        and all(np.asarray(row).dtype.kind == "i" for row in constraint.weights)
+        and np.asarray(constraint.targets).dtype.kind == "i"
+    ):
+        try:
+            accepted = np.asarray(constraint(rows))
+        except Exception:
+            pass
+        else:
+            if accepted.shape == (len(rows),):
+                return ~accepted
+    return np.fromiter(
+        (evaluate_constraint_accepts_state(hilbert, row) is False for row in rows),
+        dtype=bool,
+        count=len(rows),
+    )
