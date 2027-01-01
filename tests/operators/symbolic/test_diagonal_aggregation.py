@@ -101,7 +101,9 @@ def test_diagonal_cancellation_and_precision_fallback(optimized):
 def test_deduplicated_rows_and_nontrivial_updates_keep_their_own_schedule():
     hi = spin_space(0.5, 3)
     op = hamiltonian(hi, "ising").compile()
-    assert op._estimator_kernel is None
+    # Fixed slots preserve the deduplicated width, unlike raw diagonal aggregation.
+    assert op._estimator_view is not None
+    assert op._estimator_view.max_conn_size == op.max_conn_size == 4
     flips = (
         s.SymbolicOperatorBuilder(hi, "updates")
         .for_each_site("i")

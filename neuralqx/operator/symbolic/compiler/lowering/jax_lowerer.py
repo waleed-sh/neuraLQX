@@ -972,6 +972,7 @@ class JAXSymbolicLowerer(AbstractSymbolicLowerer):
             )
             from neuralqx.operator.symbolic.compiler.lowering.kernel_lowerer import (
                 make_kernel_function,
+                make_kernel_pair,
             )
 
             def reference_factory() -> Any:
@@ -986,7 +987,7 @@ class JAXSymbolicLowerer(AbstractSymbolicLowerer):
                     deduplication_plan=deduplication_plan,
                 ).get_conn_padded
 
-            fn = make_kernel_function(
+            fn, fixed_slots = make_kernel_pair(
                 kernel_plan,
                 ir.hilbert_size,
                 output_dtype,
@@ -1006,6 +1007,15 @@ class JAXSymbolicLowerer(AbstractSymbolicLowerer):
                 is_diagonal=is_diagonal,
                 support=support,
             )
+            if (
+                fixed_slots is not None
+                and context.options.deduplicate_connected_components
+                and lowering_target.factory is None
+                and type(compiled_op) is CompiledOperator
+            ):
+                compiled_op = compiled_op.replace(
+                    _estimator_kernel=(total_max_conn_size, fixed_slots)
+                )
             kernel_summary = {
                 **kernel_summary,
                 **kernel_schedule_summary(kernel_plan, ir.hilbert_size),

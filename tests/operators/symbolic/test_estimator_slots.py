@@ -84,3 +84,30 @@ def test_unresolved_collisions_and_generic_lowering_use_public_rows():
     np.testing.assert_array_equal(xp, np.ones((3, 3)))
     generic = _guarded(optimize_kernels=False)
     assert estimator_operator(generic) is generic
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_private_slots_keep_holes_safe_through_streaming_and_jit(stream):
+    op = _guarded()
+    view = estimator_operator(op)
+    assert view is not op
+    assert estimator_operator(view) is view
+    assert estimator_operator(op) is view
+    assert view.max_conn_size == op.max_conn_size
+    states = op.hilbert.all_states()
+
+    def prepare(x):
+        xp, mels, owners = prepare_discrete_connections(
+            op,
+            x,
+            operator_streaming=stream,
+            operator_streaming_chunk_size=2 if stream else None,
+        )
+        assert owners is None
+        return xp, mels
+
+    prepared = jax.jit(prepare)
+    for data in (states, states[::-1]):
+        _check_rows(prepared(data), data, packed=False)
+        _check_rows(op.get_conn_padded(data), data, packed=True)
+    np.testing.assert_array_equal(view.to_dense(), op.to_dense())
