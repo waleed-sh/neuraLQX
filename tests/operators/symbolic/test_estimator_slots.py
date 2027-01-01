@@ -111,3 +111,53 @@ def test_private_slots_keep_holes_safe_through_streaming_and_jit(stream):
         _check_rows(prepared(data), data, packed=False)
         _check_rows(op.get_conn_padded(data), data, packed=True)
     np.testing.assert_array_equal(view.to_dense(), op.to_dense())
+
+
+def test_trace_time_proof_gate_preserves_narrow_and_weak_input_assembly():
+    from dataclasses import replace
+    from neuralqx.operator.symbolic.compiler.lowering.kernel_lowerer import (
+        make_kernel_pair,
+    )
+    from .compiler.test_kernel_planning import planned_kernel
+    from .test_physics import hamiltonian
+
+    hi = spin_space(0.5, 3)
+    plan, _ = planned_kernel(hamiltonian(hi, "heisenberg"))
+    # A wider proof than int8 can represent must trigger exact assembly.
+    plan = replace(plan, connectivity=replace(plan.connectivity, proof_max=256))
+    width = len(plan.connectivity.groups)
+    public, private = make_kernel_pair(plan, hi.size, np.float32, width)
+    assert private is not None
+    samples = jnp.array([[-1, -1, 1], [1, 1, -1]])
+    for data in (samples.astype(jnp.int8), jnp.broadcast_to(jnp.asarray(1), (2, 3))):
+        assert data.dtype == jnp.int8 or data.weak_type
+        for a, b in zip(private(data), public(data), strict=True):
+            np.testing.assert_array_equal(a, b)
+    # The first exchange is inactive and the second is live. A compatible
+    # input retains that gap, even if the public row was traced first.
+    packed = public(samples)[1]
+    fixed = private(samples)[1]
+    assert np.all(np.asarray(packed[:, -1]) == 0)
+    assert np.all(np.asarray(fixed[:, -1]) != 0)
+    np.testing.assert_array_equal(public(samples)[1], packed)
+    assert make_kernel_pair(plan, hi.size, np.int32, width)[1] is None
+    assert make_kernel_pair(plan, hi.size, np.float32, width - 1)[1] is None
+    assert make_kernel_pair(plan, hi.size, np.float32, width + 1)[1] is None
+
+
+def test_tiny_constants_take_the_same_reference_path_in_both_views():
+    hi = spin_space(0.5, 3)
+    x = s.site("i").value
+    op = (
+        s.SymbolicOperatorBuilder(hi, "tiny", dtype="float32")
+        .for_each_site("i")
+        .emit_if(x > 0, s.write("i", -x), matrix_element=x + np.float32(1e-40))
+        .compile()
+    )
+    view = estimator_operator(op)
+    assert view is not op
+    samples = hi.all_states()
+    for a, b in zip(
+        view.get_conn_padded(samples), op.get_conn_padded(samples), strict=True
+    ):
+        np.testing.assert_array_equal(a, b)
