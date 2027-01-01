@@ -38,3 +38,55 @@ def test_exact_unary_alternatives(relation, identity, constant, delta, mask):
     assert fact.identity is identity
     assert (fact.constant, fact.displacement, fact.xor_mask) == (constant, delta, mask)
     assert _classify({}, np.dtype("int8")) is None
+
+
+def test_joint_support_respects_guards_aliases_and_domain_budgets():
+    from neuralqx.operator.symbolic.compiler.core.local_transforms import (
+        _DomainAnalysis,
+    )
+    from neuralqx.operator.symbolic.compiler.core.actions import _constant
+
+    analysis = _DomainAnalysis((-1, 1), 16, np.dtype("int32"))
+
+    def swap(i, j):
+        return analysis.analyze(
+            i, ("read", j), ("predicate:ne", ("read", i), ("read", j))
+        )
+
+    first = swap(1, 7)
+    assert first.xor_mask == -2
+    remaining = analysis.remaining
+    assert swap(3, 5) is first
+    assert analysis.remaining == remaining
+    assert swap(3, 3) is None
+    assert swap(3, -1) is None
+    assert swap(3, 16) is None
+    assert analysis.analyze(1, ("read", 7), _constant(True)) is None
+    many = (
+        "predicate:and",
+        *(("predicate:gt", ("read", i), _constant(0)) for i in range(10)),
+    )
+    assert analysis.analyze(0, _constant(7), many) is None
+    analysis.remaining = 0
+    assert analysis.analyze(0, _constant(7), _constant(True)) is None
+    assert swap(4, 9) is first
+
+
+def test_finite_maps_require_exact_active_arithmetic():
+    from neuralqx.operator.symbolic.compiler.core.local_transforms import (
+        _DomainAnalysis,
+    )
+    from neuralqx.operator.symbolic.compiler.core.actions import _constant
+
+    analysis = _DomainAnalysis((0, 1), 2, np.dtype("int8"))
+    x = ("read", 0)
+    active = _constant(True)
+    overflow = ("cast", ("add", x, _constant(127)))
+    assert analysis.analyze(0, ("sub", overflow, _constant(127)), active) is None
+    assert analysis.analyze(0, x, ("predicate:lt", overflow, _constant(0))) is None
+    assert analysis.analyze(0, ("convert", "float32", x), active) is None
+    assert analysis.analyze(0, ("mul", x, _constant(1.0)), active) is None
+    huge = x
+    for _ in range(20):
+        huge = ("add", huge, huge)
+    assert analysis.analyze(0, huge, active) is None
