@@ -1,0 +1,86 @@
+# Copyright (c) 2026 The neuraLQX Authors - All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#    http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Public packing and private fixed slots must represent the same matrix."""
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pytest
+
+from neuralqx.operator import symbolic as s
+from neuralqx.operator.computational import estimator_operator
+from neuralqx.vqs.estimators.kernels import prepare_discrete_connections
+from .reference import spin_space
+
+
+def _guarded(**kwargs):
+    hi = spin_space(0.5, 3)
+    x, y = s.site("i").value, s.emitted("i").value
+    flip = s.write("i", -x)
+    return (
+        s.SymbolicOperatorBuilder(hi, "overlapping guards", dtype="complex64")
+        .for_each_site("i")
+        .emit_if(x > 0, flip, matrix_element=2j * y)
+        .emit_if(x > 0, flip, matrix_element=1j)
+        .emit_if(x < 0, flip, matrix_element=1.0)
+        .emit_if(x < 0, flip, matrix_element=-1.0)
+        .compile(**kwargs)
+    )
+
+
+def _expected(source, *, packed):
+    targets = np.tile(source, (len(source), 1))
+    weights = np.zeros(len(source), dtype=np.complex64)
+    for position, site in enumerate(np.flatnonzero(source > 0)):
+        slot = position if packed else site
+        targets[slot, site] *= -1
+        weights[slot] = -1j
+    return targets, weights
+
+
+def _check_rows(result, states, *, packed):
+    xp, mels = map(np.asarray, result)
+    assert xp.shape == (*states.shape, 3)
+    assert mels.shape == states.shape
+    for idx in np.ndindex(states.shape[:-1]):
+        expected = _expected(np.asarray(states[idx]), packed=packed)
+        np.testing.assert_array_equal(xp[idx], expected[0])
+        np.testing.assert_array_equal(mels[idx], expected[1])
+
+
+@pytest.mark.parametrize("optimized", [False, True])
+def test_public_rows_are_stable_after_aggregating_complex_cancellations(optimized):
+    op = _guarded(optimize_kernels=optimized)
+    states = op.hilbert.all_states().reshape(2, 4, 3)
+    _check_rows(jax.jit(op.get_conn_padded)(states), states, packed=True)
+    assert op.max_conn_size == 3
+    assert np.count_nonzero(np.asarray(op.to_dense())) == 12
+
+
+def test_unresolved_collisions_and_generic_lowering_use_public_rows():
+    hi = spin_space(0.5, 3)
+    op = (
+        s.SymbolicOperatorBuilder(hi, "overlap")
+        .for_each_site("i")
+        .emit(s.write("i", 1), matrix_element=1.0)
+        .compile()
+    )
+    assert estimator_operator(op) is op
+    full = jnp.ones(3, jnp.int32)
+    xp, mels = op.get_conn_padded(full)
+    np.testing.assert_array_equal(mels, [3, 0, 0])
+    np.testing.assert_array_equal(xp, np.ones((3, 3)))
+    generic = _guarded(optimize_kernels=False)
+    assert estimator_operator(generic) is generic
