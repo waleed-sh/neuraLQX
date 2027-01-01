@@ -78,7 +78,9 @@ python -m mkdocs serve --dev-addr 127.0.0.1:8000
 
 Open the address printed by MkDocs. If that port is already in use, choose another available port. Stop the preview with `Ctrl+C` when finished. Keep the strict build as a separate check, since a running preview is not the same as a successful release build.
 
-GitHub Actions runs the [documentation checks](testing.md#documentation-checks) on every push to `main` and for published stable releases starting with v2.0.0. Pull requests run the tests without building the site. Run the strict build locally and include its result in documentation pull requests.
+GitHub Actions runs the [documentation checks](testing.md#documentation-checks) on every push to `main`, on pull requests opened by Dependabot and for published stable releases starting with v2.0.0. Other pull requests run the tests without building the site. Run the strict build locally and include its result in documentation pull requests.
+
+When updating a documentation dependency, keep its version in `docs/requirements.txt` and both `docs` lists in `pyproject.toml` in sync. If Dependabot updates only one file, update the remaining entries in the same pull request.
 
 ## Keeping the working tree focused
 
