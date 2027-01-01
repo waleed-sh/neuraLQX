@@ -1,0 +1,88 @@
+# Copyright (c) 2026 The neuraLQX Authors - All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#    http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Stable connection packing must preserve cancellations, padding and gradients."""
+
+from dataclasses import replace
+
+import jax.numpy as jnp
+import numpy as np
+
+import jax
+from neuralqx.operator import symbolic as s
+from neuralqx.operator.symbolic.compiler.lowering.activity import Activity
+from neuralqx.operator.symbolic.compiler.lowering.activity import group_activity
+
+from ..reference import spin_space
+from .test_kernel_planning import compare_reference
+from .test_local_transforms import _plan
+
+_ON, _OFF, _MAY = Activity.NONZERO, Activity.ZERO, Activity.MAYBE
+
+
+def test_disjoint_groups_prove_nonzero_without_inferring_cancellation():
+    hi = spin_space(0.5, 3)
+    i = s.site("i").value
+    builder = (
+        s.SymbolicOperatorBuilder(hi, "signs", dtype="complex64")
+        .globally()
+        .emit(matrix_element=2.0)
+        .emit(matrix_element=-2.0 * s.source_index(0))
+        .for_each_site("i")
+        .emit(s.affine("i", scale=-1), matrix_element=-i * i)
+        .emit_if(i > 0, s.affine("i", scale=-1), matrix_element=-0.5)
+    )
+    plan = _plan(builder)
+    assert group_activity(plan, np.int32, np.complex64) == (_MAY, _ON, _ON, _ON)
+    compare_reference(builder.build(), jnp.asarray(hi.all_states(), jnp.int32))
+    assert (
+        group_activity(replace(plan, local_states=()), np.int32, np.complex64)
+        == (_MAY,) * 4
+    )
+    assert (
+        group_activity(replace(plan, connectivity=None), np.int32, np.complex64) == ()
+    )
+
+
+def test_zero_and_unknown_proofs_are_local_and_do_not_evaluate_device_data():
+    hi = spin_space(0.5, 3)
+    x = s.source_index(0)
+    builder = (
+        s.SymbolicOperatorBuilder(hi, "partial", dtype="complex64")
+        .globally()
+        .emit(matrix_element=x - x)
+        .emit(s.affine(0, scale=-1), matrix_element=x + 127)
+        .emit(s.affine(1, scale=-1), matrix_element=2j)
+        .emit(s.affine(2, scale=-1), matrix_element=(x + 2).sqrt())
+    )
+    plan = _plan(builder)
+    with jax.transfer_guard("disallow_explicit"):
+        assert group_activity(plan, np.int8, np.complex64) == (_OFF, _MAY, _ON, _MAY)
+        assert group_activity(plan, np.int32, np.complex64) == (_OFF, _ON, _ON, _MAY)
+        assert group_activity(plan, np.int32, np.float32) == (_OFF, _ON, _MAY, _MAY)
+        assert group_activity(plan, np.int32, np.int32) == ()
+    compare_reference(builder.build(), jnp.asarray(hi.all_states(), jnp.int32))
+
+
+def test_collision_or_unsafe_constant_forces_the_conservative_path():
+    hi = spin_space(0.5, 3)
+    collision = (
+        s.SymbolicOperatorBuilder(hi, "collision")
+        .for_each_site("i")
+        .emit(s.write("i", 1), matrix_element=1.0)
+    )
+    assert group_activity(_plan(collision), np.int32, np.float32) == ()
+    for v in (1e-40, 1e50):
+        op = s.SymbolicOperatorBuilder(hi, "unsafe").globally().emit(matrix_element=v)
+        assert group_activity(_plan(op), np.int32, np.float32) == (_MAY,)
