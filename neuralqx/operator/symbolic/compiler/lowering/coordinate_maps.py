@@ -31,14 +31,15 @@ class CoordinateMap:
     """One bounded operation on a broadcast view of the source configurations.
 
     The host table has one row per target class and one column per site.
-    For replacement it contains the new values and a separate mask
-    distinguishes writes of zero.
+    For a shared unary map it is a Boolean write mask. For replacement it
+    contains the new values and a separate mask distinguishes writes of zero.
     No table depends on a sample, a device count or an operator name.
     """
 
     kind: str
     table: np.ndarray
     writes: np.ndarray | None = None
+    changes: tuple[tuple[int, int], ...] = ()
 
     def apply(self, flat: Any) -> Any:
         """Return (batch, classes, sites) without indexed reads or scatters."""
@@ -50,7 +51,12 @@ class CoordinateMap:
             return source + table
         if self.kind == "replace":
             return jnp.where(jnp.asarray(self.writes), table, source)
-        raise ValueError(f"Unknown coordinate map {self.kind!r}")
+        # Compare the original input each time. A permutation must apply
+        # simultaneously, including when one output is another input label.
+        updated = flat
+        for label, value in self.changes:
+            updated = jnp.where(flat == label, jnp.asarray(value, flat.dtype), updated)
+        return jnp.where(table, updated[:, None, :], source)
 
 
 def coordinate_map(plan: KernelPlan, size: int, dtype: Any) -> CoordinateMap | None:
@@ -98,4 +104,17 @@ def coordinate_map(plan: KernelPlan, size: int, dtype: Any) -> CoordinateMap | N
                 if mask is not None:
                     mask[index] = True
             return CoordinateMap(kind, table, mask)
-    return None
+
+    # A small common lookup can be evaluated once per source. Avoid a
+    # class-by-site-by-label table and unbounded chains of selects.
+    changes = {}
+    for fact in writes.values():
+        for label, value in fact.pairs:
+            if changes.setdefault(label, value) != value or len(changes) > 4:
+                return None
+    mask = np.zeros(shape, dtype=bool)
+    for index in writes:
+        mask[index] = True
+    return CoordinateMap(
+        "unary", mask, changes=tuple((x, y) for x, y in changes.items() if x != y)
+    )

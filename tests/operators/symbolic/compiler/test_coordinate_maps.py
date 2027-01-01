@@ -24,6 +24,7 @@ import jax
 from neuralqx.operator import symbolic as s
 from neuralqx.operator.symbolic.compiler.lowering.coordinate_maps import coordinate_map
 
+from ..reference import fock_space
 from ..reference import homogeneous_space
 from .test_kernel_planning import compare_reference
 from .test_local_transforms import _plan
@@ -65,3 +66,74 @@ def test_guarded_exchange_maps_each_binary_domain_in_its_actual_dtype(
     np.testing.assert_array_equal(
         np.asarray(targets)[weights == 0], source[weights == 0]
     )
+
+
+@pytest.mark.parametrize(
+    "method, expected",
+    [("add", [1, 2]), ("replace", [0, 0, 0]), ("unary", [1, 2, 0])],
+)
+def test_class_wide_maps_are_simultaneous_and_preserve_unwritten_sites(
+    method, expected
+):
+    hi = fock_space(2, N=2)
+    update = {
+        "add": s.shift(0, 1),
+        "replace": s.write(0, 0),
+        "unary": s.shift_mod(0, 1),
+    }[method]
+    builder = s.SymbolicOperatorBuilder(hi, method).globally()
+    if method == "add":
+        builder.emit_if(s.source_index(0) < 2, update, matrix_element=1)
+    else:
+        builder.emit(update, matrix_element=1)
+    mapping = coordinate_map(_plan(builder, deduplicate=False), 2, np.int32)
+    assert mapping is not None and mapping.kind == method
+    states = np.array(list(product(range(3), repeat=2)), np.int32)
+    actual = jax.jit(mapping.apply)(jnp.asarray(states))
+    live = states[:, 0] < len(expected)
+    np.testing.assert_array_equal(
+        np.asarray(actual)[live, 0, 0], np.take(expected, states[live, 0])
+    )
+    np.testing.assert_array_equal(actual[:, 0, 1], states[:, 1])
+    compare_reference(builder.build(), jnp.asarray(states), dedup=False)
+
+
+def test_distinct_replacement_literals_keep_zero_writes_in_the_right_group():
+    hi = fock_space(2, N=2)
+    builder = (
+        s.SymbolicOperatorBuilder(hi, "literals")
+        .globally()
+        .emit(s.write(0, 0), matrix_element=1.0)
+        .emit(s.write(1, 2), matrix_element=-1.0)
+    )
+    mapping = coordinate_map(_plan(builder, deduplicate=False), 2, np.int32)
+    assert mapping.kind == "replace"
+    states = np.array(list(product(range(3), repeat=2)), np.int32)
+    _, (targets, _) = compare_reference(
+        builder.build(), jnp.asarray(states), dedup=False
+    )
+    expected = np.tile(states[:, None, :], (1, 2, 1))
+    expected[:, 0, 0] = 0
+    expected[:, 1, 1] = 2
+    np.testing.assert_array_equal(targets, expected)
+
+
+def test_controlled_and_modular_writes_can_share_one_small_unary_map():
+    hi = fock_space(2, N=2)
+    conditional = s.Update.cond(
+        s.source_index(1) < 2, if_true=s.shift(1, 1), if_false=s.write(1, 0)
+    )
+    builder = (
+        s.SymbolicOperatorBuilder(hi, "same map")
+        .globally()
+        .emit(s.shift_mod(0, 1), matrix_element=0.25)
+        .emit(conditional, matrix_element=0.75)
+    )
+    plan = _plan(builder, deduplicate=False)
+    assert coordinate_map(plan, 2, np.int32).kind == "unary"
+    states = np.array(list(product(range(3), repeat=2)), np.int32)
+    _, (targets, _) = compare_reference(
+        builder.build(), jnp.asarray(states), dedup=False
+    )
+    expected = (states[:, None, :] + np.eye(2, dtype=np.int32)) % 3
+    np.testing.assert_array_equal(targets, expected)
