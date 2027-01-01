@@ -5,5 +5,5 @@ mkdocs-shadcn==0.12.2
 mkdocs-jupyter==0.26.3
 mkdocstrings[python]==1.0.4
 mkdocstrings-python==2.0.9
-pymdown-extensions==10.21.3
+pymdown-extensions==11.0.1
 Pygments==2.19.2
