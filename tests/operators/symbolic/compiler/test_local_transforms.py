@@ -90,3 +90,115 @@ def test_finite_maps_require_exact_active_arithmetic():
     for _ in range(20):
         huge = ("add", huge, huge)
     assert analysis.analyze(0, huge, active) is None
+
+
+def _plan(builder, *, deduplicate=True):
+    from neuralqx.operator import symbolic as s
+    from neuralqx.operator.symbolic.compiler.core.context import (
+        SymbolicCompilationContext,
+    )
+    from neuralqx.operator.symbolic.compiler.passes.deduplication import (
+        SymbolicDeduplicationPass,
+    )
+    from neuralqx.operator.symbolic.compiler.passes.kernel_planning import (
+        SymbolicKernelPlanningPass,
+    )
+
+    op = builder.build()
+    ctx = SymbolicCompilationContext(
+        operator=op,
+        ir=op.to_ir(),
+        options=s.SymbolicCompilerOptions(deduplicate_connected_components=deduplicate),
+    )
+    SymbolicDeduplicationPass().run(ctx)
+    SymbolicKernelPlanningPass().run(ctx)
+    return ctx.require_analysis("kernel_plan")
+
+
+@pytest.mark.parametrize("basis", [(-1, 1), (2, 7), (0, 1), (-7, 13)])
+@pytest.mark.parametrize("dedup", [False, True])
+def test_guarded_exchange_is_proved_on_arbitrary_binary_bases(basis, dedup):
+    from neuralqx.operator import symbolic as s
+    from tests.operators.symbolic.reference import homogeneous_space
+
+    hi = homogeneous_space(basis, N=3)
+    i, j = s.site("i"), s.site("j")
+    plan = _plan(
+        s.SymbolicOperatorBuilder(hi, "unrelated")
+        .for_each(("i", "j"), over=((0, 1), (2, 1), (1, 1)))
+        .where(i != j)
+        .emit(s.swap("i", "j"), matrix_element=1.0),
+        deduplicate=dedup,
+    )
+    facts = plan.coordinate_transformations(np.int32, hilbert_size=3)
+    assert set(facts) == {(0, 0), (0, 1), (1, 2), (1, 1)}
+    for fact in facts.values():
+        assert fact.xor_mask == basis[0] ^ basis[1]
+        assert dict(fact.pairs) == dict(zip(basis, basis[::-1], strict=True))
+    assert not plan.coordinate_transformations(np.float32, hilbert_size=3)
+    assert not plan.coordinate_transformations(np.int32, hilbert_size=3, weak_type=True)
+
+
+def test_every_guard_in_an_equivalence_class_contributes_to_liveness():
+    from neuralqx.operator import symbolic as s
+    from tests.operators.symbolic.reference import fock_space
+
+    hi = fock_space(1, N=2)
+    i, j = s.site("i"), s.site("j")
+    plan = _plan(
+        s.SymbolicOperatorBuilder(hi, "two guards")
+        .for_each(("i", "j"), over=((0, 1),))
+        .emit_if(i != j, s.swap("i", "j"), matrix_element=2.0)
+        .emit_if(i == j, s.swap("i", "j"), matrix_element=1.0)
+    )
+    assert plan.connectivity.groups == ((0, 1),)
+    assert not plan.coordinate_transformations(np.int32, hilbert_size=2)
+
+
+def test_ordered_aliases_conditionals_and_modular_shifts():
+    from neuralqx.operator import symbolic as s
+    from tests.operators.symbolic.reference import fock_space
+
+    hi = fock_space(2, N=2)
+    x = s.source_index(0)
+    plan = _plan(
+        s.SymbolicOperatorBuilder(hi, "ordered")
+        .globally()
+        .emit(s.shift(0, 1).shift(0, -1), matrix_element=1.0)
+        .emit(s.shift(0, 2).write(0, 1), matrix_element=1.0)
+        .emit(s.shift_mod(0, 1), matrix_element=1.0)
+        .emit(
+            s.Update.cond(x > 0, if_true=s.shift(0, -1), if_false=s.write(0, 2)),
+            matrix_element=1.0,
+        )
+        .emit(s.write(x, 1), matrix_element=1.0),
+        deduplicate=False,
+    )
+    facts = plan.coordinate_transformations(np.int32, hilbert_size=2)
+    assert facts[0, 0].identity
+    assert facts[1, 0].constant == 1
+    assert facts[2, 0].pairs == ((0, 1), (1, 2), (2, 0))
+    assert facts[3, 0].pairs == ((0, 2), (1, 0), (2, 1))
+    assert len(facts) == 4
+
+
+def test_guarded_shift_uses_only_live_labels_and_never_uses_an_inexact_guard():
+    from neuralqx.operator import symbolic as s
+    from tests.operators.symbolic.reference import fock_space
+
+    hi = fock_space(2, N=2)
+    x = s.source_index(0)
+    plan = _plan(
+        s.SymbolicOperatorBuilder(hi, "shifts")
+        .globally()
+        .emit_if(x < 2, s.shift(0, 1), matrix_element=1.0)
+        .emit_if(x + 127 < 129, s.shift(0, 1), matrix_element=1.0)
+        .emit_if(x < 0, s.shift(0, 1), matrix_element=1.0),
+        deduplicate=False,
+    )
+    narrow = plan.coordinate_transformations(np.int8, hilbert_size=2)
+    assert list(narrow) == [(0, 0)]
+    assert narrow[0, 0].displacement == 1
+    assert narrow[0, 0].pairs == ((0, 1), (1, 2))
+    wide = plan.coordinate_transformations(np.int32, hilbert_size=2)
+    assert wide[1, 0] == narrow[0, 0]

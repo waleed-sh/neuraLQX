@@ -17,7 +17,7 @@
 from __future__ import annotations
 
 import dataclasses
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from neuralqx.operator.symbolic.compiler.core.actions import _Node
 from neuralqx.operator.symbolic.compiler.core.actions import _Target
@@ -25,6 +25,9 @@ from neuralqx.operator.symbolic.compiler.core.connectivity import (
     ConnectivityDeduplicationPlan,
 )
 from neuralqx.operator.symbolic.ir.update import UpdateProgram
+
+if TYPE_CHECKING:
+    from .local_transforms import LocalTransform
 
 
 @dataclasses.dataclass(frozen=True)
@@ -93,6 +96,30 @@ class KernelPlan:
     wrap_spec: tuple[int, int] | None
     dense_table_limit: int = 65_536
     fallback_reason: str | None = None
+
+    def coordinate_transformations(
+        self, dtype: Any, *, hilbert_size: int, weak_type: bool = False
+    ) -> dict[tuple[int, int], LocalTransform]:
+        """Prove unary updates for explicitly written target coordinates.
+
+        Request these facts only when selecting a schedule for a known
+        configuration dtype. No expressions are rewritten or guards removed.
+
+        Args:
+            dtype: Effective configuration dtype after JAX canonicalization.
+            hilbert_size: Number of flat sites in one input configuration.
+            weak_type: Whether the configuration participates in weak promotion.
+
+        Returns:
+            A fresh mapping keyed by (target class position, flat site).
+            Classes follow the order of representatives. Each fact applies
+            only on the union of active member predicates for inputs from
+            the declared local basis. Missing entries require the original
+            expression. Untouched coordinates are implicit identities.
+        """
+        from .local_transforms import analyze_plan
+
+        return analyze_plan(self, dtype, hilbert_size=hilbert_size, weak_type=weak_type)
 
     def as_dict(self) -> dict[str, Any]:
         """Returns bounded, versioned metadata without expression payloads."""

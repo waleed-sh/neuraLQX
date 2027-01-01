@@ -194,3 +194,49 @@ class _DomainAnalysis:
         self.remaining -= work
         self.memo[key] = _prove(sites, roots, self.basis, self.dtype)
         return self.memo[key]
+
+
+def analyze_plan(
+    plan, dtype, *, hilbert_size: int, weak_type: bool
+) -> dict[tuple[int, int], LocalTransform]:
+    """Collect bounded facts without sampling, tracing JAX or changing the plan."""
+    dtype = np.dtype(dtype)
+    basis = plan.local_states
+    if (
+        weak_type
+        or dtype.kind not in "iu"
+        or plan.fallback_reason is not None
+        or not 0 < len(basis) <= _MAX_LABELS
+    ):
+        return {}
+    limits = np.iinfo(dtype)
+    if any(type(x) is not int or not limits.min <= x <= limits.max for x in basis):
+        return {}
+    analysis = _DomainAnalysis(basis, hilbert_size, dtype)
+    facts = {}
+    remaining = _MAX_COORDINATES
+    for position, branch in enumerate(plan.representatives):
+        target = plan.actions[branch].target
+        if target.opaque is not None or not target.coordinates:
+            continue
+        members = plan.connectivity.groups[position] if plan.connectivity else (branch,)
+        if len(members) > _MAX_NODES:
+            continue
+        # A representative supplies a value, not the liveness of its class.
+        # Zero amplitudes are intentionally not used to shrink the domain.
+        predicates = tuple(
+            ("predicate:and", *plan.actions[i].expressions[:2])
+            for i in members
+            if plan.actions[i].valid
+        )
+        if not predicates:
+            continue
+        active = ("predicate:or", *predicates)
+        for site, expression in target.coordinates:
+            if remaining == 0:
+                return facts
+            remaining -= 1
+            fact = analysis.analyze(site, expression, active)
+            if fact is not None:
+                facts[position, site] = fact
+    return facts
