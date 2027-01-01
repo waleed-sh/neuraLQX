@@ -196,7 +196,14 @@ class GeneratedConnectivityValidityRule(AbstractDiagnosticRule):
                 samples,
                 branches=len(term.iterator.index_sets) * emission_count,
                 amplitude_dtype=ir.dtype_str,
-                mapped=bool(term.iterator.labels),
+                # A source-dependent conditional can turn into an eager
+                # select under vmap. Retain the scalar runner in that case.
+                mapped=bool(term.iterator.labels)
+                and not any(
+                    op.kind == "cond_branch"
+                    for emission in term.effective_emissions
+                    for op in emission.update_program.ops
+                ),
             ):
                 if block is None:
                     name = str(term.name)

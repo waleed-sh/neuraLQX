@@ -185,3 +185,54 @@ def test_constraint_batches_preserve_unknown_results_and_custom_row_order():
         _sampled.constraint_failures(hi, rows), [False, True, False, True]
     )
     assert calls == [[row.tolist()] for row in rows]
+
+
+def test_conditional_and_global_programs_keep_scalar_control_flow(monkeypatch):
+    x = s.site("i").value
+    op = (
+        s.SymbolicOperatorBuilder(fock_space(1, N=2), "control flow")
+        .for_each_site("i")
+        .emit(
+            s.Update.cond(x > 0, if_true=s.shift("i", 1), if_false=s.write("i", 0)),
+            matrix_element=1.0,
+        )
+        .globally()
+        .emit(s.write(1, -1), matrix_element=1.0)
+        .build()
+    )
+    samples = np.array([[0, 1], [1, 0], [0, 0]], np.int32)
+    monkeypatch.setattr(rules, "sample_source_states", lambda *a, **k: samples)
+    original = rules.sampled_rows
+    calls = []
+
+    def recording(*args, **kwargs):
+        calls.append(kwargs["mapped"])
+        yield from original(*args, **kwargs)
+
+    monkeypatch.setattr(rules, "sampled_rows", recording)
+    findings = _diagnose(_context(op))
+    assert calls == [False, False]
+    assert sorted(
+        dict(d.context)["sampled_branch_count"]
+        for d in findings
+        if d.code == "NQXDSL-W303"
+    ) == [2, 3]
+
+
+def test_empty_and_fully_masked_batches_do_not_consume_the_budget(monkeypatch):
+    op = (
+        s.SymbolicOperatorBuilder(fock_space(1, N=2), "inactive")
+        .for_each_site("i")
+        .emit_if(s.site("i").value < 0, s.shift("i", 9), matrix_element=1.0)
+        .for_each_site("i")
+        .emit(s.shift("i", 4), matrix_element=1.0)
+        .build()
+    )
+    samples = np.array([[0, 1], [1, 0]], np.int32)
+    monkeypatch.setattr(rules, "sample_source_states", lambda *a, **k: samples)
+    findings = _diagnose(_context(op, lint_branch_sample_cap=1))
+    (invalid,) = (dict(d.context) for d in findings if d.code == "NQXDSL-W303")
+    assert invalid["sampled_branch_count"] == 1
+    assert invalid["examples"][0]["target_state"] == (4, 1)
+    monkeypatch.setattr(rules, "sample_source_states", lambda *a, **k: samples[:0])
+    assert [d.code for d in _diagnose(_context(op))] == ["NQXDSL-I303"]
