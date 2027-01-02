@@ -30,7 +30,9 @@ from neuralqx.operator.symbolic.compiler.lowering.coalescing import compact_conn
 from neuralqx.operator.symbolic.compiler.lowering.coalescing import connection_indices
 
 from ..reference import spin_space
+from ..test_physics import hamiltonian
 from .test_kernel_planning import compare_reference
+from .test_kernel_planning import planned_kernel
 from .test_local_transforms import _plan
 
 _ON, _OFF, _MAY = Activity.NONZERO, Activity.ZERO, Activity.MAYBE
@@ -104,6 +106,27 @@ def test_one_missing_group_has_the_generic_tangent_and_transpose(slot, value):
         jax.tree.leaves(result(True)), jax.tree.leaves(result(False)), strict=True
     ):
         np.testing.assert_array_equal(got, want)
+
+
+def test_one_undecided_diagonal_preserves_packing_without_prefix_or_scatter():
+    hi = spin_space(0.5, 3)
+    op = hamiltonian(hi, "ising")
+    plan, kernel = planned_kernel(op)
+    assert group_activity(plan, np.int32, np.complex64) == (_MAY, _ON, _ON, _ON)
+    states = jnp.asarray(hi.all_states(), jnp.int32)
+    _, (_, weights) = compare_reference(op, states)
+    assert set(np.count_nonzero(weights, axis=-1)) == {3, 4}
+    with jax.transfer_guard_device_to_host("disallow_explicit"):
+        lowered = kernel.lower(states)
+        jax.block_until_ready(lowered.compile()(states))
+    ir = lowered.as_text().lower()
+    for operation in (
+        "stablehlo.scatter",
+        "cumsum",
+        "stablehlo.reduce_window",
+        "callback",
+    ):
+        assert operation not in ir
 
 
 def test_disjoint_groups_prove_nonzero_without_inferring_cancellation():

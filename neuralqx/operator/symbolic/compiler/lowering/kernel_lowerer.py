@@ -22,7 +22,6 @@ retains exact collision handling for unproved relations.
 from __future__ import annotations
 
 import dataclasses
-import itertools
 from collections.abc import Callable
 from functools import partial
 from typing import Any
@@ -38,7 +37,12 @@ from neuralqx.operator.symbolic.compiler.core.kernel import KernelAction
 from neuralqx.operator.symbolic.compiler.core.kernel import KernelPlan
 from neuralqx.operator.symbolic.compiler.core.kernel import ScalarBatch
 from neuralqx.operator.symbolic.compiler.core.kernel import scalar_template
+from neuralqx.operator.symbolic.compiler.lowering.activity import (
+    Activity,
+    group_activity,
+)
 from neuralqx.operator.symbolic.compiler.lowering.coalescing import (
+    _pack_connections,
     _proofs_apply,
     make_grouped_coalescer,
 )
@@ -307,106 +311,6 @@ def _coordinate_schedule(
         and len(plan.representatives) * size <= plan.dense_table_limit
     )
     return ("dense_select" if dense else "sparse_scatter"), groups
-
-
-def _nonzero_groups(plan: KernelPlan, source_dtype: Any, dtype: Any) -> bool:
-    """Proves nonvanishing by bounded exhaustive local-domain evaluation.
-
-    Every assignment of every scalar input slot is covered, not sampled.
-    Reduction proofs accept constant groups or sums of nonnegative, finite
-    typed contributions with at least one normal positive contribution. The
-    latter condition is independent of floating reduction reassociation.
-    Unknowns, large domains, guards, and complex varying sums retain packing.
-    """
-    if (
-        plan.connectivity is None
-        or plan.connectivity.collision_components
-        or not plan.local_states
-    ):
-        return False
-    basis = np.asarray(plan.local_states)
-    if not np.all(np.isfinite(basis)) or not np.array_equal(
-        basis.astype(source_dtype), basis
-    ):
-        return False
-    bounds: dict[int, tuple[Any, Any]] = {}
-    remaining = 4096
-    with jax.ensure_compile_time_eval():
-        dummy = np.empty((0,), dtype=source_dtype)
-        for batch in plan.scalar_batches:
-            term, emission, amplitude = batch.expressions
-            if _has_control(amplitude) or not plan.actions[batch.actions[0]].valid:
-                return False
-            # Source-dependent guards cannot establish unconditional activity.
-            if scalar_template((term, emission))[1]:
-                return False
-            try:
-                active = all(
-                    bool(np.asarray(_evaluate_node(p, dummy, (), None, {}, plan, {})))
-                    for p in (term, emission)
-                )
-            except (KeyError, ValueError, IndexError):
-                return False
-            if not active:
-                return False
-            slots = len(batch.indices[0])
-            assignments = len(basis) ** slots
-            if assignments > min(256, remaining):
-                return False
-            remaining -= assignments
-            rows = np.asarray(
-                list(itertools.product(basis, repeat=slots)), dtype=source_dtype
-            ).reshape(assignments, slots)
-
-            def evaluate(row: Any, amplitude=amplitude, slots=slots) -> Any:
-                value = _evaluate_node(
-                    amplitude,
-                    dummy,
-                    tuple(row[i] for i in range(slots)),
-                    None,
-                    {},
-                    plan,
-                    {},
-                )
-                return jnp.asarray(value, dtype=dtype)
-
-            values = np.asarray(jax.vmap(evaluate)(jnp.asarray(rows)))
-            if values.ndim != 1 or not np.all(np.isfinite(values)):
-                return False
-            if np.iscomplexobj(values):
-                if not np.all(values == values[0]):
-                    return False
-                lo = hi = values[0]
-            else:
-                lo, hi = values.min(), values.max()
-            for action in batch.actions:
-                bounds[action] = (lo, hi)
-        for group in plan.connectivity.groups:
-            intervals = [bounds[i] for i in group]
-            kind = np.dtype(dtype).kind
-            if len(intervals) == 1 and intervals[0][0] == intervals[0][1]:
-                value = intervals[0][0]
-                if value == 0:
-                    return False
-                if kind in "fc":
-                    real_dtype = np.empty((), dtype=dtype).real.dtype
-                    tiny = np.finfo(real_dtype).tiny
-                    if max(abs(np.real(value)), abs(np.imag(value))) < tiny:
-                        return False
-            elif kind == "f":
-                tiny = np.finfo(dtype).tiny
-                positive = all(lo >= 0 for lo, _ in intervals) and any(
-                    lo >= tiny for lo, _ in intervals
-                )
-                negative = all(hi <= 0 for _, hi in intervals) and any(
-                    hi <= -tiny for _, hi in intervals
-                )
-                if not (positive or negative):
-                    return False
-            else:
-                return False
-
-    return True
 
 
 def _has_control(node: _Node) -> bool:
@@ -790,10 +694,21 @@ def make_kernel_pair(
                 if (
                     not weak
                     and connectivity.compact
-                    and _nonzero_groups(plan, x.dtype, dtype)
+                    and _proofs_apply(x.dtype, connectivity)
                 ):
-                    specialized_finish[key] = make_grouped_coalescer(
-                        dataclasses.replace(connectivity, compact=False)
+                    activity = group_activity(
+                        plan, x.dtype, jax.dtypes.canonicalize_dtype(dtype)
+                    )
+                    # Only collision-free, compatible groups have a nonempty
+                    # proof. Keep the existing coalescer for all other cases.
+                    specialized_finish[key] = (
+                        partial(
+                            _pack_connections,
+                            size=connectivity.output_size,
+                            activity=activity,
+                        )
+                        if activity and activity.count(Activity.MAYBE) <= 1
+                        else finish
                     )
                 else:
                     specialized_finish[key] = finish
