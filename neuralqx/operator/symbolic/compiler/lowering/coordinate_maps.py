@@ -26,6 +26,16 @@ from ..core.kernel import KernelPlan
 from .coalescing import _proofs_apply
 
 
+def _rows(table: np.ndarray, indices: Any | None) -> Any:
+    """Select class descriptors, or broadcast the original table unchanged."""
+    data = jnp.asarray(table)
+    if indices is None:
+        return data
+    # Clip the padding sentinel to a legal row. Mask the resulting target
+    # in apply(), since a zero descriptor can copy a nonzero source.
+    return jnp.take(data, indices, axis=0, mode="clip")
+
+
 @dataclass(frozen=True, eq=False)
 class CoordinateMap:
     """One bounded operation on a broadcast view of the source configurations.
@@ -41,22 +51,59 @@ class CoordinateMap:
     writes: np.ndarray | None = None
     changes: tuple[tuple[int, int], ...] = ()
 
-    def apply(self, flat: Any) -> Any:
-        """Return (batch, classes, sites) without indexed reads or scatters."""
+    def _replacements(self, indices: Any | None) -> tuple[Any, Any]:
+        """Return the write mask and literal values with one lookup when possible."""
+        assert self.writes is not None
+        if indices is not None:
+            literals = self.table[self.writes]
+            if literals.size and np.all(literals == literals[0]):
+                return _rows(self.writes, indices), jnp.asarray(literals[0])
+
+            # Encode "leave unchanged" only with a value absent from all
+            # writes. A source may legitimately contain that same value.
+            limits = np.iinfo(self.table.dtype)
+            for bound in (limits.min, limits.max):
+                unused = self.table.dtype.type(bound)
+                if not np.any(literals == unused):
+                    values = _rows(np.where(self.writes, self.table, unused), indices)
+                    return values != unused, values
+        # Both endpoints may be real writes. Keep the two tables exact.
+        return _rows(self.writes, indices), _rows(self.table, indices)
+
+    def apply(self, flat: Any, *, indices: Any | None = None) -> Any:
+        """Construct all targets or only the classes selected for each sample.
+
+        Args:
+            flat: Integer configurations with shape (batch, sites).
+            indices: Optional (batch, slots) class indices in stable output order.
+                The class count is the padding sentinel from connection_indices.
+
+        Returns:
+            Configurations of shape (batch, slots, sites), with zeros in
+            padding slots. Without indices, produce one row per class in
+            the original order, including inactive estimator slots.
+        """
+
         source = flat[:, None, :]
-        table = jnp.asarray(self.table)
         if self.kind == "xor":
-            return jnp.bitwise_xor(source, table)
-        if self.kind == "add":
-            return source + table
-        if self.kind == "replace":
-            return jnp.where(jnp.asarray(self.writes), table, source)
-        # Compare the original input each time. A permutation must apply
-        # simultaneously, including when one output is another input label.
-        updated = flat
-        for label, value in self.changes:
-            updated = jnp.where(flat == label, jnp.asarray(value, flat.dtype), updated)
-        return jnp.where(table, updated[:, None, :], source)
+            targets = jnp.bitwise_xor(source, _rows(self.table, indices))
+        elif self.kind == "add":
+            targets = source + _rows(self.table, indices)
+        elif self.kind == "replace":
+            mask, values = self._replacements(indices)
+            targets = jnp.where(mask, values, source)
+        else:
+            # Use the original input in every comparison for simultaneous
+            # permutations, including cycles of three or more labels.
+            updated = flat
+            for label, value in self.changes:
+                updated = jnp.where(
+                    flat == label, jnp.asarray(value, flat.dtype), updated
+                )
+            targets = jnp.where(_rows(self.table, indices), updated[:, None, :], source)
+        if indices is None:
+            return targets
+        return jnp.where(indices[..., None] < self.table.shape[0], targets, 0)
 
 
 def coordinate_map(plan: KernelPlan, size: int, dtype: Any) -> CoordinateMap | None:

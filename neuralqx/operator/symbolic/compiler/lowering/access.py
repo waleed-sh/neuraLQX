@@ -121,7 +121,10 @@ def access_pattern(indices: np.ndarray, size: int) -> Access | None:
     return None
 
 
-def local_axis(source: Any) -> bool:
-    """Avoid structured reordering when the traced vector is partitioned."""
+def local_axis(source: Any, axis: int = 0) -> bool:
+    """Check a nonnegative axis for explicit partitioning at trace time.
+
+    Trailing axes omitted from a partition specification are replicated.
+    """
     spec = getattr(getattr(jax.typeof(source), "sharding", None), "spec", ())
-    return not spec or spec[0] is None
+    return not spec or axis >= len(spec) or spec[axis] is None
