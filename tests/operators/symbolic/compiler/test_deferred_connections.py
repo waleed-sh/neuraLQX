@@ -14,11 +14,15 @@
 
 """Public symbolic rows selected before constructing connected states."""
 
+from itertools import product
+
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
 import jax
+from neuralqx.operator.symbolic.compiler.lowering import kernel_lowerer as lowering
+from neuralqx.operator.symbolic.compiler.lowering.coalescing import compact_connections
 from neuralqx.operator.symbolic.compiler.lowering.coordinate_maps import CoordinateMap
 
 pytestmark = pytest.mark.jaxjit
@@ -32,6 +36,44 @@ def _gather_shapes(graph):
             nested = getattr(value, "jaxpr", value)
             if hasattr(nested, "eqns"):
                 yield from _gather_shapes(nested)
+
+
+@pytest.mark.parametrize("kind", ["xor", "add", "replace", "unary"])
+def test_selected_descriptors_preserve_padding_and_weight_derivatives(kind):
+    table = np.array([[0, 1], [1, 0], [1, 1]], np.int32)
+    mapping = {
+        "xor": CoordinateMap("xor", table),
+        "add": CoordinateMap("add", -table),
+        "replace": CoordinateMap(
+            "replace", np.array([[0, 2], [1, 0], [0, 0]], np.int32), table != 0
+        ),
+        "unary": CoordinateMap("unary", table != 0, changes=((0, 1), (1, 2), (2, 0))),
+    }[kind]
+    states = jnp.asarray(list(product(range(3), repeat=2))[:8], jnp.int32)
+    live = jnp.asarray(list(product((False, True), repeat=3)))
+    mels = live * jnp.array([1.5, -2.0, 4.0], jnp.float32)
+    tangent = jnp.arange(mels.size, dtype=mels.dtype).reshape(mels.shape)
+    full = mapping.apply(states)
+
+    def eager(values):
+        return jax.vmap(compact_connections)(full, values)
+
+    def deferred(values):
+        return lowering._selected_connections(mapping, states, values)
+
+    for actual, expected in zip(jax.jit(deferred)(mels), eager(mels), strict=True):
+        np.testing.assert_array_equal(actual, expected)
+
+    def derivatives(fn):
+        def weights(values):
+            return fn(values)[1]
+
+        _, jvp = jax.jvp(weights, (mels,), (tangent,))
+        _, pullback = jax.vjp(weights, mels)
+        return jvp, pullback(tangent)[0]
+
+    for actual, expected in zip(derivatives(deferred), derivatives(eager), strict=True):
+        np.testing.assert_array_equal(actual, expected)
 
 
 @pytest.mark.parametrize(

@@ -37,21 +37,20 @@ from neuralqx.operator.symbolic.compiler.core.kernel import KernelAction
 from neuralqx.operator.symbolic.compiler.core.kernel import KernelPlan
 from neuralqx.operator.symbolic.compiler.core.kernel import ScalarBatch
 from neuralqx.operator.symbolic.compiler.core.kernel import scalar_template
-from neuralqx.operator.symbolic.compiler.lowering.activity import (
-    Activity,
-    group_activity,
-)
-from neuralqx.operator.symbolic.compiler.lowering.coalescing import (
-    _pack_connections,
-    _proofs_apply,
-    make_grouped_coalescer,
-)
 from neuralqx.utils.errors import NeuralqxKeyError
 from neuralqx.utils.errors import NeuralqxValueError
 
 from .access import _MAX_CELLS
 from .access import access_pattern
 from .access import local_axis
+from .activity import Activity
+from .activity import group_activity
+from .coalescing import _pack_connections
+from .coalescing import _proofs_apply
+from .coalescing import connection_indices
+from .coalescing import make_grouped_coalescer
+from .coordinate_maps import CoordinateMap
+from .coordinate_maps import coordinate_map
 
 
 @partial(jax.custom_jvp, nondiff_argnums=(1, 2, 3))
@@ -477,6 +476,20 @@ def _fixed_slots_eligible(plan: KernelPlan, dtype: Any, capacity: int) -> bool:
     )
 
 
+def _selected_connections(
+    mapping: CoordinateMap, flat: Any, mels: Any
+) -> tuple[Any, Any]:
+    """Pack reduced weights and apply their class indices to static descriptors.
+
+    Only the (batch, classes) indices participate in stable compaction.
+    No candidate configuration tensor is an operand of the gather. The
+    class count is both the public capacity and the padding sentinel.
+    """
+    indices = jax.vmap(partial(connection_indices, size=mels.shape[1]))(mels)
+    weights = jnp.take_along_axis(mels, indices, axis=1, mode="fill", fill_value=0)
+    return mapping.apply(flat, indices=indices), weights
+
+
 def make_kernel_pair(
     plan: KernelPlan,
     size: int,
@@ -499,11 +512,7 @@ def make_kernel_pair(
     """
     # Import lazily: the generic interpreter is a fallback, not a dependency of
     # the planning IR or its module initialization.
-    from neuralqx.operator.symbolic.compiler.lowering.jax_lowerer import (
-        _apply_update_program,
-    )
-
-    from .coordinate_maps import coordinate_map
+    from .jax_lowerer import _apply_update_program
 
     groups = plan.connectivity.groups if plan.connectivity else evaluation_groups
     if evaluation_groups is not None:
