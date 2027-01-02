@@ -186,6 +186,41 @@ def test_collision_or_unsafe_constant_forces_the_conservative_path():
         assert group_activity(_plan(op), np.int32, np.float32) == (_MAY,)
 
 
+@pytest.mark.multidevice
+def test_different_holes_on_each_sample_shard_need_no_collective_or_callback():
+    from tests.sharding.layouts import check_slices
+    from tests.sharding.layouts import place
+    from tests.sharding.layouts import work_mesh
+    from tests.sharding.vqs.test_connection_tiles import _COLLECTIVE
+
+    n = jax.device_count()
+    if n < 2:
+        pytest.skip("requires independent sample owners")
+    mesh = work_mesh(reverse=True)
+    hi = spin_space(0.5, 3)
+    op = hamiltonian(hi, "ising").compile()
+    host = np.asarray(list(product((-1, 1), repeat=3)), np.int32)
+    host = np.repeat(host, n, axis=0)
+    inputs = place(host, mesh, mesh.axis_names[0])
+    expected_targets = np.broadcast_to(host[:, None, :], (len(host), 4, 3)).copy()
+    expected_weights = np.zeros((len(host), 4))
+    for row, x in enumerate(host):
+        diagonal = 1.3 * x[1] * (x[0] + x[2])
+        start = int(diagonal != 0)
+        if start:
+            expected_weights[row, 0] = diagonal
+        for site in range(3):
+            expected_targets[row, start + site, site] *= -1
+            expected_weights[row, start + site] = -0.7
+    executable = jax.jit(op.get_conn_padded).lower(inputs).compile()
+    assert not _COLLECTIVE.findall(executable.as_text())
+    assert "callback" not in executable.as_text().lower()
+    with jax.transfer_guard_device_to_host("disallow_explicit"):
+        targets, weights = jax.block_until_ready(executable(inputs))
+    check_slices(targets, expected_targets, partitions=n)
+    check_slices(weights, expected_weights, partitions=n, atol=1e-6, rtol=1e-6)
+
+
 def test_small_normal_scales_are_proved_without_assuming_subnormals_survive():
     hi = spin_space(0.5, 3)
     x = s.site("i").value
