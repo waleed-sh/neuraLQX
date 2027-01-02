@@ -21,9 +21,14 @@ import numpy as np
 import pytest
 
 import jax
+from neuralqx.operator import symbolic as s
 from neuralqx.operator.symbolic.compiler.lowering.access import _MAX_CELLS
 from neuralqx.operator.symbolic.compiler.lowering.access import access_pattern
+from neuralqx.operator.symbolic.compiler.lowering.kernel_lowerer import _map_inputs
 from neuralqx.operator.symbolic.compiler.lowering.kernel_lowerer import _static_take
+
+from ..reference import spin_space
+from .test_kernel_planning import compare_reference
 
 
 @pytest.mark.parametrize(
@@ -100,6 +105,60 @@ def test_restore_preserves_group_shape_and_type(ids):
     actual = jax.jit(lambda w: _static_take(w, ids))(weights)
     np.testing.assert_array_equal(actual, np.asarray(weights)[ids])
     assert actual.dtype == weights.dtype
+
+
+@pytest.mark.parametrize(
+    "ids",
+    [
+        ((0, 3, 1), (1, 3, 2), (2, 3, 0), (3, 3, 1)),
+        ((2, 2, 2),) * 4,
+        ((1, 1, 0),),
+    ],
+)
+def test_mixed_static_regular_and_irregular_columns_preserve_lanes(ids):
+    table = np.array(ids, np.int32)
+    states = jnp.arange(12, dtype=jnp.int32).reshape(3, 4)
+
+    def run(x):
+        return _map_inputs(x, ids, jnp.asarray(table), lambda inputs: jnp.stack(inputs))
+
+    np.testing.assert_array_equal(
+        jax.jit(jax.vmap(run))(states), np.asarray(states)[:, table]
+    )
+
+
+def test_reordered_periodic_bindings_match_the_interpreter_with_emitted_values():
+    hi = spin_space(0.5, 4)
+    cycle = ((3, 0), (0, 1), (1, 2), (2, 3))
+    x, y = s.site("i"), s.site("j")
+    builder = s.SymbolicOperatorBuilder(hi, "repeated wraps", dtype="complex64")
+    builder.for_each(("i", "j"), over=cycle * 2).emit(
+        matrix_element=(x.value - 1j * y.value)
+    ).emit_if(x != y, s.swap("i", "j"), matrix_element=s.emitted("j").value + 1j)
+    builder.for_each(("i", "j"), over=((2, 0), (1, 0), (0, 0), (3, 0))).emit(
+        s.affine("i", scale=-1), matrix_element=x.value * y.value
+    )
+    states = jnp.asarray(hi.all_states(), jnp.int32).reshape(2, 8, 4)
+    for dedup in (False, True):
+        compare_reference(builder.build(), states, dedup)
+
+
+def test_periodic_scalar_kernel_uses_views_instead_of_gathers():
+    hi = spin_space(0.5, 6)
+    op = (
+        s.SymbolicOperatorBuilder(hi, "ring diagonal")
+        .for_each(("i", "j"), over=tuple((a, (a + 1) % 6) for a in range(6)))
+        .emit(matrix_element=s.site("i").value * s.site("j").value)
+        .compile(deduplicate_connected_components=False)
+    )
+    states = jnp.asarray(hi.all_states(), jnp.int32)
+    with jax.transfer_guard_device_to_host("disallow_explicit"):
+        lowered = jax.jit(op.get_conn_padded).lower(states)
+        _, weights = jax.block_until_ready(lowered.compile()(states))
+    np.testing.assert_array_equal(weights, states * jnp.roll(states, -1, axis=-1))
+    ir = lowered.as_text().lower()
+    assert "stablehlo.gather" not in ir
+    assert "callback" not in ir
 
 
 def test_avoid_nonlocal_rotation_temporaries_without_disabling_slices():
