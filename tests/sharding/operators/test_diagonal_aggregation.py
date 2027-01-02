@@ -59,6 +59,28 @@ def _prepare(action, samples, stream):
     )
 
 
+def test_batch_partitioning_and_site_partitioning_are_distinct():
+    """Only a split site axis rules out selecting whole local descriptors."""
+    from jax.sharding import AxisType
+    from jax.sharding import NamedSharding
+    from jax.sharding import PartitionSpec
+    from neuralqx.operator.symbolic.compiler.lowering.access import local_axis
+
+    mesh = jax.make_mesh((2,), ("part",), axis_types=(AxisType.Explicit,))
+
+    def source(*axes):
+        layout = NamedSharding(mesh, PartitionSpec(*axes))
+        return jax.ShapeDtypeStruct((2, 4, 4), jnp.int32, sharding=layout)
+
+    with jax.set_mesh(mesh):
+        samples = source("part")
+        sites = source(None, None, "part")
+        assert not local_axis(samples)
+        assert local_axis(samples, samples.ndim - 1)
+        assert local_axis(sites)
+        assert not local_axis(sites, sites.ndim - 1)
+
+
 def check_diagonal_rows(mesh, *, deduplicate=False):
     """Check each owned slice without collecting the global sample buffer."""
     h, states, samples = _problem(mesh, deduplicate=deduplicate)
