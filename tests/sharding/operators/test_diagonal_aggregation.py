@@ -24,6 +24,7 @@ import pytest
 import jax
 from neuralqx.jax.tensor_parallel import tensor_mesh
 from neuralqx.vqs.estimators.kernels import prepare_discrete_connections
+from tests.operators.symbolic.compiler.test_group_activity import _host_calls
 from tests.operators.symbolic.reference import spin_space
 from tests.operators.symbolic.test_physics import hamiltonian
 from tests.operators.symbolic.test_physics import independent_matrix
@@ -81,11 +82,41 @@ def test_batch_partitioning_and_site_partitioning_are_distinct():
         assert not local_axis(sites, sites.ndim - 1)
 
 
+def _compile_without_host_calls(fn, *args):
+    """Inspect operations before compilation and collectives after partitioning."""
+    lowered = jax.jit(fn).lower(*args)
+    assert not _host_calls(lowered)
+    return lowered.compile()
+
+
+def _check_packed_exchanges(h, states, samples, parts, matrix):
+    """Check public compaction separately from the fixed-slot estimator."""
+    executable = _compile_without_host_calls(h.get_conn_padded, samples)
+    assert not _COLLECTIVE.findall(executable.as_text())
+    with jax.transfer_guard_device_to_host("disallow_explicit"):
+        targets, weights = jax.block_until_ready(executable(samples))
+
+    # Each source has a diagonal entry followed by the unequal adjacent
+    # pairs in bond order. The public wrapper restores the source in padding.
+    rows = np.repeat(states[:, None, :], 4, axis=1)
+    mels = np.zeros((len(states), 4))
+    labels = {tuple(x): i for i, x in enumerate(states)}
+    for i, x in enumerate(states):
+        mels[i, 0] = matrix[i, i].real
+        for slot, j in enumerate(np.flatnonzero(x[:-1] != x[1:]), 1):
+            rows[i, slot, j : j + 2] = x[j : j + 2][::-1]
+            mels[i, slot] = matrix[i, labels[tuple(rows[i, slot])]].real
+    check_slices(targets, np.repeat(rows, parts, axis=0), partitions=parts)
+    check_slices(weights, np.repeat(mels, parts, axis=0), partitions=parts, atol=1e-6)
+
+
 def check_diagonal_rows(mesh, *, deduplicate=False):
     """Check each owned slice without collecting the global sample buffer."""
     h, states, samples = _problem(mesh, deduplicate=deduplicate)
     parts = mesh.shape[mesh.axis_names[0]]
     matrix = independent_matrix(4, "heisenberg" if deduplicate else "ising")
+    if deduplicate:
+        _check_packed_exchanges(h, states, samples, parts, matrix)
     psi = np.exp(0.125 * (states @ np.arange(1, 5)))
     k = 4 if deduplicate else 5
     for op, width, reference in ((h, k, matrix), (h @ h, k * k, matrix @ matrix)):
@@ -132,16 +163,14 @@ def test_compiled_symbolic_rows_keep_the_same_collectives_as_raw_rows(deduplicat
                 delta = ((xp - batch[:, None]) * jnp.arange(1, 5)).sum(-1)
                 return (mels * jnp.exp(weight * delta)).sum(-1)
 
-            forward = jax.jit(values).lower(p, samples).compile()
-            backward = (
-                jax.jit(jax.grad(lambda w, batch: values(w, batch).sum()))
-                .lower(p, samples)
-                .compile()
+            forward = _compile_without_host_calls(values, p, samples)
+            backward = _compile_without_host_calls(
+                jax.grad(lambda w, batch: values(w, batch).sum()), p, samples
             )
             with jax.transfer_guard_device_to_host("disallow_explicit"):
-                result = jax.block_until_ready((forward(p, samples), backward(p, samples)))
-            for executable in (forward, backward):
-                assert "callback" not in executable.as_text().lower()
+                result = jax.block_until_ready(
+                    (forward(p, samples), backward(p, samples))
+                )
             assert not _COLLECTIVE.findall(forward.as_text())
             assert _COLLECTIVE.findall(backward.as_text()) == ["all-reduce"]
             return result
