@@ -19,10 +19,14 @@ from __future__ import annotations
 
 from typing import Any
 
-import jax.numpy as jnp
 import numpy as np
 
 from neuralqx.operator.symbolic.compiler.diagnostics.models import DSLDiagnostic
+from neuralqx.operator.symbolic.compiler.diagnostics.rules._sampled import (
+    constraint_failures,
+    invalid_sites,
+    sampled_rows,
+)
 from neuralqx.operator.symbolic.compiler.diagnostics.rules.base import (
     AbstractDiagnosticRule,
 )
@@ -31,12 +35,6 @@ from neuralqx.operator.symbolic.compiler.diagnostics.rules.base import (
 )
 from neuralqx.operator.symbolic.compiler.diagnostics.state_sampling import (
     build_hilbert_support_lookup,
-)
-from neuralqx.operator.symbolic.compiler.diagnostics.state_sampling import (
-    evaluate_constraint_accepts_state,
-)
-from neuralqx.operator.symbolic.compiler.diagnostics.state_sampling import (
-    illegal_local_state_positions,
 )
 from neuralqx.operator.symbolic.compiler.diagnostics.state_sampling import (
     sample_source_states,
@@ -78,24 +76,38 @@ def _example_payload(
     return payload
 
 
-def _record_example(
-    bucket: dict[str, list[dict[str, Any]]],
-    term_name: str,
-    payload: dict[str, Any],
+def _record_failures(
+    counts,
+    examples,
+    name,
+    failed,
+    sources,
+    owners,
+    slots,
+    rows,
+    emission_count,
     *,
-    max_examples_per_term: int = 3,
-) -> None:
-    """Records one example payload in a per-term diagnostics bucket.
-
-    Args:
-        bucket: Per-term mutable example bucket.
-        term_name: Target term name.
-        payload: Example payload to append.
-        max_examples_per_term: Maximum examples retained per term.
-    """
-    examples = bucket.setdefault(term_name, [])
-    if len(examples) < max_examples_per_term:
-        examples.append(payload)
+    illegal=None,
+):
+    """Count all violations and materialize only the first three examples."""
+    indices = np.flatnonzero(failed)
+    if not len(indices):
+        return
+    counts[name] = counts.get(name, 0) + len(indices)
+    bucket = examples.setdefault(name, [])
+    for i in indices[: 3 - len(bucket)]:
+        bucket.append(
+            _example_payload(
+                sources[owners[i]],
+                rows[i],
+                emission_index=int(slots[i] % emission_count),
+                illegal_positions=(
+                    tuple(map(int, np.flatnonzero(illegal[i])))
+                    if illegal is not None
+                    else None
+                ),
+            )
+        )
 
 
 class GeneratedConnectivityValidityRule(AbstractDiagnosticRule):
@@ -179,79 +191,64 @@ class GeneratedConnectivityValidityRule(AbstractDiagnosticRule):
                 evaluation_failures[name] = evaluation_failures.get(name, 0) + 1
                 continue
 
-            for source_state in samples:
-                source_state = np.asarray(source_state)
-                try:
-                    x_primes, _mels, valids = runner(jnp.asarray(source_state))
-                except Exception:
+            for block in sampled_rows(
+                runner,
+                samples,
+                branches=len(term.iterator.index_sets) * emission_count,
+                amplitude_dtype=ir.dtype_str,
+                # A source-dependent conditional can turn into an eager
+                # select under vmap. Retain the scalar runner in that case.
+                mapped=bool(term.iterator.labels)
+                and not any(
+                    op.kind == "cond_branch"
+                    for emission in term.effective_emissions
+                    for op in emission.update_program.ops
+                ),
+            ):
+                if block is None:
                     name = str(term.name)
                     evaluation_failures[name] = evaluation_failures.get(name, 0) + 1
                     continue
-
-                x_primes_np = np.asarray(x_primes)
-                valids_np = np.asarray(valids).reshape(-1).astype(bool)
-                if x_primes_np.ndim == 1:
-                    x_primes_np = x_primes_np[None, :]
-
-                for branch_index, is_valid in enumerate(valids_np):
-                    if sampled_branches >= max_branch_samples:
-                        break
-                    if not bool(is_valid):
-                        continue
-                    sampled_branches += 1
-                    target_state = np.asarray(x_primes_np[branch_index])
-                    emission_index = int(branch_index % emission_count)
-
-                    illegal_positions = illegal_local_state_positions(
-                        target_state, local_states, hilbert=hilbert
+                sources, targets, valid = block
+                # Visit order is source, iterator position, then emission.
+                # A valid zero-weight branch still consumes validation budget.
+                live = np.flatnonzero(valid)[: max_branch_samples - sampled_branches]
+                sampled_branches += len(live)
+                owners, slots = np.divmod(live, valid.shape[-1])
+                if not len(live):
+                    continue
+                rows = targets[owners, slots]
+                name = str(term.name)
+                details = (sources, owners, slots, rows, emission_count)
+                illegal = invalid_sites(hilbert, local_states, rows)
+                _record_failures(
+                    illegal_counts,
+                    illegal_examples,
+                    name,
+                    illegal.any(axis=1),
+                    *details,
+                    illegal=illegal,
+                )
+                _record_failures(
+                    constraint_counts,
+                    constraint_examples,
+                    name,
+                    constraint_failures(hilbert, rows),
+                    *details,
+                )
+                if support_lookup is not None:
+                    outside = np.fromiter(
+                        (state_to_tuple(row) not in support_lookup for row in rows),
+                        dtype=bool,
+                        count=len(rows),
                     )
-                    if illegal_positions:
-                        name = str(term.name)
-                        illegal_counts[name] = illegal_counts.get(name, 0) + 1
-                        _record_example(
-                            illegal_examples,
-                            name,
-                            _example_payload(
-                                source_state,
-                                target_state,
-                                emission_index=emission_index,
-                                illegal_positions=illegal_positions,
-                            ),
-                        )
-
-                    constraint_ok = evaluate_constraint_accepts_state(
-                        hilbert, target_state
+                    _record_failures(
+                        outside_support_counts,
+                        outside_support_examples,
+                        name,
+                        outside,
+                        *details,
                     )
-                    if constraint_ok is False:
-                        name = str(term.name)
-                        constraint_counts[name] = constraint_counts.get(name, 0) + 1
-                        _record_example(
-                            constraint_examples,
-                            name,
-                            _example_payload(
-                                source_state,
-                                target_state,
-                                emission_index=emission_index,
-                            ),
-                        )
-
-                    if (
-                        support_lookup is not None
-                        and state_to_tuple(target_state) not in support_lookup
-                    ):
-                        name = str(term.name)
-                        outside_support_counts[name] = (
-                            outside_support_counts.get(name, 0) + 1
-                        )
-                        _record_example(
-                            outside_support_examples,
-                            name,
-                            _example_payload(
-                                source_state,
-                                target_state,
-                                emission_index=emission_index,
-                            ),
-                        )
 
                 if sampled_branches >= max_branch_samples:
                     break
