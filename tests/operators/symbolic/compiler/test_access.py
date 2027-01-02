@@ -161,6 +161,42 @@ def test_periodic_scalar_kernel_uses_views_instead_of_gathers():
     assert "callback" not in ir
 
 
+@pytest.mark.multidevice
+def test_site_partition_declines_structured_reordering_but_sharded_rows_stay_local():
+    from jax.sharding import NamedSharding
+    from jax.sharding import PartitionSpec as P
+    from neuralqx.operator.symbolic.compiler.lowering.access import local_axis
+    from tests.sharding.layouts import check_slices
+    from tests.sharding.layouts import place
+    from tests.sharding.layouts import work_mesh
+    from tests.sharding.vqs.test_connection_tiles import _COLLECTIVE
+
+    n = jax.device_count()
+    if n < 2:
+        pytest.skip("requires a partitioned vector")
+    explicit = jax.make_mesh(
+        (n,), ("sites",), axis_types=(jax.sharding.AxisType.Explicit,)
+    )
+    split = jax.device_put(
+        np.arange(4 * n, dtype=np.int32), NamedSharding(explicit, P("sites"))
+    )
+    assert not local_axis(split)
+    assert not bool(jax.jit(lambda v: jnp.asarray(local_axis(v)))(split))
+    host = np.arange(n * 16, dtype=np.int32).reshape(n * 4, 4)
+    mesh = work_mesh(reverse=True)
+    rows = place(host, mesh, mesh.axis_names[0])
+    ids = ((0, 1), (1, 2), (2, 3), (3, 0))
+
+    def evaluate(x):
+        return _map_inputs(x, ids, jnp.asarray(ids), lambda pair: pair[0] - pair[1])
+
+    executable = jax.jit(jax.vmap(evaluate)).lower(rows).compile()
+    assert not _COLLECTIVE.findall(executable.as_text())
+    with jax.transfer_guard_device_to_host("disallow_explicit"):
+        actual = jax.block_until_ready(executable(rows))
+    check_slices(actual, host - np.roll(host, -1, axis=-1), partitions=n)
+
+
 def test_avoid_nonlocal_rotation_temporaries_without_disabling_slices():
     short = access_pattern(np.roll(np.arange(8), -1), 8)
     assert short.use_view()
@@ -168,3 +204,27 @@ def test_avoid_nonlocal_rotation_temporaries_without_disabling_slices():
     assert not access_pattern(np.roll(np.arange(256), 1), 256).use_view()
     assert not access_pattern(np.tile(np.roll(np.arange(8), 1), 32), 8).use_view()
     assert access_pattern(np.arange(0, 512, 2), 512).use_view(guarded=True)
+
+
+def test_over_budget_columns_preserve_contiguous_slices_and_general_indexing(
+    monkeypatch,
+):
+    from neuralqx.operator.symbolic.compiler.lowering import kernel_lowerer
+
+    monkeypatch.setattr(kernel_lowerer, "_MAX_CELLS", 3)
+    x = jnp.arange(6, dtype=jnp.int32)
+    contiguous = np.arange(1, 5, dtype=np.int32).reshape(2, 2)
+    irregular = np.asarray([[0, 2], [5, 1]], np.int32)
+    for indices in (contiguous, irregular):
+
+        def read(values, ids=indices):
+            return _static_take(values, ids)
+
+        lowered = jax.jit(read).lower(x)
+        actual = lowered.compile()(x)
+        np.testing.assert_array_equal(actual, np.arange(6)[indices])
+        if indices is contiguous:
+            assert "stablehlo.gather" not in lowered.as_text()
+    ids = ((0, 1), (1, 3), (4, 5))
+    result = _map_inputs(x, ids, jnp.asarray(ids), lambda pair: pair[0] - pair[1])
+    np.testing.assert_array_equal(result, [-1, -2, -1])
