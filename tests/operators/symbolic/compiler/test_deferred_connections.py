@@ -14,6 +14,7 @@
 
 """Public symbolic rows selected before constructing connected states."""
 
+from dataclasses import replace
 from itertools import product
 
 import jax.numpy as jnp
@@ -21,11 +22,103 @@ import numpy as np
 import pytest
 
 import jax
+from neuralqx.operator import symbolic as s
 from neuralqx.operator.symbolic.compiler.lowering import kernel_lowerer as lowering
 from neuralqx.operator.symbolic.compiler.lowering.coalescing import compact_connections
 from neuralqx.operator.symbolic.compiler.lowering.coordinate_maps import CoordinateMap
 
+from ..reference import homogeneous_space
+from .test_kernel_planning import planned_kernel
+from .test_local_transforms import _plan
+
 pytestmark = pytest.mark.jaxjit
+
+_EDGES = ((2, 0), (3, 1), (0, 3), (1, 2))
+
+
+def _exchange():
+    # The second term cancels the first only for the orientation (2, 7).
+    # Read the emitted coordinates so that selecting on the source weight
+    # or before reduction gives the wrong answer.
+    hi = homogeneous_space((2, 7), N=4)
+    return (
+        s.SymbolicOperatorBuilder(hi, "directed", dtype="complex64")
+        .globally()
+        .emit(matrix_element=s.source_index(0) - 2.0)
+        .for_each(("i", "j"), over=_EDGES)
+        .where(s.site("i") != s.site("j"))
+        .emit(
+            s.swap("i", "j"),
+            matrix_element=s.emitted("i").value + 1j * s.emitted("j").value,
+        )
+        .emit(s.swap("i", "j"), matrix_element=-7 - 2j)
+    )
+
+
+def _expected(states):
+    rows = np.zeros((len(states), 5, 4), dtype=states.dtype)
+    weights = np.zeros((len(states), 5), np.complex64)
+    for k, x in enumerate(states):
+        slot = 0
+        if x[0] == 7:
+            rows[k, slot], weights[k, slot] = x, 5
+            slot += 1
+        for i, j in _EDGES:
+            if x[i] == 7 and x[j] == 2:
+                target = x.copy()
+                target[i], target[j] = x[j], x[i]
+                rows[k, slot], weights[k, slot] = target, -5 + 5j
+                slot += 1
+    return rows, weights
+
+
+def _observe_selection(monkeypatch):
+    # Observe Python tracing only. No instrumentation runs inside XLA.
+    seen = []
+    original = lowering._selected_connections
+
+    def record(mapping, flat, mels):
+        seen.append((mapping.kind, flat.shape, mels.shape))
+        return original(mapping, flat, mels)
+
+    monkeypatch.setattr(lowering, "_selected_connections", record)
+    return seen
+
+
+@pytest.mark.parametrize("dtype", [np.int8, np.uint8, np.int32])
+def test_select_after_reduction_and_resolved_emitted_reads(monkeypatch, dtype):
+    seen = _observe_selection(monkeypatch)
+    plan = _plan(_exchange())
+    assert len(plan.actions) == 9
+    public, estimator = lowering.make_kernel_pair(plan, 4, np.complex64, 5)
+    states = np.array(list(product((2, 7), repeat=4)), dtype=dtype)
+    x = jnp.asarray(states.reshape((2, 8, 4)))
+    expected = _expected(states)
+    with jax.transfer_guard_device_to_host("disallow_explicit"):
+        result = jax.block_until_ready(public(x))
+    assert seen == [("xor", (16, 4), (16, 5))]
+    for actual, ref in zip(result, expected, strict=True):
+        assert actual.dtype == ref.dtype
+        assert actual.shape == (2, 8, *ref.shape[1:])
+        np.testing.assert_array_equal(actual.reshape(ref.shape), ref)
+    # A previous public trace must not change the fixed-slot estimator.
+    _, fixed = estimator(x)
+    assert len(seen) == 1
+    assert np.any(np.asarray(fixed).reshape(-1, 5) != expected[1])
+    for actual, ref in zip(jax.jit(jax.vmap(public))(x), expected, strict=True):
+        np.testing.assert_array_equal(actual.reshape(ref.shape), ref)
+
+
+@pytest.mark.parametrize("shape", [(4,), (0, 4), (2, 0, 4), (3, 4)])
+def test_scalar_and_empty_batches_preserve_padding(shape):
+    _, kernel = planned_kernel(_exchange().build())
+    states = np.full(shape, 2, np.int32)
+    if states.size:
+        states[..., 2] = 7
+    expected = _expected(states.reshape(-1, 4))
+    for actual, ref in zip(kernel(jnp.asarray(states)), expected, strict=True):
+        assert actual.shape == (*shape[:-1], *ref.shape[1:])
+        np.testing.assert_array_equal(actual.reshape(ref.shape), ref)
 
 
 def _gather_shapes(graph):
@@ -36,6 +129,16 @@ def _gather_shapes(graph):
             nested = getattr(value, "jaxpr", value)
             if hasattr(nested, "eqns"):
                 yield from _gather_shapes(nested)
+
+
+def test_lowering_does_not_index_a_batch_of_candidate_configurations():
+    # Distinct extents identify the source batch, target classes and sites.
+    # Inspect the operands, since both schedules return the same wide rows.
+    _, kernel = planned_kernel(_exchange().build())
+    ir = jax.make_jaxpr(kernel)(jax.ShapeDtypeStruct((7, 4), jnp.int32))
+    operands = set(_gather_shapes(ir.jaxpr))
+    assert (5, 4) in operands
+    assert (7, 5, 4) not in operands
 
 
 @pytest.mark.parametrize("kind", ["xor", "add", "replace", "unary"])
@@ -112,3 +215,21 @@ def test_replacement_markers_never_hide_real_writes(dtype, low, high, lookups):
     assert result.dtype == expected.dtype
     ir = jax.make_jaxpr(selected)(states, indices)
     assert list(_gather_shapes(ir.jaxpr)).count((2, 3)) == lookups
+
+
+def test_unresolved_reads_in_nested_regions_require_materialised_targets(monkeypatch):
+    seen = _observe_selection(monkeypatch)
+    plan = _plan(_exchange())
+    assert lowering._source_only(plan)
+    first, *rest = plan.scalar_batches
+    predicate, guard, _ = first.expressions
+    amplitude = ("select", predicate, ("target_read", 0, 1), ("read", 0))
+    batch = replace(first, expressions=(predicate, guard, amplitude))
+    altered = replace(plan, scalar_batches=(batch, *rest))
+    assert not lowering._source_only(altered)
+    public, _ = lowering.make_kernel_pair(altered, 4, np.complex64, 5)
+    x = jnp.asarray([2, 7, 2, 2], jnp.int32)
+    rows, weights = public(x)
+    assert not seen
+    np.testing.assert_array_equal(rows[0], x)
+    assert weights[0] == 7

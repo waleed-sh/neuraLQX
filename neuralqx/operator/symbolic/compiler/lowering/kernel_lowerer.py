@@ -476,6 +476,29 @@ def _fixed_slots_eligible(plan: KernelPlan, dtype: Any, capacity: int) -> bool:
     )
 
 
+def _source_only(plan: KernelPlan) -> bool:
+    """Require every guard and amplitude to be independent of built targets.
+
+    The planner substitutes resolved emitted reads with their final coordinate
+    expressions. A remaining target_read, even in a conditional branch, needs
+    the original target array. Visit each shared scalar node only once.
+    """
+    if any(action.target.opaque is not None for action in plan.actions):
+        return False
+    stack = [root for batch in plan.scalar_batches for root in batch.expressions]
+    seen = set()
+    while stack:
+        node = stack.pop()
+        if id(node) in seen:
+            continue
+        seen.add(id(node))
+        if node[0] == "target_read":
+            return False
+        if node[0] not in {"const", "array"}:
+            stack.extend(child for child in node[1:] if isinstance(child, tuple))
+    return True
+
+
 def _selected_connections(
     mapping: CoordinateMap, flat: Any, mels: Any
 ) -> tuple[Any, Any]:
@@ -501,11 +524,11 @@ def make_kernel_pair(
 ) -> tuple[Callable, Callable | None]:
     """Build public connectivity and an optional private rectangular kernel.
 
-    Both functions share all coordinate schedules, guard evaluation and
-    amplitude reductions. Only a consumer that masks zero-weight slots may
-    use the second function. Eligibility is checked on the plan and again
-    for the actual input precision at tracing time. The public function
-    always retains the original assembly policy.
+    Both functions share guard evaluation and amplitude reductions. Public
+    rows may select target classes before constructing configurations when
+    the scalar expressions are source-only and no collision search is needed.
+    Only a consumer that masks zero-weight slots may use the second function.
+    Eligibility is checked on the plan and again at the actual trace precision.
 
     Arguments match make_kernel_function. The second result is absent if
     no compaction can safely be omitted.
@@ -536,8 +559,12 @@ def make_kernel_pair(
     restore = np.argsort(order).astype(np.int32)
     connectivity = plan.connectivity
     finish = make_grouped_coalescer(connectivity) if connectivity is not None else None
+    fixed_eligible = evaluation_groups is None and _fixed_slots_eligible(
+        plan, dtype, capacity
+    )
     specialized_finish: dict[
-        tuple[str, bool, bool], Callable[[Any, Any], tuple[Any, Any]]
+        tuple[str, bool, bool],
+        tuple[Callable[[Any, Any], tuple[Any, Any]], CoordinateMap | None],
     ] = {}
     precision_fallbacks: dict[tuple[str, bool], Callable[[Any], tuple[Any, Any]]] = {}
     precision_decisions: dict[tuple[str, bool], bool] = {}
@@ -634,26 +661,58 @@ def make_kernel_pair(
 
     # Store NumPy descriptors only. The same schedule can be traced with
     # different batch lengths, mesh layouts and public packing policies.
-    maps = {}
+    maps: dict[np.dtype, CoordinateMap | None] = {}
+    single_family = strategy == "dense_select" and len(coordinate_groups) == 1
+
+    def map_for(source_dtype: Any) -> CoordinateMap | None:
+        key = np.dtype(source_dtype)
+        if key not in maps:
+            candidate = coordinate_map(plan, size, key)
+            # A single dense unary expression already runs once per source.
+            # Replacing a unit wrap with a chain of selects can cost more
+            # than packing its result, even if it saves a temporary.
+            if single_family and candidate is not None and candidate.kind == "unary":
+                candidate = None
+            maps[key] = candidate
+        return maps[key]
+
+    def assembly_for(
+        source_dtype: Any, weak: bool
+    ) -> tuple[Callable[[Any, Any], tuple[Any, Any]], CoordinateMap | None]:
+        """Keep simple packing shortcuts ahead of general index selection."""
+        assert connectivity is not None and finish is not None
+        if (
+            weak
+            or not connectivity.compact
+            or not _proofs_apply(source_dtype, connectivity)
+        ):
+            return finish, None
+        activity = group_activity(
+            plan, source_dtype, jax.dtypes.canonicalize_dtype(dtype)
+        )
+        if not activity:
+            return finish, None
+        if activity.count(Activity.MAYBE) <= 1:
+            return (
+                partial(
+                    _pack_connections, size=connectivity.output_size, activity=activity
+                ),
+                None,
+            )
+        if fixed_eligible:
+            mapping = map_for(source_dtype)
+            if mapping is not None and _source_only(plan):
+                return finish, mapping
+        return finish, None
 
     def materialize(flat: Any, scalar_source: bool) -> Any:
         if not getattr(flat, "weak_type", False) and evaluation_groups is None:
-            key = np.dtype(flat.dtype)
-            if key not in maps:
-                candidate = coordinate_map(plan, size, key)
-                # The existing single dense family already selects a scalar
-                # constant or applies a shared unary transform directly.
-                # A second dense literal or a chain of selects need not win.
-                if (
-                    candidate is not None
-                    and candidate.kind in {"replace", "unary"}
-                    and strategy == "dense_select"
-                    and len(coordinate_groups) == 1
-                ):
-                    candidate = None
-                maps[key] = candidate
-            if maps[key] is not None:
-                return maps[key].apply(flat)
+            candidate = map_for(flat.dtype)
+            # The full grid can already select a single literal directly.
+            if candidate is not None and not (
+                single_family and candidate.kind == "replace"
+            ):
+                return candidate.apply(flat)
         xp = jnp.broadcast_to(flat[:, None, :], (flat.shape[0], count, size))
         values: list[Any] = []
         positions: list[int] = []
@@ -787,40 +846,26 @@ def make_kernel_pair(
             and connectivity is not None
             and _proofs_apply(x.dtype, connectivity)
         )
+        deferred = None
         if assemble:
-            assert connectivity is not None and finish is not None
             key = (np.dtype(x.dtype).str, bool(jax.config.jax_enable_x64), weak)
             if key not in specialized_finish:
-                if (
-                    not weak
-                    and connectivity.compact
-                    and _proofs_apply(x.dtype, connectivity)
-                ):
-                    activity = group_activity(
-                        plan, x.dtype, jax.dtypes.canonicalize_dtype(dtype)
-                    )
-                    # Only collision-free, compatible groups have a nonempty
-                    # proof. Keep the existing coalescer for all other cases.
-                    specialized_finish[key] = (
-                        partial(
-                            _pack_connections,
-                            size=connectivity.output_size,
-                            activity=activity,
-                        )
-                        if activity and activity.count(Activity.MAYBE) <= 1
-                        else finish
-                    )
-                else:
-                    specialized_finish[key] = finish
-        xp = materialize(flat, x.ndim == 1)
+                specialized_finish[key] = assembly_for(x.dtype, weak)
+            pack, mapping = specialized_finish[key]
+            # A dtype can be retraced on a different mesh. Never cache this
+            # layout decision or reorder an explicitly partitioned site axis.
+            if mapping is not None and local_axis(x, x.ndim - 1):
+                deferred = mapping
+        xp = None if deferred is not None else materialize(flat, x.ndim == 1)
         # Preserve unmapped global conditional semantics for a scalar source.
-        mels = (
-            amplitudes(x, xp[0])[None]
-            if x.ndim == 1
-            else jax.vmap(amplitudes)(flat, xp)
-        )
-        if assemble:
-            xp, mels = jax.vmap(specialized_finish[key])(xp, mels)
+        if x.ndim == 1:
+            mels = amplitudes(x, None if xp is None else xp[0])[None]
+        else:
+            mels = jax.vmap(amplitudes)(flat, xp)
+        if deferred is not None:
+            xp, mels = _selected_connections(deferred, flat, mels)
+        elif assemble:
+            xp, mels = jax.vmap(pack)(xp, mels)
         elif count < capacity:
             xp = jnp.pad(xp, ((0, 0), (0, capacity - count), (0, 0)))
             mels = jnp.pad(mels, ((0, 0), (0, capacity - count)))
@@ -836,9 +881,5 @@ def make_kernel_pair(
     def estimator(x):
         return execute(x, fixed_slots=True)
 
-    private = (
-        jax.jit(estimator)
-        if evaluation_groups is None and _fixed_slots_eligible(plan, dtype, capacity)
-        else None
-    )
+    private = jax.jit(estimator) if fixed_eligible else None
     return jax.jit(public), private
