@@ -27,7 +27,11 @@ from neuralqx.operator.symbolic.compiler.lowering import kernel_lowerer as lower
 from neuralqx.operator.symbolic.compiler.lowering.coalescing import compact_connections
 from neuralqx.operator.symbolic.compiler.lowering.coordinate_maps import CoordinateMap
 
+from ..reference import fock_space
 from ..reference import homogeneous_space
+from ..reference import spin_space
+from ..test_physics import hamiltonian
+from .test_kernel_planning import compare_reference
 from .test_kernel_planning import planned_kernel
 from .test_local_transforms import _plan
 
@@ -217,6 +221,52 @@ def test_replacement_markers_never_hide_real_writes(dtype, low, high, lookups):
     assert list(_gather_shapes(ir.jaxpr)).count((2, 3)) == lookups
 
 
+@pytest.mark.parametrize("kind", ["zero", "cycle", "unit_wrap"])
+def test_literal_zero_and_guarded_permutations_preserve_the_local_domain(
+    kind, monkeypatch
+):
+    seen = _observe_selection(monkeypatch)
+    hi = fock_space(2, N=3)
+    i = s.site("i").value
+    update = {
+        "zero": s.write("i", 0),
+        "cycle": s.Update.cond(
+            i < 2, if_true=s.shift("i", 1), if_false=s.write("i", 0)
+        ),
+        "unit_wrap": s.shift_mod("i", 1),
+    }[kind]
+    op = (
+        s.SymbolicOperatorBuilder(hi, "three labels", dtype="complex64")
+        .for_each_site("i")
+        .where(i > 0 if kind == "zero" else i != 1)
+        .emit(update, matrix_element=1.0)
+        .build()
+    )
+    x = jnp.asarray(list(product(range(3), repeat=3)), jnp.int32)
+    compare_reference(op, x)
+    if kind == "unit_wrap":
+        # A single dense wrap already has a cheaper direct expression.
+        assert not seen
+    else:
+        assert {k for k, _, _ in seen} == {"replace" if kind == "zero" else "unary"}
+
+
+def test_hopping_selects_opposite_displacements_in_stable_order(monkeypatch):
+    seen = _observe_selection(monkeypatch)
+    hi = fock_space(3, N=3)
+    i, j = s.site("i").value, s.site("j").value
+    op = (
+        s.SymbolicOperatorBuilder(hi, "directed hopping", dtype="complex64")
+        .for_each(("i", "j"), over=((2, 0), (1, 2), (0, 1)))
+        .where((i > 0) & (j < 3))
+        .emit(s.hop("i", "j"), matrix_element=-(i * (j + 1.0)).sqrt())
+        .build()
+    )
+    x = jnp.asarray(list(product(range(4), repeat=3)), jnp.int32)
+    compare_reference(op, x)
+    assert seen and all(kind == "add" for kind, _, _ in seen)
+
+
 def test_unresolved_reads_in_nested_regions_require_materialised_targets(monkeypatch):
     seen = _observe_selection(monkeypatch)
     plan = _plan(_exchange())
@@ -233,3 +283,53 @@ def test_unresolved_reads_in_nested_regions_require_materialised_targets(monkeyp
     assert not seen
     np.testing.assert_array_equal(rows[0], x)
     assert weights[0] == 7
+
+
+def test_collision_cancellation_and_dynamic_target_reads_use_original_path(monkeypatch):
+    seen = _observe_selection(monkeypatch)
+    hi = fock_space(1, N=3)
+    states = jnp.asarray(list(product((0, 1), repeat=3)), jnp.int32)
+    colliding = (
+        s.SymbolicOperatorBuilder(hi, "may coincide")
+        .for_each_site("i")
+        .emit(s.write("i", 0), matrix_element=1.0)
+        .globally()
+        .emit(matrix_element=-2.0)
+    )
+    assert _plan(colliding).connectivity.collision_components
+    compare_reference(colliding.build(), states)
+    dynamic = (
+        s.SymbolicOperatorBuilder(hi, "computed destination")
+        .globally()
+        .emit(s.write(s.source_index(0), 1), matrix_element=s.target_index(0))
+        .emit(s.shift_mod(2, 1), matrix_element=s.source_index(1))
+    )
+    assert not lowering._source_only(_plan(dynamic))
+    compare_reference(dynamic.build(), states)
+    assert not seen
+
+
+def test_keep_raw_rows_one_optional_slot_and_unproved_schedules(monkeypatch):
+    seen = _observe_selection(monkeypatch)
+    x = jnp.asarray(list(product((2, 7), repeat=4)), jnp.int32)
+    compare_reference(_exchange().build(), x, dedup=False)
+    spins = jnp.where(x == 7, 1, -1).astype(jnp.int32)
+    compare_reference(hamiltonian(spin_space(0.5, 4), "ising"), spins)
+    plan = _plan(_exchange())
+    expected = _expected(np.asarray(x))
+    for fallback in (
+        replace(plan, dense_table_limit=1),
+        replace(plan, connectivity=replace(plan.connectivity, proof_max=2**32)),
+        replace(plan, local_states=()),
+    ):
+        public, _ = lowering.make_kernel_pair(fallback, 4, np.complex64, 5)
+        for actual, ref in zip(public(x), expected, strict=True):
+            np.testing.assert_array_equal(actual, ref)
+    public, _ = lowering.make_kernel_pair(plan, 4, np.complex64, 5)
+    public(x.astype(jnp.float32))
+    weak = jnp.broadcast_to(jnp.asarray(2), (4, 4))
+    assert weak.weak_type
+    public(weak)
+    assert not seen
+    public(x)
+    assert len(seen) == 1
