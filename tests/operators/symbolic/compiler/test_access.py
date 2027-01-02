@@ -23,6 +23,7 @@ import pytest
 import jax
 from neuralqx.operator.symbolic.compiler.lowering.access import _MAX_CELLS
 from neuralqx.operator.symbolic.compiler.lowering.access import access_pattern
+from neuralqx.operator.symbolic.compiler.lowering.kernel_lowerer import _static_take
 
 
 @pytest.mark.parametrize(
@@ -87,6 +88,18 @@ def test_reject_truncated_runs_out_of_bounds_and_inexact_repetition():
     assert access_pattern(np.zeros(_MAX_CELLS + 1, np.int32), 4) is None
     assert access_pattern(np.array([1.5, 2.5]), 4) is None
     assert access_pattern(np.array([[0, 1], [2, 3]]), 4) is None
+
+
+@pytest.mark.parametrize(
+    "ids",
+    [[[3, 2], [1, 0]], [[0, 2], [0, 2]], [[3, 0], [1, 2]], [[1, 3], [2, 0]], [[]]],
+)
+def test_restore_preserves_group_shape_and_type(ids):
+    ids = np.asarray(ids, np.int32)
+    weights = jnp.arange(4, dtype=jnp.float32) * (1 + 2j)
+    actual = jax.jit(lambda w: _static_take(w, ids))(weights)
+    np.testing.assert_array_equal(actual, np.asarray(weights)[ids])
+    assert actual.dtype == weights.dtype
 
 
 def test_avoid_nonlocal_rotation_temporaries_without_disabling_slices():

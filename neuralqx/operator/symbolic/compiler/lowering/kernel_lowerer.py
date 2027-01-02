@@ -45,6 +45,10 @@ from neuralqx.operator.symbolic.compiler.lowering.coalescing import (
 from neuralqx.utils.errors import NeuralqxKeyError
 from neuralqx.utils.errors import NeuralqxValueError
 
+from .access import _MAX_CELLS
+from .access import access_pattern
+from .access import local_axis
+
 
 @partial(jax.custom_jvp, nondiff_argnums=(1, 2, 3))
 def _unit_shift(source: Any, endpoint: int, reset: int, delta: int) -> Any:
@@ -243,12 +247,21 @@ def _source_inputs(
 
 
 def _static_take(values: Any, indices: np.ndarray) -> Any:
-    """Turns contiguous static index maps into views instead of dynamic gathers."""
+    """Select static amplitude groups, preserving their order and shape."""
     flat = indices.reshape(-1)
-    if len(flat) and np.array_equal(
-        flat, np.arange(int(flat[0]), int(flat[0]) + len(flat))
-    ):
-        return values[int(flat[0]) : int(flat[0]) + len(flat)].reshape(indices.shape)
+    if len(flat) > _MAX_CELLS or not local_axis(values):
+        # Preserve simple contiguous slices across partitioned dimensions
+        # and above the recognition budget. Avoid any new reordering here.
+        if len(flat) and np.array_equal(
+            flat, np.arange(int(flat[0]), int(flat[0]) + len(flat))
+        ):
+            return values[int(flat[0]) : int(flat[0]) + len(flat)].reshape(
+                indices.shape
+            )
+    else:
+        access = access_pattern(flat, values.shape[0])
+        if access is not None and access.use_view():
+            return access.read(values).reshape(indices.shape)
     return values[indices]
 
 
