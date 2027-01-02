@@ -20,6 +20,7 @@ from itertools import product
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from jax.extend.mlir.ir import WalkResult
 
 import jax
 from neuralqx.operator import symbolic as s
@@ -36,6 +37,38 @@ from .test_kernel_planning import planned_kernel
 from .test_local_transforms import _plan
 
 _ON, _OFF, _MAY = Activity.NONZERO, Activity.ZERO, Activity.MAYBE
+
+
+def _host_calls(lowered):
+    """Inspect StableHLO operations without matching source paths or function names."""
+    calls = []
+
+    def visit(op):
+        attrs = op.attributes
+        if op.name == "stablehlo.custom_call":
+            target = attrs["call_target_name"].value
+            if "callback" in target.lower():
+                calls.append(target)
+        elif "is_host_transfer" in attrs and attrs["is_host_transfer"].value:
+            # TPU callbacks use host sends and receives.
+            calls.append(op.name)
+        return WalkResult.ADVANCE
+
+    lowered.compiler_ir(dialect="stablehlo").operation.walk(visit)
+    return calls
+
+
+def test_host_call_check_ignores_callback_names_and_detects_real_callbacks():
+    def callback_free(x):
+        return x + 1
+
+    def with_callback(x):
+        jax.debug.callback(lambda _: None, x)
+        return x + 1
+
+    x = jax.ShapeDtypeStruct((), jnp.int32)
+    assert not _host_calls(jax.jit(callback_free).lower(x))
+    assert _host_calls(jax.jit(with_callback).lower(x))
 
 
 @pytest.mark.parametrize("size", [0, 2, 4, 6])
@@ -119,12 +152,12 @@ def test_one_undecided_diagonal_preserves_packing_without_prefix_or_scatter():
     with jax.transfer_guard_device_to_host("disallow_explicit"):
         lowered = kernel.lower(states)
         jax.block_until_ready(lowered.compile()(states))
+    assert not _host_calls(lowered)
     ir = lowered.as_text().lower()
     for operation in (
         "stablehlo.scatter",
         "cumsum",
         "stablehlo.reduce_window",
-        "callback",
     ):
         assert operation not in ir
 
@@ -212,9 +245,10 @@ def test_different_holes_on_each_sample_shard_need_no_collective_or_callback():
         for site in range(3):
             expected_targets[row, start + site, site] *= -1
             expected_weights[row, start + site] = -0.7
-    executable = jax.jit(op.get_conn_padded).lower(inputs).compile()
+    lowered = jax.jit(op.get_conn_padded).lower(inputs)
+    assert not _host_calls(lowered)
+    executable = lowered.compile()
     assert not _COLLECTIVE.findall(executable.as_text())
-    assert "callback" not in executable.as_text().lower()
     with jax.transfer_guard_device_to_host("disallow_explicit"):
         targets, weights = jax.block_until_ready(executable(inputs))
     check_slices(targets, expected_targets, partitions=n)
