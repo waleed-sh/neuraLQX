@@ -101,7 +101,9 @@ def test_diagonal_cancellation_and_precision_fallback(optimized):
 def test_deduplicated_rows_and_nontrivial_updates_keep_their_own_schedule():
     hi = spin_space(0.5, 3)
     op = hamiltonian(hi, "ising").compile()
-    assert op._estimator_kernel is None
+    # Fixed slots preserve the deduplicated width, unlike raw diagonal aggregation.
+    assert op._estimator_view is not None
+    assert op._estimator_view.max_conn_size == op.max_conn_size == 4
     flips = (
         s.SymbolicOperatorBuilder(hi, "updates")
         .for_each_site("i")
@@ -147,7 +149,8 @@ def test_simplify_before_products_and_keep_the_public_row_contract(stream):
 
 
 @pytest.mark.parametrize("stream", [False, True])
-def test_exact_energy_fluctuation_statistics_and_gradients(stream):
+@pytest.mark.parametrize("deduplicate", [False, True])
+def test_exact_energy_fluctuation_statistics_and_gradients(stream, deduplicate):
     hi = spin_space(0.5, 4)
     z = s.site("i").value
     h = (
@@ -156,8 +159,9 @@ def test_exact_energy_fluctuation_statistics_and_gradients(stream):
         .emit(matrix_element=z * s.site("j").value + 0.5 * z)
         .for_each_site("i")
         .emit(s.write("i", -z), matrix_element=-0.75)
-        .compile(deduplicate_connected_components=False)
+        .compile(deduplicate_connected_components=deduplicate)
     )
+    assert h._estimator_view is not None
     state = vstate(hi, uniform=True)
     # Enumerating each basis vector once is exact at zero log weights.
     # The longitudinal field makes both derivatives nonzero there.

@@ -39,6 +39,7 @@ from neuralqx.operator.symbolic.compiler.core.kernel import KernelPlan
 from neuralqx.operator.symbolic.compiler.core.kernel import ScalarBatch
 from neuralqx.operator.symbolic.compiler.core.kernel import scalar_template
 from neuralqx.operator.symbolic.compiler.lowering.coalescing import (
+    _proofs_apply,
     make_grouped_coalescer,
 )
 from neuralqx.utils.errors import NeuralqxKeyError
@@ -476,6 +477,54 @@ def make_kernel_function(
     Returns:
         JIT-compatible function supporting arbitrary batch leading dimensions.
     """
+    return make_kernel_pair(
+        plan,
+        size,
+        dtype,
+        capacity,
+        reference_factory,
+        evaluation_groups=evaluation_groups,
+    )[0]
+
+
+def _fixed_slots_eligible(plan: KernelPlan, dtype: Any, capacity: int) -> bool:
+    """Require one full-width slot per statically disjoint target class."""
+    conn = plan.connectivity
+    return (
+        conn is not None
+        and plan.fallback_reason is None
+        and conn.compact
+        and not conn.collision_components
+        and 1
+        < capacity
+        == conn.output_size
+        == len(conn.groups)
+        == len(plan.representatives)
+        and np.dtype(dtype).kind in "fc"
+        and all(plan.actions[i].target.opaque is None for i in plan.representatives)
+    )
+
+
+def make_kernel_pair(
+    plan: KernelPlan,
+    size: int,
+    dtype: Any,
+    capacity: int,
+    reference_factory: Callable[[], Callable[[Any], tuple[Any, Any]]] | None = None,
+    *,
+    evaluation_groups: tuple[tuple[int, ...], ...] | None = None,
+) -> tuple[Callable, Callable | None]:
+    """Build public connectivity and an optional private rectangular kernel.
+
+    Both functions share all coordinate schedules, guard evaluation and
+    amplitude reductions. Only a consumer that masks zero-weight slots may
+    use the second function. Eligibility is checked on the plan and again
+    for the actual input precision at tracing time. The public function
+    always retains the original assembly policy.
+
+    Arguments match make_kernel_function. The second result is absent if
+    no compaction can safely be omitted.
+    """
     # Import lazily: the generic interpreter is a fallback, not a dependency of
     # the planning IR or its module initialization.
     from neuralqx.operator.symbolic.compiler.lowering.jax_lowerer import (
@@ -701,8 +750,7 @@ def make_kernel_function(
             )
         return _static_take(jnp.concatenate(parts), group_restore)
 
-    @jax.jit
-    def execute(x: Any) -> tuple[Any, Any]:
+    def execute(x: Any, *, fixed_slots: bool) -> tuple[Any, Any]:
         if x.ndim < 1 or x.shape[-1] != size:
             raise NeuralqxValueError(
                 f"Expected configurations with final axis of length {size}."
@@ -726,9 +774,17 @@ def make_kernel_function(
                 jnp.zeros((*leading, capacity, size), x.dtype),
                 jnp.zeros((*leading, capacity), dtype),
             )
-        if finish is not None:
-            assert connectivity is not None
-            weak = bool(getattr(x, "weak_type", False))
+        # Do not let estimator calls populate the public packing cache.
+        # Precision-sensitive constants already took the reference path.
+        weak = bool(getattr(x, "weak_type", False))
+        assemble = finish is not None and not (
+            fixed_slots
+            and not weak
+            and connectivity is not None
+            and _proofs_apply(x.dtype, connectivity)
+        )
+        if assemble:
+            assert connectivity is not None and finish is not None
             key = (np.dtype(x.dtype).str, bool(jax.config.jax_enable_x64), weak)
             if key not in specialized_finish:
                 if (
@@ -748,7 +804,7 @@ def make_kernel_function(
             if x.ndim == 1
             else jax.vmap(amplitudes)(flat, xp)
         )
-        if finish is not None:
+        if assemble:
             xp, mels = jax.vmap(specialized_finish[key])(xp, mels)
         elif count < capacity:
             xp = jnp.pad(xp, ((0, 0), (0, capacity - count), (0, 0)))
@@ -759,4 +815,15 @@ def make_kernel_function(
             (*leading, capacity)
         )
 
-    return execute
+    def public(x):
+        return execute(x, fixed_slots=False)
+
+    def estimator(x):
+        return execute(x, fixed_slots=True)
+
+    private = (
+        jax.jit(estimator)
+        if evaluation_groups is None and _fixed_slots_eligible(plan, dtype, capacity)
+        else None
+    )
+    return jax.jit(public), private
