@@ -156,6 +156,42 @@ def test_guarded_map_does_not_scatter_or_transfer_samples_in_the_estimator():
     assert rows[0].shape == (16, 3, 4)
 
 
+@pytest.mark.multidevice
+def test_mask_is_local_to_each_sample_owner_with_distinct_inactive_rows():
+    from tests.sharding.layouts import check_slices
+    from tests.sharding.layouts import place
+    from tests.sharding.layouts import work_mesh
+    from tests.sharding.vqs.test_connection_tiles import _COLLECTIVE
+
+    n = jax.device_count()
+    if n < 2:
+        pytest.skip("requires independent sample owners")
+    mesh = work_mesh(reverse=True)
+    hi = homogeneous_space((-17, 91), N=4)
+    edges = ((0, 1), (1, 2), (2, 3), (3, 0))
+    op = (
+        s.SymbolicOperatorBuilder(hi, "periodic exchange")
+        .for_each(("i", "j"), over=edges)
+        .where(s.site("i") != s.site("j"))
+        .emit(s.swap("i", "j"), matrix_element=0.25)
+        .compile()
+    )
+    view = estimator_operator(op)
+    assert view is not op
+    host = np.repeat(np.array(list(product((-17, 91), repeat=4)), np.int32), n, axis=0)
+    inputs = place(host, mesh, mesh.axis_names[0])
+    expected = np.tile(host[:, None, :], (1, 4, 1))
+    for k, (i, j) in enumerate(edges):
+        expected[:, k, [i, j]] = host[:, [j, i]]
+    executable = jax.jit(view.get_conn_padded).lower(inputs).compile()
+    assert not _COLLECTIVE.findall(executable.as_text())
+    assert "callback" not in executable.as_text().lower()
+    with jax.transfer_guard_device_to_host("disallow_explicit"):
+        targets, weights = jax.block_until_ready(executable(inputs))
+    check_slices(targets, expected, partitions=n)
+    check_slices(weights, 0.25 * (host != np.roll(host, -1, axis=-1)), partitions=n)
+
+
 def test_distinct_replacement_literals_keep_zero_writes_in_the_right_group():
     hi = fock_space(2, N=2)
     builder = (
