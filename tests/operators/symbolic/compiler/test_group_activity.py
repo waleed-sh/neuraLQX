@@ -86,3 +86,41 @@ def test_collision_or_unsafe_constant_forces_the_conservative_path():
     for v in (1e-40, 1e50):
         op = s.SymbolicOperatorBuilder(hi, "unsafe").globally().emit(matrix_element=v)
         assert group_activity(_plan(op), np.int32, np.float32) == (_MAY,)
+
+
+def test_small_normal_scales_are_proved_without_assuming_subnormals_survive():
+    hi = spin_space(0.5, 3)
+    x = s.site("i").value
+    for coefficient, expected in ((-1e-6, _ON), (1e-41, _MAY)):
+        builder = (
+            s.SymbolicOperatorBuilder(hi, "scales")
+            .for_each_site("i")
+            .emit(s.affine("i", scale=-1), matrix_element=coefficient * x)
+        )
+        assert group_activity(_plan(builder), np.int32, np.float32) == (expected,) * 3
+
+
+def test_budget_exhaustion_and_unsafe_narrowing_leave_groups_undecided(monkeypatch):
+    from neuralqx.operator.symbolic.compiler.lowering import activity
+
+    hi = spin_space(0.5, 3)
+    x = s.site("i").value
+
+    def analyse(amplitude):
+        plan = _plan(
+            s.SymbolicOperatorBuilder(hi, "integer proofs")
+            .for_each_site("i")
+            .emit(s.affine("i", scale=-1), matrix_element=amplitude)
+        )
+        return group_activity(plan, np.int32, np.float32)
+
+    assert analyse(1) == (_ON,) * 3
+    assert analyse(2**32) == (_MAY,) * 3
+    assert analyse(x.abs_()) == (_ON,) * 3
+    assert analyse(x.pow(2)) == (_ON,) * 3
+    assert analyse(x.pow(3)) == (_MAY,) * 3
+    monkeypatch.setattr(activity, "_MAX_WORK", 2)
+    assert analyse(x.abs_()) == (_MAY,) * 3
+    monkeypatch.setattr(activity, "_MAX_WORK", 1)
+    assert analyse(x) == (_MAY,) * 3
+    assert analyse(1) == (_ON,) * 3
