@@ -14,6 +14,7 @@
 
 """Exact coordinate materialisation, including inactive and overlapping moves."""
 
+from dataclasses import replace
 from itertools import product
 
 import jax.numpy as jnp
@@ -96,6 +97,40 @@ def test_class_wide_maps_are_simultaneous_and_preserve_unwritten_sites(
     )
     np.testing.assert_array_equal(actual[:, 0, 1], states[:, 1])
     compare_reference(builder.build(), jnp.asarray(states), dedup=False)
+
+
+def test_incomplete_or_incompatible_proofs_leave_the_original_schedule_available():
+    hi = fock_space(2, N=2)
+    plan = _plan(
+        s.SymbolicOperatorBuilder(hi, "budget")
+        .for_each_site("i")
+        .emit(s.shift_mod("i", 1), matrix_element=1)
+    )
+    assert coordinate_map(plan, 2, np.float32) is None
+    assert coordinate_map(replace(plan, dense_table_limit=3), 2, np.int32) is None
+    assert coordinate_map(replace(plan, local_states=()), 2, np.int32) is None
+    for update in (s.swap(0, 1), s.write(s.source_index(0), 0)):
+        unknown = _plan(
+            s.SymbolicOperatorBuilder(hi, "unresolved")
+            .globally()
+            .emit(update, matrix_element=1)
+        )
+        assert coordinate_map(unknown, 2, np.int32) is None
+
+
+def test_dynamic_collisions_including_cancellation_keep_original_first_occurrence():
+    hi = fock_space(1, N=3)
+    builder = (
+        s.SymbolicOperatorBuilder(hi, "collision")
+        .for_each_site("i")
+        .emit(s.write("i", 0), matrix_element=1)
+        .globally()
+        .emit(matrix_element=-2)
+    )
+    plan = _plan(builder)
+    assert plan.connectivity.collision_components
+    assert coordinate_map(plan, 3, np.int32) is None
+    compare_reference(builder.build(), jnp.asarray(hi.all_states(), jnp.int32))
 
 
 def test_distinct_replacement_literals_keep_zero_writes_in_the_right_group():
