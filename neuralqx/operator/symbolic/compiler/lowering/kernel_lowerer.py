@@ -45,6 +45,10 @@ from neuralqx.operator.symbolic.compiler.lowering.coalescing import (
 from neuralqx.utils.errors import NeuralqxKeyError
 from neuralqx.utils.errors import NeuralqxValueError
 
+from .access import _MAX_CELLS
+from .access import access_pattern
+from .access import local_axis
+
 
 @partial(jax.custom_jvp, nondiff_argnums=(1, 2, 3))
 def _unit_shift(source: Any, endpoint: int, reset: int, delta: int) -> Any:
@@ -242,13 +246,71 @@ def _source_inputs(
     )
 
 
-def _static_take(values: Any, indices: np.ndarray) -> Any:
-    """Turns contiguous static index maps into views instead of dynamic gathers."""
-    flat = indices.reshape(-1)
-    if len(flat) and np.array_equal(
-        flat, np.arange(int(flat[0]), int(flat[0]) + len(flat))
+def _map_inputs(
+    x: Any,
+    indices: tuple[tuple[int, ...], ...],
+    table: Any,
+    lane: Callable,
+    *,
+    mapped: bool = True,
+    guarded: bool = False,
+) -> Any:
+    """Keep constant reads scalar and supply regular columns as mapped views.
+
+    Retain the original row index as a vmap argument, even when every input
+    is uniform. This preserves the action count and conditional regions.
+    Irregular columns continue to use an indexed read in the mapped lane.
+    """
+    if not mapped:
+        return lane(_source_inputs(x, table[0], indices))[None]
+    if (
+        not indices[0]
+        or len(indices) * len(indices[0]) > _MAX_CELLS
+        or not local_axis(x)
     ):
-        return values[int(flat[0]) : int(flat[0]) + len(flat)].reshape(indices.shape)
+        return jax.vmap(lambda row: lane(_source_inputs(x, row, indices)))(table)
+    static = {}
+    regular = {}
+    views = []
+    for slot, column in enumerate(zip(*indices, strict=True)):
+        if all(i == column[0] for i in column):
+            static[slot] = x[column[0]]
+        else:
+            access = access_pattern(np.asarray(column), x.shape[0])
+            if access is not None and access.use_view(guarded=guarded):
+                regular[slot] = len(views)
+                views.append(access.read(x))
+
+    def apply(row, *values):
+        inputs = tuple(
+            (
+                static[i]
+                if i in static
+                else values[regular[i]] if i in regular else x[row[i]]
+            )
+            for i in range(len(indices[0]))
+        )
+        return lane(inputs)
+
+    return jax.vmap(apply)(table, *views)
+
+
+def _static_take(values: Any, indices: np.ndarray) -> Any:
+    """Select static amplitude groups, preserving their order and shape."""
+    flat = indices.reshape(-1)
+    if len(flat) > _MAX_CELLS or not local_axis(values):
+        # Preserve simple contiguous slices across partitioned dimensions
+        # and above the recognition budget. Avoid any new reordering here.
+        if len(flat) and np.array_equal(
+            flat, np.arange(int(flat[0]), int(flat[0]) + len(flat))
+        ):
+            return values[int(flat[0]) : int(flat[0]) + len(flat)].reshape(
+                indices.shape
+            )
+    else:
+        access = access_pattern(flat, values.shape[0])
+        if access is not None and access.use_view():
+            return access.read(values).reshape(indices.shape)
     return values[indices]
 
 
@@ -260,8 +322,7 @@ def _scalar_runner(
     valid = plan.actions[batch.actions[0]].valid
 
     def run(x: Any, targets: Any) -> Any:
-        def lane(row: Any) -> Any:
-            inputs = _source_inputs(x, row, batch.indices)
+        def lane(inputs: tuple[Any, ...]) -> Any:
             term, emission, amplitude = batch.expressions
 
             def evaluate(node: _Node) -> Any:
@@ -280,7 +341,14 @@ def _scalar_runner(
                 None,
             )
 
-        return jax.vmap(lane)(indices) if batch.mapped else lane(indices[0])[None]
+        return _map_inputs(
+            x,
+            batch.indices,
+            indices,
+            lane,
+            mapped=batch.mapped,
+            guarded=any(g[0] != "const" for g in batch.expressions[:2]),
+        )
 
     return run
 
