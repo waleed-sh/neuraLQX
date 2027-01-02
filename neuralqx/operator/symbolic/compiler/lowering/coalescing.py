@@ -117,6 +117,22 @@ def _pack_connections(
         return jnp.zeros((size, xp.shape[-1]), xp.dtype), jnp.zeros((size,), mels.dtype)
     if mels.shape[0] == size == 1:
         return jnp.where((mels != 0)[:, None], xp, jnp.zeros_like(xp)), mels
+    if (
+        len(activity) == size == mels.shape[0]
+        and Activity.ZERO not in activity
+        and activity.count(Activity.MAYBE) == 1
+    ):
+        # Share the unchanged prefix and shift the suffix only on a zero.
+        # Avoid materialising a batch of gather indices or a second set of targets.
+        slot = activity.index(Activity.MAYBE)
+        keep = mels[slot] != 0
+
+        def shift(values):
+            removed = jnp.concatenate((values[slot + 1 :], jnp.zeros_like(values[:1])))
+            suffix = jnp.where(keep, values[slot:], removed)
+            return jnp.concatenate((values[:slot], suffix)) if slot else suffix
+
+        return shift(xp), shift(mels)
     sources = connection_indices(mels, size, activity)
     packed_xp = jnp.take(xp, sources, axis=0, mode="fill", fill_value=0)
     packed_mels = jnp.take(mels, sources, axis=0, mode="fill", fill_value=0)

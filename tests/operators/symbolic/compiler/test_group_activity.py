@@ -26,6 +26,7 @@ from neuralqx.operator import symbolic as s
 from neuralqx.operator.symbolic.compiler.lowering.activity import Activity
 from neuralqx.operator.symbolic.compiler.lowering.activity import group_activity
 from neuralqx.operator.symbolic.compiler.lowering.coalescing import _pack_connections
+from neuralqx.operator.symbolic.compiler.lowering.coalescing import compact_connections
 from neuralqx.operator.symbolic.compiler.lowering.coalescing import connection_indices
 
 from ..reference import spin_space
@@ -78,6 +79,31 @@ def test_selectors_and_rows_agree_with_stable_filter_for_every_live_mask(
     np.testing.assert_array_equal(got[1], np.pad(targets, ((0, 1), (0, 0)))[expected])
     padded = np.pad(weights, ((0, 0), (0, 1)))
     np.testing.assert_array_equal(got[2], np.take_along_axis(padded, expected, axis=1))
+
+
+@pytest.mark.parametrize("slot, value", list(product(range(4), [0.0, 3.0])))
+def test_one_missing_group_has_the_generic_tangent_and_transpose(slot, value):
+    activity = tuple(_MAY if i == slot else _ON for i in range(4))
+    weights = jnp.arange(1.0, 5.0).at[slot].set(value)
+    targets = jnp.arange(8.0).reshape(4, 2)
+
+    def apply(x, w, *, fixed):
+        if fixed:
+            return _pack_connections(x, w, 4, activity)
+        return compact_connections(x, w)
+
+    def result(fixed):
+        def fun(x, w):
+            return apply(x, w, fixed=fixed)
+
+        forward = jax.jvp(fun, (targets, weights), (targets + 1, weights + 2))
+        _, transpose = jax.vjp(fun, targets, weights)
+        return forward, transpose((targets - 1, weights + 1))
+
+    for got, want in zip(
+        jax.tree.leaves(result(True)), jax.tree.leaves(result(False)), strict=True
+    ):
+        np.testing.assert_array_equal(got, want)
 
 
 def test_disjoint_groups_prove_nonzero_without_inferring_cancellation():
