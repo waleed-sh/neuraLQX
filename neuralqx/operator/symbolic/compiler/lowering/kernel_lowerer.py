@@ -531,6 +531,8 @@ def make_kernel_pair(
         _apply_update_program,
     )
 
+    from .coordinate_maps import coordinate_map
+
     groups = plan.connectivity.groups if plan.connectivity else evaluation_groups
     if evaluation_groups is not None:
         plan = dataclasses.replace(
@@ -649,7 +651,28 @@ def make_kernel_pair(
         np.int32
     )
 
+    # Store NumPy descriptors only. The same schedule can be traced with
+    # different batch lengths, mesh layouts and public packing policies.
+    maps = {}
+
     def materialize(flat: Any, scalar_source: bool) -> Any:
+        if not getattr(flat, "weak_type", False) and evaluation_groups is None:
+            key = np.dtype(flat.dtype)
+            if key not in maps:
+                candidate = coordinate_map(plan, size, key)
+                # The existing single dense family already selects a scalar
+                # constant or applies a shared unary transform directly.
+                # A second dense literal or a chain of selects need not win.
+                if (
+                    candidate is not None
+                    and candidate.kind in {"replace", "unary"}
+                    and strategy == "dense_select"
+                    and len(coordinate_groups) == 1
+                ):
+                    candidate = None
+                maps[key] = candidate
+            if maps[key] is not None:
+                return maps[key].apply(flat)
         xp = jnp.broadcast_to(flat[:, None, :], (flat.shape[0], count, size))
         values: list[Any] = []
         positions: list[int] = []

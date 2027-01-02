@@ -23,6 +23,7 @@ import pytest
 
 import jax
 from neuralqx.operator import symbolic as s
+from neuralqx.operator.computational import estimator_operator
 from neuralqx.operator.symbolic.compiler.lowering.coordinate_maps import coordinate_map
 
 from ..reference import fock_space
@@ -131,6 +132,28 @@ def test_dynamic_collisions_including_cancellation_keep_original_first_occurrenc
     assert plan.connectivity.collision_components
     assert coordinate_map(plan, 3, np.int32) is None
     compare_reference(builder.build(), jnp.asarray(hi.all_states(), jnp.int32))
+
+
+def test_guarded_map_does_not_scatter_or_transfer_samples_in_the_estimator():
+    hi = homogeneous_space((2, 7), N=4)
+    op = (
+        s.SymbolicOperatorBuilder(hi, "neighbour exchange")
+        .for_each(("i", "j"), over=((0, 1), (1, 2), (2, 3)))
+        .where(s.site("i") != s.site("j"))
+        .emit(s.swap("i", "j"), matrix_element=1.0)
+        .compile()
+    )
+    view = estimator_operator(op)
+    assert view is not op
+    x = jnp.asarray(hi.all_states(), jnp.int32)
+    with jax.transfer_guard_device_to_host("disallow_explicit"):
+        lowered = jax.jit(view.get_conn_padded).lower(x)
+        rows = jax.block_until_ready(lowered.compile()(x))
+    ir = lowered.as_text().lower()
+    assert "stablehlo.xor" in ir
+    assert "stablehlo.scatter" not in ir
+    assert "callback" not in ir
+    assert rows[0].shape == (16, 3, 4)
 
 
 def test_distinct_replacement_literals_keep_zero_writes_in_the_right_group():
