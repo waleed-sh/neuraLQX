@@ -29,6 +29,8 @@ from neuralqx.operator.symbolic.compiler.core.connectivity import (
 )
 from neuralqx.operator.symbolic.compiler.core.connectivity import collision_strategy
 
+from .activity import Activity
+
 
 def _proofs_apply(dtype: Any, plan: ConnectivityDeduplicationPlan) -> bool:
     """Checks that the configuration dtype exactly represents proof intermediates."""
@@ -48,10 +50,48 @@ def _proofs_apply(dtype: Any, plan: ConnectivityDeduplicationPlan) -> bool:
     return False
 
 
+def connection_indices(
+    mels: Any, size: int, activity: tuple[Activity, ...] = ()
+) -> Any:
+    """Return stable source slots, with the input length marking padding.
+
+    The output has static length size. A single undecided group needs one
+    scalar predicate to select between two ordered source lists. For
+    multiple undecided groups retain full stable stream compaction.
+    This selector is independent of the target representation.
+    """
+    count = mels.shape[0]
+    if not count:
+        return jnp.zeros((size,), jnp.int32)
+    if len(activity) == count and activity.count(Activity.MAYBE) <= 1:
+        live = [i for i, a in enumerate(activity) if a is not Activity.ZERO]
+
+        def static(indices):
+            return jnp.asarray(
+                (indices + [count] * max(size - len(indices), 0))[:size], jnp.int32
+            )
+
+        full = static(live)
+        if Activity.MAYBE not in activity:
+            return full
+        slot = activity.index(Activity.MAYBE)
+        return jnp.where(mels[slot] != 0, full, static([i for i in live if i != slot]))
+    keep = mels != 0
+    rank = jnp.cumsum(keep, dtype=jnp.int32) - 1
+    destinations = jnp.where(keep, rank, size)
+    # All in-bounds destinations are unique. Out-of-bounds entries are dropped.
+    # No nonzero value can be overwritten by an inactive branch.
+    sources = jnp.full((size,), mels.shape[0], dtype=jnp.int32)
+    sources = sources.at[destinations].set(
+        jnp.arange(mels.shape[0], dtype=jnp.int32), mode="drop"
+    )
+    return sources
+
+
 def compact_connections(
     xp: Any, mels: Any, output_size: int | None = None
 ) -> tuple[Any, Any]:
-    """Stably packs nonzero entries using a prefix sum and one destination map.
+    """Stably pack nonzero entries using a shared source selection.
 
     Args:
         xp: Target configurations with shape ``(K, H)``.
@@ -62,19 +102,22 @@ def compact_connections(
         Nonzero connections followed by zero padding at the requested capacity.
     """
     size = mels.shape[0] if output_size is None else output_size
+    return _pack_connections(xp, mels, size, ())
+
+
+def _pack_connections(
+    xp: Any, mels: Any, size: int, activity: tuple[Activity, ...]
+) -> tuple[Any, Any]:
+    """Apply a proved schedule only after resolving collisions and precision."""
+    if len(activity) == size == mels.shape[0] and all(
+        a is Activity.NONZERO for a in activity
+    ):
+        return xp, mels
     if mels.shape[0] == 0:
         return jnp.zeros((size, xp.shape[-1]), xp.dtype), jnp.zeros((size,), mels.dtype)
     if mels.shape[0] == size == 1:
         return jnp.where((mels != 0)[:, None], xp, jnp.zeros_like(xp)), mels
-    keep = mels != 0
-    rank = jnp.cumsum(keep, dtype=jnp.int32) - 1
-    destinations = jnp.where(keep, rank, size)
-    # All in-bounds destinations are unique. Out-of-bounds entries are dropped;
-    # no nonzero value can be overwritten by an inactive branch.
-    sources = jnp.full((size,), mels.shape[0], dtype=jnp.int32)
-    sources = sources.at[destinations].set(
-        jnp.arange(mels.shape[0], dtype=jnp.int32), mode="drop"
-    )
+    sources = connection_indices(mels, size, activity)
     packed_xp = jnp.take(xp, sources, axis=0, mode="fill", fill_value=0)
     packed_mels = jnp.take(mels, sources, axis=0, mode="fill", fill_value=0)
     return packed_xp, packed_mels

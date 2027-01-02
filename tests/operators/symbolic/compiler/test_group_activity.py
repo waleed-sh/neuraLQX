@@ -15,20 +15,69 @@
 """Stable connection packing must preserve cancellations, padding and gradients."""
 
 from dataclasses import replace
+from itertools import product
 
 import jax.numpy as jnp
 import numpy as np
+import pytest
 
 import jax
 from neuralqx.operator import symbolic as s
 from neuralqx.operator.symbolic.compiler.lowering.activity import Activity
 from neuralqx.operator.symbolic.compiler.lowering.activity import group_activity
+from neuralqx.operator.symbolic.compiler.lowering.coalescing import _pack_connections
+from neuralqx.operator.symbolic.compiler.lowering.coalescing import connection_indices
 
 from ..reference import spin_space
 from .test_kernel_planning import compare_reference
 from .test_local_transforms import _plan
 
 _ON, _OFF, _MAY = Activity.NONZERO, Activity.ZERO, Activity.MAYBE
+
+
+@pytest.mark.parametrize("size", [0, 2, 4, 6])
+@pytest.mark.parametrize(
+    "activity",
+    [
+        (),
+        (_ON,) * 4,
+        (_OFF,) * 4,
+        (_OFF, _ON, _OFF, _ON),
+        (_MAY, _ON, _ON, _ON),
+        (_ON, _MAY, _ON, _ON),
+        (_ON, _ON, _ON, _MAY),
+        (_ON, _OFF, _MAY, _ON),
+        (_ON, _MAY, _MAY, _ON),
+        (_MAY,) * 4,
+    ],
+)
+def test_selectors_and_rows_agree_with_stable_filter_for_every_live_mask(
+    size, activity
+):
+    domain = {_ON: [1], _OFF: [0], _MAY: [0, 1]}
+    combinations = np.asarray(list(product(*(domain[a] for a in activity))), np.int32)
+    weights = combinations * np.asarray(
+        [1, -2j, 1 + 2j, -3][: len(activity)], np.complex64
+    )
+    targets = np.arange(1, 1 + len(activity) * 3, dtype=np.int32).reshape(
+        len(activity), 3
+    )
+
+    def pack(row):
+        return (
+            connection_indices(row, size, activity),
+            *_pack_connections(jnp.asarray(targets), row, size, activity),
+        )
+
+    got = jax.jit(jax.vmap(pack))(jnp.asarray(weights))
+    expected = np.full((len(weights), size), len(activity), dtype=np.int32)
+    for row, values in enumerate(weights):
+        live = np.flatnonzero(values)[:size]
+        expected[row, : len(live)] = live
+    np.testing.assert_array_equal(got[0], expected)
+    np.testing.assert_array_equal(got[1], np.pad(targets, ((0, 1), (0, 0)))[expected])
+    padded = np.pad(weights, ((0, 0), (0, 1)))
+    np.testing.assert_array_equal(got[2], np.take_along_axis(padded, expected, axis=1))
 
 
 def test_disjoint_groups_prove_nonzero_without_inferring_cancellation():
